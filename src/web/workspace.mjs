@@ -33,7 +33,8 @@ export function editable(prefs, catalog = []) {
   }
   const { floor = null, ceiling = null, mode } = prefs.salary || {};
   return { ...out, salary: { floor, ceiling, mode: mode === 'overlap' ? 'overlap' : 'floor' },
-    maxRequiredMonths: prefs.maxRequiredMonths ?? null, activeDays: prefs.activeDays ?? null };
+    maxRequiredMonths: prefs.maxRequiredMonths ?? null, activeDays: prefs.activeDays ?? null,
+    ...(prefs.activeStatus ? {activeStatus:prefs.activeStatus} : {}) };
 }
 
 export function validatePrefs(data) {
@@ -45,6 +46,9 @@ export function validatePrefs(data) {
     clean[field] = stringList(arr);
   }
   check(clean.jobTypes.every(t => JOB_TYPES.includes(t)), '招聘类型无效');
+  check(['','online','today'].includes(data.activeStatus ?? ''), '招聘者活跃状态无效');
+  check(!data.activeStatus || data.activeDays == null, '请只选择一种活跃范围');
+  if (data.activeStatus) clean.activeStatus = data.activeStatus;
   const { floor = null, ceiling = null, mode = 'floor' } = data.salary || {};
   check(['floor', 'overlap'].includes(mode), '薪资匹配方式无效');
   for (const n of [floor, ceiling, data.activeDays ?? null, data.maxRequiredMonths ?? null]) {
@@ -67,7 +71,7 @@ export function persistPrefs(data, env) {
     const prev = prefs.cities?.[oldNames.indexOf(name)];
     return prev && typeof prev === 'object' ? prev : name;
   });
-  savePrefs({ ...prefs, ...clean, cities, salary: { ...DEFAULT_PREFS.salary, ...prefs.salary, ...clean.salary } }, env);
+  savePrefs({ ...prefs, ...clean, activeStatus:clean.activeStatus || '', cities, salary: { ...DEFAULT_PREFS.salary, ...prefs.salary, ...clean.salary } }, env);
   return clean;
 }
 

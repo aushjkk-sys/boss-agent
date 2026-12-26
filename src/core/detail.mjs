@@ -15,7 +15,7 @@ export const DETAIL_EXPR = `(function () {
   const size = sider.find((s) => /\\d+\\s*人/.test(s)) || '';
   const industry = sider.length ? sider[sider.length - 1] : '';
   const boss = lines('.job-boss-info');
-  const activeText = boss.find((s) => /活跃|在线/.test(s)) || '';
+  const activeText = text('.job-boss-info .boss-active-time') || boss.find((s) => /活跃|在线/.test(s)) || '';
   return {
     url: location.href,
     title,

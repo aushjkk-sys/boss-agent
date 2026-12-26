@@ -6,7 +6,7 @@ import { openSession } from '../core/session.mjs';
 import { evalJs } from '../core/cdp.mjs';
 import { DETAIL_EXPR, parseDetail } from '../core/detail.mjs';
 import { buildDetailUrl, sameJob } from '../core/contact-page.mjs';
-import { applyFilters } from '../core/filter.mjs';
+import { activityReason, applyFilters } from '../core/filter.mjs';
 import { filterPrefs } from '../core/matching.mjs';
 import { getDailyUsage, dateKey, randomApplyDelayMs, detectRiskState, PAGE_RISK_EXPR } from '../core/safety.mjs';
 import { loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
@@ -69,6 +69,8 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   check(job.company && brand && (normalize(job.company) === brand || brands.some(name => normalize(name) === brand)),
     '无法核实岗位所属公司或招聘者');
   if (titleChanged) return skip('详情页与搜索卡片的岗位标题不一致');
+  const inactive = activityReason(job,prefs,true);
+  if (inactive) return skip(inactive);
   const complete = { ...job, bossId:card.bossId, verifiedBrand:card.company,
     activeText:job.activeText || card.activeText };
   if (applyFilters([complete], filterPrefs(prefs, { mode:'broad' })).rejected.length) return null;

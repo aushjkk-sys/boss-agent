@@ -16,7 +16,7 @@ export const RECENT_ACTIVE_RE = /刚刚活跃|今日活跃|3日内活跃|在线/
 export function parseActiveDays(activeText) {
   const text = String(activeText || '').trim();
   if (!text) return null;
-  if (/在线|刚刚活跃|今日活跃/.test(text)) return 0;
+  if (/^(?:当前|正在)?在线$|刚刚活跃|今日活跃|今天活跃/.test(text)) return 0;
   if (/昨日活跃/.test(text)) return 1;
   const days = text.match(/(\d+)\s*[日天]内活跃/);
   if (days) return parseInt(days[1], 10);
@@ -29,6 +29,19 @@ export function parseActiveDays(activeText) {
   if (/半年/.test(text)) return 180;
   if (/年前活跃|一年/.test(text)) return 365;
   return null;
+}
+
+// Search cards may omit the badge. The live detail must confirm any explicit limit.
+export function activityReason(job, prefs, final = false) {
+  const status = prefs.activeStatus;
+  const limit = status === 'today' ? 0 : prefs.activeDays;
+  if (!status && !(limit > 0)) return '';
+  const text = String(job.activeText || (job.bossOnline === true ? '在线' : '')).trim();
+  if (!text) return final ? '详情页未标明招聘者活跃状态' : '';
+  if (status === 'online') return /^(?:当前|正在)?在线$/.test(text) ? '' : '招聘者当前未显示在线';
+  const days = parseActiveDays(text);
+  if (days === null) return '无法核实招聘者活跃状态';
+  return days > limit ? '活跃度不足（要求' + (status === 'today' ? '今日活跃' : limit + ' 天内') + '）' : '';
 }
 
 /** Monthly CNY lower bound from a salary string such as `8-12K`, `7-10K·13薪`, or `150-200元/天`. */
@@ -70,7 +83,6 @@ export function applyFilters(jobs, prefs = {}) {
   const floor = prefs.salary?.floor ?? null;
   const ceiling = prefs.salary?.ceiling ?? null;
   const months = prefs.experienceMonths ?? null;
-  const activeDays = prefs.activeDays ?? null;
   const kept = [];
   const rejected = [];
 
@@ -103,14 +115,8 @@ export function applyFilters(jobs, prefs = {}) {
       }
     }
 
-    const activeText = String(job.activeText || (job.bossOnline === true ? '在线' : ''));
-    if (activeDays !== null && activeDays > 0 && activeText) {
-      const days = parseActiveDays(activeText);
-      const tooOld = days !== null ? days > activeDays : !RECENT_ACTIVE_RE.test(activeText);
-      if (tooOld) {
-        reasons.push(`活跃度不足: ${activeText}（要求 ${activeDays} 天内）`);
-      }
-    }
+    const inactive = activityReason(job,prefs);
+    if (inactive) reasons.push(inactive);
 
     const title = String(job.title || '');
     const jd = String(job.jd || '');

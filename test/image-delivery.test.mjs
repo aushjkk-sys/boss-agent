@@ -59,10 +59,17 @@ test('图片只交给当前会话的图片控件，禁用、草稿和重复触�
   assert.equal(field.files[0].size,atob(base64).length);
   assert.notEqual(run('image-send').status,'selected');
   assert.deepEqual(reports,['change']);
-  log.push(row('13','[图片]'));
+  log.push(row('13','[图片]',true));
   assert.equal(run('image-receipt').status,'waiting');
+  const nextText = () => runInNewContext(chatExpression(ack,'inspect',['下一条跟进']),ctx).status;
+  delete root.dataset.bossFollowup;
+  assert.equal(nextText(),'changed');
   log[1] = row('13','',true);
   assert.equal(run('image-receipt').mid,'13');
+  assert.equal(nextText(),'ready');
+  log[1] = row('14','',true);
+  assert.equal(nextText(),'changed');
+  log[1] = row('13','',true);
   log.splice(1,0,row('other','新消息'));
   assert.equal(run('image-receipt').status,'waiting');
 });

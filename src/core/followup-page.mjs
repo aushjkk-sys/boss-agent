@@ -136,19 +136,20 @@ function inChat(target, phase, parts, text, picture) {
       value(row.querySelector('.articles-center .message-card-top-title')) === '你与该职位竞争者PK情况'));
   const body = row => value(row?.querySelector('.text-content'));
   const own = row => row?.classList.contains('item-myself');
+  const photo = row => !body(row) && row?.querySelector(
+    ':scope .image-content img,:scope .image-message img,:scope .img-content img,:scope .message-content img:not(.emoji,.avatar)');
   const baseline = () => {
     const log = rows();
     const last = log.at(-1);
-    return current() && last?.dataset.mid === target.mid && body(last) === target.lastMsg &&
+    const matchesBody = target.lastIsImage ? own(last) && photo(last) : body(last) === target.lastMsg;
+    return current() && last?.dataset.mid === target.mid && matchesBody &&
       (target.direction === 'outgoing' ? own(last) : last.classList.contains('item-friend')) &&
       !log.some(row => own(row) && parts.some(part => clean(body(row)) === clean(part)));
   };
   if (phase === 'receipt' || phase === 'image-receipt') {
     const log = rows(), last = log.at(-1);
     const label = value(last?.querySelector('.message-status'));
-    const content = phase === 'image-receipt'
-      ? last?.querySelector('.image-content img,.image-message img,.message-content img:not(.emoji),.img-content img')
-      : body(last) === text;
+    const content = phase === 'image-receipt' ? photo(last) : body(last) === text;
     if (!current() || !own(last) || !content || !last?.dataset.mid || last.dataset.mid === target.mid ||
         log.at(-2)?.dataset.mid !== target.mid || !/^(已发送|已送达|送达|已读)$/.test(label)) return { status: 'waiting' };
     return { status: 'confirmed', mid: last.dataset.mid };
@@ -235,7 +236,7 @@ function inChat(target, phase, parts, text, picture) {
 
 export function chatExpression(item, phase, parts = [], text = '', picture) {
   const { bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
-  const target = { bossName, company, bossTitle, title, mid, direction, lastMsg };
+  const target = { bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
   return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text, picture]) + ')';
 }
 

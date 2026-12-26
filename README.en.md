@@ -58,15 +58,19 @@ Plans bind to the approved image digest. Replacing or deleting the file invalida
 
 ### Choosing an AI mode
 
-**AI 只提关键词** is the recommended mode for bulk applications. DeepSeek receives only your search terms when you click the extraction button. Check for missing aliases or an unintended specialization before the dashboard filters listings locally. Paging through jobs or reusing the result does not repeat extraction. Add separate search terms to expand the original BOSS query.
+**AI 只提关键词** is the recommended mode for bulk applications. Each fresh extraction keeps the original role terms after separating hiring types. DeepSeek receives only your search terms and suggests short aliases, translations or abbreviations. The dashboard removes redundant title variants and keeps any title you explicitly entered, such as `Java后端工程师`. Paging through jobs or reusing a selection does not repeat extraction. Add separate search terms to expand the BOSS query.
 
-Once extraction finishes, **岗位方向筛选词** shows the terms from your query, AI suggestions and manual additions as separate tags. Click × to remove a term. To add terms, separate them with commas and press Enter or click **添加**. Use + next to a missing original term to put it back. Keep at least one term. **恢复提取结果** restores the original suggestions. Reused tasks show the saved selection. Edits update the execution plan without another AI request or a change to the BOSS search terms.
+Once extraction finishes, **岗位方向筛选词** labels original terms, AI suggestions, locally shortened suggestions and manual additions. Open **查看 AI 原始返回词** to see what the model returned. Click × to remove any term. To add terms, separate them with commas and press Enter or click **添加**. Use + to restore a removed original term. Keep at least one term. **恢复提取结果** restores the initial selection. Reused tasks keep the saved selection, including any deletions. Edits update the plan without another AI request or a change to the BOSS search terms.
 
 With **不用 AI**, fixed rules identify hiring types and use the remaining text as the role. For example, `agent实习` yields the role `agent` and the hiring type `实习` (internship). Add `智能体` manually to match that Chinese term as well.
 
 Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.
 
 ### Agent internships on December 27, 2026
+
+**Updated default.** Three direct DeepSeek calls and one dashboard extraction used only `agent实习` with the revised prompt. All four returned both `agent` and `智能体`. One also returned `AI agent`. None added an engineering title. The software has no built-in translation for this pair, and other results may vary. Replaying the three long terms from the earlier test below produced `agent` and `智能体` after local processing, matching 64 of the same 81 titles, up from 3. These checks made no new recruiter contacts.
+
+#### Live comparison before the change
 
 **Live test of the keyword editor.** Both groups searched nationwide for exactly `agent实习`. One DeepSeek request took 396 ms and returned `agent工程师`, `Agent开发工程师`, `智能体开发工程师` and the internship type. Group A kept all suggestions. For B, the tester reused A’s settings, manually added `agent` with the + button and removed the three suggestions. This made no further model calls.
 
@@ -84,7 +88,7 @@ Each task started once in the dashboard with a three-page limit, five attempts, 
 
 **Single-input dashboard check.** With only `agent实习` entered, local extraction and DeepSeek each returned the role `agent` and the hiring type `实习` on one attempt each. Neither added `智能体`. The AI extraction endpoint took 391 ms. No result was edited and no application task was launched.
 
-**Separate prompt check.** We ran `deepseek-flash` three times per prompt with the same input, `agent实习`. Both the original prompt and a variant requiring common Chinese and English equivalents returned exactly `agent` and `智能体` together once in three attempts. The other two original responses added a development specialization. The other two variant responses returned only `agent`. This small sample does not establish an improvement. These six checks were separate from the dashboard check and live tasks. The production prompt was unchanged.
+**Separate prompt check.** We ran `deepseek-flash` three times per prompt with the same input, `agent实习`. Both the original prompt and a variant requiring common Chinese and English equivalents returned exactly `agent` and `智能体` together once in three attempts. The other two original responses added a development specialization. The other two variant responses returned only `agent`. This small sample does not establish an improvement. These six checks were separate from the dashboard check and live tasks. The default prompt and role-preservation rules changed later.
 
 **Manually expanded inputs in the original live runs.** The tester entered both `Agent 实习` and `智能体 实习` up front. The presence of `智能体` in both results provides no evidence of automatic translation. The same account ran two nationwide tasks. Each took one dashboard launch to complete 30 of 30 first contacts. Neither required a restart or had duplicate skips or unconfirmed sends. Task time includes search, page checks, waiting and contact. AI extraction took place before launch and is timed separately.
 

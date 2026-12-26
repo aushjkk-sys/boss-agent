@@ -62,13 +62,18 @@ Start with local rules for clear titles. Choose **AI 只提关键词** to sugges
 
 Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.
 
-### One dashboard launch for 30 Agent internships on December 27, 2026
+### Local vs. AI keyword extraction for Agent internships on December 27, 2026
 
-One launch completed **30 of 30 first contacts in 7 min 37 s**. There were no interruptions, resumes, duplicate skips or unconfirmed sends. Timing covers the entire task from creation to automatic completion, including search, page checks, waiting and contact.
+The same account ran two nationwide tasks. Each took one dashboard launch to complete 30 of 30 first contacts. Neither required a restart or had duplicate skips or unconfirmed sends. Task time includes search, page checks, waiting and contact. AI extraction took place before launch and is timed separately.
 
-- The nationwide task used local keyword extraction and filtering with AI off and the default BOSS greeting. It applied no salary, experience or recruiter activity filters and sent no extra templates, images or attachments.
-- The first page of `Agent 实习` yielded 27 contacts. The task advanced to page two, contacted three more recruiters and stopped before using the second query, `智能体 实习`. Of the 60 listings retrieved, four missed the role filter, two lacked a matching internship label and two lacked company information on the detail page. The last 22 were left untouched.
-- Matching job and recruiter IDs against the BOSS inbox verified 30 distinct recruiters. Each conversation showed the default greeting as its latest message. All titles included Agent or its Chinese equivalent and an internship label. The roles included engineering, product and operations. The test did not review every full job description or measure read rates. No platform warning appeared in this run. Future runs may still trigger verification.
+| Mode | AI extraction | Task time | Contacts on pages 1 + 2 | Filtered out | Left in queue |
+| --- | --- | --- | --- | --- | --- |
+| AI off | None | 7 min 37 s | 27 + 3 | 8 | 22 |
+| AI keywords only | 1 call, 564 ms | 7 min 51 s | 25 + 5 | 11 | 19 |
+
+- Both runs used `Agent 实习` and `智能体 实习`. Local extraction and DeepSeek returned identical directions (`Agent` and `智能体`) and the internship type. The second run used the model output unchanged. Both runs filtered locally, applied no salary, experience or recruiter activity limits and sent no extra templates, images or attachments.
+- Both tasks reached their target on page two of the first query. The two sets of 60 listings shared only 15 job IDs. The first run excluded four role mismatches, two missing or mismatched internship labels and two missing company details. The second excluded two, seven and two respectively. Job and recruiter IDs matched 60 distinct conversations, each showing the default BOSS greeting at verification time.
+- A post-run review of all 30 job descriptions in the second batch found 26 clear matches (86.7%) across Agent development, product, applications, evaluation and infrastructure. Three had partial relevance. One quantitative finance role used an Agent only as a coding aid. The first batch had only a title review. The different samples preclude an accuracy ranking or attributing the time difference to AI. No platform warnings appeared. Future runs may still trigger verification.
 
 ### Observations from December 26, 2026
 

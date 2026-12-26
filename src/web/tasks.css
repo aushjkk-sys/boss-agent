@@ -31,6 +31,9 @@
 #taskPresets { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px }
 #taskPresets button { min-height:35px; padding:5px 3px; font-weight:500; font-size:13px; border:1px solid var(--line); background:white; border-radius:7px }
 #taskPresets button[aria-pressed=true] { color:white; background:var(--teal-deep); border-color:var(--teal-deep) }
+#taskPresets [data-preset=keywords] { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px 5px }
+.tc-recommended { padding:1px 5px; border-radius:5px; background:var(--mint); color:var(--teal-deep); font-size:11px; font-weight:600; line-height:1.5; white-space:nowrap }
+#taskPresets [aria-pressed=true] .tc-recommended { background:#ffffff26; color:white }
 .tc-extract { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:-9px }
 .tc-extract p,.tc-presets p { margin:0; font-size:13px; color:var(--muted); line-height:1.6; overflow-wrap:anywhere }
 .tc-extract p { flex:1 1 240px }

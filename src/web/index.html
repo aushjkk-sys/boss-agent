@@ -187,7 +187,7 @@
                 <div class="tc-row"><strong>AI 使用方式</strong><button type="button" class="tc-link" data-guide="modes"><i data-icon="book" data-size="15"></i>模式说明</button></div>
                 <div id="taskPresets" role="group" aria-label="AI 使用方式">
                   <button type="button" data-preset="off">不用 AI</button>
-                  <button type="button" data-preset="keywords">AI 只提关键词</button>
+                  <button type="button" data-preset="keywords">AI 只提关键词 <span class="tc-recommended">推荐</span></button>
                   <button type="button" data-preset="jd">AI 逐岗读 JD</button>
                   <button type="button" data-preset="all">全程 AI</button>
                 </div>
@@ -312,8 +312,8 @@
               <p>想先看看效果，可以只搜索和预览。确认投递后，招聘者会在 BOSS 收到真实沟通。</p>
               <ol class="guide-steps">
                 <li><strong>登录 BOSS，核对在线简历</strong><p>点右上角「登录 BOSS」，在专用浏览器扫码，再回到这里刷新连接。请保持专用浏览器运行。</p></li>
-                <li><strong>输入城市和搜索词</strong><p>在「任务中心」填「全国」和「Java 校招」，检查方向为 Java、类型为校招。薪资、经验等没有要求就留空。</p></li>
-                <li><strong>选「不用 AI」，试投数量填 1</strong><p>第一次建议用「平台默认」，先核对 BOSS 的自动招呼开关。要发自己的话，可改用随机模板并关闭平台自动招呼。</p></li>
+                <li><strong>海投推荐「AI 只提关键词」</strong><p>在「任务中心」选择这个模式，城市填「全国」，搜索词填「Java 校招」。点「用 DeepSeek 提取一次」，核对岗位方向和招聘类型。未配置密钥时可选「不用 AI」。</p></li>
+                <li><strong>核对招呼语，试投数量填 1</strong><p>第一次建议用「平台默认」，先核对 BOSS 的自动招呼开关。要发自己的话，可改用随机模板并关闭平台自动招呼。薪资、经验等没有要求就留空。</p></li>
                 <li><strong>核对范围，再决定是否启动</strong><p>点「核对并启动」只看计划。点「确认启动海投」后会自动搜索和沟通。到「投递记录」查看结果，再决定是否扩大范围。</p></li>
               </ol>
             </section>
@@ -323,14 +323,14 @@
               <label for="guideQuery">搜索关键词</label>
               <input id="guideQuery" value="Java 校招" maxlength="100" autocomplete="off" placeholder="输入岗位和招聘类型">
               <div class="guide-examples" role="group" aria-label="试用示例">
-                <button data-example="Java 校招">Java 校招</button><button data-example="校招外卖员">校招外卖员</button><button data-example="产品经理实习生">产品经理实习生</button>
+                <button data-example="Java 校招">Java 校招</button><button data-example="agent实习">agent实习</button><button data-example="校招外卖员">校招外卖员</button><button data-example="产品经理实习生">产品经理实习生</button>
               </div>
               <dl class="guide-output" aria-live="polite">
                 <div><dt>BOSS 搜索词</dt><dd id="guideOriginal"></dd></div>
                 <div><dt>岗位方向</dt><dd id="guideDirection"></dd></div>
                 <div><dt>招聘类型</dt><dd id="guideType"></dd></div>
               </dl>
-              <p>需要找同一种工作的不同叫法时，手动补充岗位方向，或让 AI 提取一次。想扩大搜索范围，请另外添加搜索词。</p>
+              <p>试试「agent实习」。程序会识别出「实习」，留下「agent」作为岗位方向，不会自动补出「智能体」。AI 也可能漏掉别称。想匹配中文标题，可在岗位方向补上「智能体」。想让 BOSS 也搜索「智能体 实习」，请另加一条搜索词。</p>
               <button class="guide-link" data-guide="modes">查看四种模式怎么选 <i data-icon="arrow" data-size="16"></i></button>
             </section>
           </div>
@@ -346,10 +346,10 @@
         <article id="guide-modes" hidden>
           <section class="panel guide-card">
             <div class="guide-heading"><h2>任务中心的四种模式</h2><button class="guide-link" data-guide="results">看实测数据 <i data-icon="arrow" data-size="16"></i></button></div>
-            <p>岗位名称清楚时，推荐先用本地规则。切换模式只更改任务草稿，关键词提取、逐岗判断和首次招呼语可以分别调整。</p>
+            <p>海投推荐「AI 只提关键词」。启动前由 AI 提取一次，之后由本地规则逐岗筛选，省去逐岗调用模型的时间和费用。AI 可能漏掉别称，请核对提取结果。切换模式只更改任务草稿，关键词提取、逐岗判断和首次招呼语可以分别调整。</p>
             <div class="guide-compare">
-              <div><strong>不用 AI</strong><p>岗位名称明确，想快速海投。程序拆分关键词，按标题、标签和经验字段判断，投递时不调用模型。</p></div>
-              <div><strong>AI 只提关键词</strong><p>同一岗位有多个叫法。点「用 DeepSeek 提取一次」只发送搜索词。核对建议后用本地规则投递，翻页、继续和复用都不会重复提取。</p></div>
+              <div><strong>AI 只提关键词 <span class="guide-tag">推荐</span></strong><p>点「用 DeepSeek 提取一次」只发送搜索词。核对岗位方向和招聘类型后，按本地规则投递。翻页、继续和复用都不会重复提取。</p></div>
+              <div><strong>不用 AI</strong><p>未配置密钥或希望在本地提取时选用。程序拆分关键词，按标题、标签和经验字段判断，全程不调用模型。</p></div>
               <div><strong>AI 逐岗读 JD</strong><p>标题含糊、应届要求写在正文时再开。DeepSeek 读取岗位方向、标题、经验和职位描述片段，判断方向和招聘类型。这个环节不读简历。</p></div>
               <div><strong>全程 AI</strong><p>想为每个岗位定制开场白。除提取和判断外，还会把标题、JD 和本地简历片段交给 DeepSeek 写招呼语。生成失败会用备用模板。</p></div>
             </div>
@@ -380,22 +380,28 @@
         </article>
         <article id="guide-results" hidden>
           <section class="panel guide-card">
-            <div class="guide-heading"><h2>全国 Agent 实习 · 两种提取方式对比</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
-            <p>两轮各从 Web 启动 1 次，各确认 30 次首次沟通，中断和恢复均为 0 次。按岗位和招聘者编号核对了 60 个不同会话，核对时最新消息均为平台默认招呼。</p>
+            <div class="guide-heading"><h2>全国 Agent 实习 · 关键词提取与实投记录</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
+            <p class="guide-note"><strong>只输入原词的复测</strong>　在 Web 只填「agent实习」，程序和 DeepSeek 各提取 1 次，都只返回方向「agent」和类型「实习」，都没有补出「智能体」。AI 提取接口耗时 391 毫秒。未修改结果，未启动投递。</p>
+            <details class="guide-run-detail">
+              <summary>能自动补出「智能体」吗？查看 6 次提示词对照</summary>
+              <p>另用同一模型 <code>deepseek-flash</code> 和原词「agent实习」，分别测试原提示词与明确要求补齐常见中英文别称的提示词，各 3 次。两组都只有 1 次恰好返回「agent、智能体」。原提示词另两次加了「开发」，对照提示词另两次只返回「agent」。样本有限，不能认定新提示词更好。6 次均只测提取，未计入上面的 Web 复测和下面的实投。</p>
+            </details>
+            <p><strong>原实投手动加了搜索词</strong>　测试时手动填写了「Agent 实习」和「智能体 实习」。两轮的「智能体」都来自输入，不能算作自动扩词。两轮各从 Web 启动 1 次，各确认 30 次首次沟通，中断和恢复均为 0 次。按岗位和招聘者编号核对了 60 个不同会话，核对时最新消息均为平台默认招呼。</p>
             <dl class="guide-run">
               <div><dt>不用 AI · 30 岗</dt><dd>7 分 37 秒</dd></div>
               <div><dt>AI 只提关键词 · 30 岗</dt><dd>7 分 51 秒</dd></div>
               <div><dt>启动前 AI 提取</dt><dd>1 次 · 0.56 秒</dd></div>
               <div><dt>两轮重复联系</dt><dd>0 人</dd></div>
             </dl>
-            <p><strong>提取结果相同</strong>　输入「Agent 实习」「智能体 实习」，程序和 DeepSeek 都提取出方向「Agent、智能体」和类型「实习」。两轮都用本地规则筛选，不限薪资、经验和招聘者活跃度，未追加模板、图片或附件。提取时间单列，任务用时从确认启动算起。</p>
-            <p><strong>自动翻页</strong>　两轮都只用第一个搜索词就达到目标。各读取 60 个岗位，其中 15 个重合。第一轮确认沟通 27 + 3 个，筛除 8 个，剩余 22 个未联系。第二轮确认沟通 25 + 5 个，筛除 11 个，剩余 19 个未联系。两轮均无待核实的发送。</p>
+            <p><strong>原实投范围</strong>　两轮的筛选方向都是「Agent、智能体」，类型为「实习」。都用本地规则筛选，不限薪资、经验和招聘者活跃度，未追加模板、图片或附件。提取时间单列，任务用时从确认启动算起。</p>
+            <p><strong>手动加词的影响</strong>　两轮都只搜索了「Agent 实习」就达标。已联系的 60 个岗位标题均含 Agent（忽略大小写）和「实习」。只用「agent」和「实习」复核这些标题，60 个都通过。换搜索词可能改变列表，无法据此推断重新搜索会投到哪些岗位。</p>
+            <p><strong>自动翻页</strong>　两轮各读取 60 个岗位，其中 15 个重合。第一轮确认沟通 27 + 3 个，筛除 8 个，剩余 22 个未联系。第二轮确认沟通 25 + 5 个，筛除 11 个，剩余 19 个未联系。两轮均无待核实的发送。</p>
             <details class="guide-run-detail">
               <summary>查看两轮跳过原因</summary>
               <p>第一轮有 4 个方向不匹配，2 个招聘类型不符或未标明，2 个详情页缺少可核实的公司信息。第二轮对应数量为 2 个、7 个和 2 个。两轮去重跳过均为 0。</p>
             </details>
             <p><strong>第二轮投后复核</strong>　30 个标题都符合。逐条查看 JD，26 个明确涉及智能体研发、产品、应用或评测，3 个只部分相关，1 个量化岗仅用 Agent 辅助编程。明确匹配占 26 / 30（86.7%）。第一轮未逐条复核完整 JD。</p>
-            <p class="guide-note"><strong>如何选择</strong>　这次已手动填入中英文叫法，AI 没有补充新方向。两轮岗位不同，不能据此判断哪种方式更准。想区分「开发 Agent」和「用 Agent 工作」时，需要查看 JD。两次均未见平台限制，其他批次仍可能触发验证。</p>
+            <p class="guide-note"><strong>如何选择</strong>　海投推荐「AI 只提关键词」，提取后请核对别称。两轮岗位不同，不能据此判断哪种方式更准。想区分「开发 Agent」和「用 Agent 工作」时，需要查看 JD。两次均未见平台限制，其他批次仍可能触发验证。</p>
           </section>
           <section class="panel guide-card">
             <div class="guide-heading"><h2>图片发出去了吗？</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
@@ -428,7 +434,7 @@
               </table>
             </div>
             <p>占比按确认符合数除以选中数计算，待核实也在分母中。样本来自 AI 读过的岗位，只反映这批结果，无法据此推算全部搜索结果的准确率或回复率。</p>
-            <p class="guide-note"><strong>实测经验</strong>　AI 多找到了 3 个正文里写明接受应届生的岗位。本地规则误选了一个接受 Java 转岗的 PHP 岗。职位叫法清楚时先用本地规则，招聘类型藏在正文时再开逐岗判断。</p>
+            <p class="guide-note"><strong>实测经验</strong>　AI 多找到了 3 个正文里写明接受应届生的岗位。本地规则误选了一个接受 Java 转岗的 PHP 岗。只提关键词不会读取 JD。招聘类型藏在正文时，可改选「AI 逐岗读 JD」。</p>
           </section>
         </article>
         <article id="guide-faq" hidden>

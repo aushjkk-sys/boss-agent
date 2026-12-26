@@ -34,11 +34,11 @@ test('initialize 返回协议版本与 tools 能力', async () => {
   assert.ok(r.result.capabilities.tools);
 });
 
-test('tools/list 含 16 个工具（含 apply 与 chat 工具组）', async () => {
+test('tools/list 含 19 个工具（含逐岗判断、apply 与 chat 工具组）', async () => {
   const r = await handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, {});
   assert.equal(r.result.tools.length, TOOLS.length);
-  assert.equal(TOOLS.length, 16);
-  for (const name of ['boss_filter', 'boss_resume_get', 'boss_resume_set', 'boss_track', 'boss_apply_plan', 'boss_apply_run', 'boss_chat_inbox', 'boss_chat_thread', 'boss_chat_reply']) {
+  assert.equal(TOOLS.length, 19);
+  for (const name of ['boss_filter', 'boss_resume_get', 'boss_resume_set', 'boss_track', 'boss_apply_plan', 'boss_apply_run', 'boss_auto_start', 'boss_auto_decide', 'boss_auto_stop', 'boss_chat_inbox', 'boss_chat_thread', 'boss_chat_reply']) {
     assert.ok(r.result.tools.some((t) => t.name === name));
   }
   assert.ok(r.result.tools.every((t) => t.inputSchema));

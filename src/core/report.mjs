@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderHtmlReport } from './report-html.mjs';
+import { broadExclusion, matchingPolicy } from './matching.mjs';
 
 const esc = (value) => String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 const riskText = (risk) => (typeof risk === 'number' ? `${risk}/5` : '未评分');
@@ -25,7 +26,7 @@ export function splitMainAndRest(scored) {
     .map((s) => s.ev?.score)
     .filter((v) => typeof v === 'number' && !Number.isNaN(v));
   if (!numericScores.length) {
-    return { main: scored.slice(0, 8), rest: scored.slice(8) };
+    return { main: [], rest: scored.slice() };
   }
   const maxScore = Math.max(...numericScores);
   const threshold = maxScore > 5 ? 70 : 3.5;
@@ -33,13 +34,46 @@ export function splitMainAndRest(scored) {
   const rest = [];
   for (const item of scored) {
     const score = item.ev?.score;
-    if (typeof score === 'number' && score >= threshold && main.length < 8) {
+    const allowed = !item.ev || !Object.hasOwn(item.ev, 'shouldApply') || item.ev.shouldApply === true;
+    if (allowed && Number.isFinite(score) && score >= threshold && main.length < 8) {
       main.push(item);
     } else {
       rest.push(item);
     }
   }
   return { main, rest };
+}
+
+function groupJobs(jobs, evaluation, matching, prefs) {
+  const rows = jobs.map((job, index) => ({ job, ev: evaluation[job.id], index }));
+  if (!matching) {
+    rows.sort((a, b) => (b.ev?.score ?? -1) - (a.ev?.score ?? -1) || a.index - b.index);
+    return splitMainAndRest(rows);
+  }
+  const main = [], rest = [];
+  const seen = new Set();
+  for (const row of rows) {
+    if (seen.has(row.job.id)) continue;
+    seen.add(row.job.id);
+    const exclusion = broadExclusion(row.job, row.ev, matching, prefs);
+    if (exclusion) {
+      const reason = [exclusion, row.ev?.reason].filter(Boolean).join(' · ');
+      rest.push({ ...row, ev: { ...row.ev, reason } });
+    } else main.push(row);
+  }
+  return { main, rest };
+}
+
+function broadTable(rows) {
+  return [
+    '| 公司 | 岗位 | 招聘类型 | 薪资 | 判断依据 | 链接 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...rows.map(({ job, ev }) => {
+      const types = Array.isArray(ev.jobTypes) ? ev.jobTypes.join(' / ') : '';
+      return '| ' + [job.company, job.title, types || '未注明', job.salary || job.salaryRaw, ev.reason,
+        `[原岗位](${job.url})`].map(esc).join(' | ') + ' |';
+    }),
+  ].join('\n');
 }
 
 function greetingBlocks(items) {
@@ -62,20 +96,34 @@ function greetingBlocks(items) {
 
 export function renderReport({
   prefs = {},
+  matching,
+  simulationOnly = false,
   jobs = [],
   evaluation = {},
   rejected = [],
   generatedAt = new Date().toISOString().slice(0, 10),
 }) {
-  const scored = jobs.map((job, index) => ({ job, ev: evaluation[job.id], index }));
-  scored.sort((a, b) => (b.ev?.score ?? -1) - (a.ev?.score ?? -1) || a.index - b.index);
-  const { main, rest } = splitMainAndRest(scored);
+  const policy = matchingPolicy(matching, prefs);
+  const { main, rest } = groupJobs(jobs, evaluation, policy, prefs);
 
   const cities = (prefs.cities || []).map((c) => (typeof c === 'string' ? c : c.name)).filter(Boolean).join('、') || '未设置';
   const directions = (prefs.directions || []).join('、') || '未设置';
   const floor = prefs.salary?.floor ?? '未设置';
   const ceiling = prefs.salary?.ceiling;
   const months = prefs.experienceMonths ?? '未填写';
+
+  if (policy) {
+    return [
+      '# 海投筛选报告', '',
+      [generatedAt, cities, policy.directions.join('、'), policy.jobTypes.join('、') || '招聘类型不限'].join(' · '),
+      '', ...(simulationOnly ? ['仅供回测，未发起沟通。此清单不能执行真实投递。', ''] : []),
+      '按方向、招聘类型与明确指定的条件筛选。符合数未扣除历史沟通和每日额度。', '',
+      `## 符合（${main.length}）`, '', broadTable(main), '',
+      `## 未入选（${rest.length}）`, '', broadTable(rest), '',
+      `## 已按明确偏好排除（${rejected.length}）`, '',
+      ...rejected.map(r => `- ${esc(r.job?.title)} · ${esc(r.job?.company)} · ${esc(r.reasons?.join('、'))}`), '',
+    ].join('\n');
+  }
 
   const lines = [
     '# boss-job-agent 筛选报告',
@@ -130,13 +178,12 @@ export function exportReport({ outDir, format = 'md', ...data }) {
   const evaluation = data.evaluation || {};
   const rejected = data.rejected || [];
   const prefs = data.prefs || {};
-
-  const scored = jobs.map((job, index) => ({ job, ev: evaluation[job.id], index }));
-  scored.sort((a, b) => (b.ev?.score ?? -1) - (a.ev?.score ?? -1) || a.index - b.index);
-  const { main, rest } = splitMainAndRest(scored);
-
-  const md = renderReport({ prefs, jobs, evaluation, rejected, generatedAt });
-  const html = renderHtmlReport({ prefs, main, rest, rejected, generatedAt });
+  const matching = matchingPolicy(data.matching, prefs);
+  const simulationOnly = data.simulationOnly === true || Object.values(evaluation).some(ev => ev?.simulationOnly === true);
+  const { main, rest } = groupJobs(jobs, evaluation, matching, prefs);
+  const meta = { generatedAt, matching, simulationOnly: simulationOnly || undefined };
+  const md = renderReport({ prefs, jobs, evaluation, rejected, ...meta });
+  const html = renderHtmlReport({ prefs, main, rest, rejected, ...meta });
   const mdPath = join(outDir, 'report.md');
   const htmlPath = join(outDir, 'report.html');
   const jsonPath = join(outDir, 'report.json');
@@ -145,7 +192,7 @@ export function exportReport({ outDir, format = 'md', ...data }) {
   writeFileSync(htmlPath, html, 'utf8');
   writeFileSync(
     jsonPath,
-    JSON.stringify({ generatedAt, evaluation, jobs, rejected }, null, 2) + '\n',
+    JSON.stringify({ ...meta, evaluation, jobs, rejected }, null, 2) + '\n',
     'utf8',
   );
   if (format === 'json') return jsonPath;

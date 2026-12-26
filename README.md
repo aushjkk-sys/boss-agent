@@ -23,12 +23,40 @@
 
 ## 核心特性
 
-- **多宿主开箱即用**：一套零依赖核心，同时提供 **Skill**、**MCP Server（16 个工具）** 和 **CLI**，支持 Claude Code、Cursor、Codex、DSH 与任意 MCP 客户端。
+- **多宿主开箱即用**：一套零依赖核心，同时提供 **Skill**、**MCP Server（19 个工具）** 和 **CLI**，支持 Claude Code、Cursor、Codex、DSH 与任意 MCP 客户端。
 - **零第三方依赖 & Chrome/Edge 通吃**：纯 Node.js ESM（≥ 20），不装 Playwright / Puppeteer，不依赖额外大模型 API Key。
 - **中国特色求职诊断 + 行情统计**：内置城市产业带对照、国央企/考公渠道分流、招聘黑话避坑表，配合 `market` / `marketSummary` 用实时数据帮用户拍板。
 - **简历感知打分 + 单文件交互式 HTML 报告**：离线打开 `report.html` 即可筛选、排序、展开 JD、一键复制定制开场白并标记「已投/忽略」；支持 `--only-new` 每日增量去重。
 - **安全可控的自动打招呼（`apply` / `boss_apply_*`）**：默认只读预演，传 `--confirm` / `confirm: true` 才执行；自动跳过本地已投和页面显示「继续沟通」的岗位，默认每日上限 30（硬顶 50）、每条间隔 8–15 秒、遇安全验证或平台上限立刻熔断。
 - **带“人工接管闸门”的 AI 陪聊（`chat` / `boss_chat_*`）**：读取收件箱后自动把 HR 消息分成「常规寒暄 / 索要简历 / 需人工接管」三类；**凡涉及约面试、谈薪资、要微信/电话、确认单休外包或不合适，代码层自动拦截发消息，绝不替你乱拍板**。
+
+## 海投筛选
+
+本地 Skill 默认按海投处理筛岗请求。可以直接说「帮我筛杭州 Java 后端，实习、校招、社招都看，只回测」。仅按方向、指定的招聘类型和明确限制筛选。除非你要求，否则院校、年限、届别、英语、出差、外包和简历分数都不拦截。只指定搜索城市时按列表城市筛选。可以另行限定实际常驻地。
+
+宿主 Agent 读完整 JD 后提供分类。将 `matching` 设为 `{"mode":"broad","directions":["Java 后端"],"jobTypes":[]}`，传给 `boss_filter`、`boss_export` 与 `boss_auto_start`。空类型表示不限，多选取并集。校招包含春招、秋招。详情见 [海投规则与判断示例](skills/boss-job/references/flows/broad.md)。
+
+命令行复用已有分类文件。下列命令只生成回测报告与预览。
+
+```sh
+node src/cli.mjs export --input details.json --evaluation eval.json --mode broad --directions Java后端 --simulation-only --out ./tmp/preview
+node src/cli.mjs apply --input ./tmp/preview/report.json --limit 30 --json
+```
+
+`eval.json` 以岗位 ID 为键。每项含 `matchedDirections`、`jobTypes`、`shouldApply` 和 `reason`。按需加 `--job-types 实习,校招`。海投中的 `experienceMonths` 只记候选人经历，用户明确限制岗位要求年限时才设置 `maxRequiredMonths`。报告显示全部符合项，预览另列符合数、受本次上限或当日额度影响的暂缓数。回测报告不允许真实执行。
+
+旧清单与未传模式的底层调用沿用原来的精准评分方式。逐岗海投使用同样的授权和安全检查，将下文的最低分与风险否决条件替换为本轮的海投规则。
+
+## 本仓库新增功能 · 逐岗自动沟通
+
+让宿主 Agent 对照简历逐条评估完整 JD。你可以先说「用这份 details.json 做预演，4 分起，最多 5 个岗位，只看结果，别联系 HR」。预演不会打开岗位页面、点击按钮或消耗额度。
+
+1. 将宿主的 MCP 启动命令设为 `node`，唯一参数填本仓库 `src/mcp.mjs` 的绝对路径，加载 [本地 Skill](skills/boss-job/SKILL.md)。下方上游 npm 安装命令不含此改动。AI 判断由宿主提供，单独启动 Node.js 只会等待调用。
+2. 在仓库根目录用 `node src/cli.mjs resume import --file resume.md` 导入你同意用于匹配的简历，核对偏好。用 `boss_detail` 取得含完整 JD 的清单。真实沟通还要先执行 `node src/cli.mjs login` 并扫码登录。
+3. 宿主用 `boss_auto_start` 锁定一份清单、最低分和总上限，默认预演。只有你明确授权本轮直接联系时，宿主才能在开始时传 `confirm: true`。服务端信任宿主传来的授权，无法独立核验你的原话。预演不能中途升级。
+4. 宿主对每条 JD 调用 `boss_auto_decide`。真实模式下，AI 明确同意、达到分数线、提供理由且风险列表为空，再通过本地筛选、去重和页面核对，才会直接点击「立即沟通」。按清单顺序取前几个符合条件的岗位。平台可能发默认招呼，本流程不追加消息、回复或发送附件。
+
+任务只在同一个 MCP 进程中有效，最长 30 分钟，跨日、达到上限或异常时停止。使用 `boss_auto_stop` 可取消余下任务，已开始的操作可能完成。点击结果不明时会占用一个名额并标为 `pending`，请人工核实，勿重复联系。详见[调用示例与停止条件](skills/boss-job/references/flows/auto-apply.md)。
 
 ## 快速安装
 
@@ -102,25 +130,26 @@ npx dsh-boss-job safety                                           # 查看/调�
 | `setup [--host claude\|cursor\|codex\|dsh\|auto]` | 安装 Skill 并输出 MCP 接入配置 |
 | `mcp` | 以 MCP stdio server 运行 |
 
-## MCP 工具（16 个）
+## MCP 工具（19 个）
 
 - **环境与登录**：`boss_doctor` · `boss_login`
 - **偏好与简历**：`boss_prefs_get` · `boss_prefs_set` · `boss_resume_get` · `boss_resume_set`
 - **采集与筛选**：`boss_search` · `boss_filter` · `boss_detail`
 - **追踪与报告**：`boss_track` · `boss_export`
 - **可控投递**：`boss_apply_plan` · `boss_apply_run`
+- **逐岗自动沟通**：`boss_auto_start` · `boss_auto_decide` · `boss_auto_stop`
 - **HR 沟通辅助**：`boss_chat_inbox` · `boss_chat_thread` · `boss_chat_reply`
 
 ## 数据隐私、风控边界与免责声明
 
-- **纯本地运行**：所有数据（简历、问答底稿、追踪记录、聊天日志、报告、浏览器 Profile）仅保存在 `~/.dsh-boss-job/`（可通过 `BOSS_JOB_HOME` 覆盖），不上传云端、无遥测。
+- **本地存储与模型处理**：项目默认将数据保存在 `~/.dsh-boss-job/`（可通过 `BOSS_JOB_HOME` 覆盖）。宿主调用工具读取简历、JD 或聊天记录时，内容可能被送到宿主使用的云端模型。请按需脱敏。
 - **默认安全只读，写操作显式可控**：打招呼与发消息默认只做预演，必须由使用者显式确认执行，并强制受每日配额、随机长间隔、验证码熔断与敏感议题人工接管约束。
 - **合规提醒**：本项目仅供个人求职辅助使用，请遵守 Boss 直聘用户协议，合理控制频率；因高频或违规自动化操作产生的账号风控风险由使用者自行承担。
 
 ## 开发与贡献
 
 ```bash
-npm test                 # node:test 零依赖单元测试（91 用例）
+npm test                 # node:test 零依赖单元测试
 node src/cli.mjs --help
 ```
 

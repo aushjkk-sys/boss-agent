@@ -1,13 +1,14 @@
 /**
  * Persistent job tracker (`~/.dsh-boss-job/tracker.json`).
  * Powers daily incremental deduplication (`--only-new` / `onlyNew`) and
- * tracks application progress (`seen` / `applied` / `ignored` / `interview`).
+ * tracks application progress (`seen` / `applied` / `ignored` / `interview` / `pending`).
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { trackerFile } from './paths.mjs';
 
-export const VALID_STATUSES = ['seen', 'applied', 'ignored', 'interview'];
+export const VALID_STATUSES = ['seen', 'applied', 'ignored', 'interview', 'pending'];
+const detailUrl = id => `https://www.zhipin.com/job_detail/${encodeURIComponent(id)}.html`;
 
 export const DEFAULT_TRACKER = {
   version: 1,
@@ -26,7 +27,8 @@ export function loadTracker(env = process.env, { warn = () => {} } = {}) {
   const file = trackerFile(env);
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.jobs !== 'object' || parsed.jobs === null) {
+    if (!parsed || typeof parsed !== 'object' || !parsed.jobs || typeof parsed.jobs !== 'object' || Array.isArray(parsed.jobs)) {
+      warn('追踪文件缺少有效的 jobs 映射');
       return clone(DEFAULT_TRACKER);
     }
     return { version: parsed.version || 1, jobs: parsed.jobs };
@@ -74,7 +76,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
       company: job.company || prev?.company || '',
       salary: job.salary || job.salaryRaw || prev?.salary || '',
       city: job.city || job.searchCity || prev?.city || '',
-      url: job.url || prev?.url || `[https://www.zhipin.com/job_detail/$](https://www.zhipin.com/job_detail/$){id}.html`,
+      url: job.url || prev?.url || detailUrl(id),
       note: prev?.note || '',
       firstSeenAt: prev?.firstSeenAt || ts,
       lastSeenAt: ts,
@@ -97,7 +99,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
   };
 }
 
-/** Update status (`seen`/`applied`/`ignored`/`interview`) for one or more job IDs. */
+/** Update status for one or more job IDs, including uncertain first contacts. */
 export function markJobStatus(ids = [], status, { note, env = process.env, now = Date.now(), warn = () => {} } = {}) {
   if (!VALID_STATUSES.includes(status)) {
     throw new Error(`无效状态：${status}（可选：${VALID_STATUSES.join(' / ')}）`);
@@ -115,7 +117,7 @@ export function markJobStatus(ids = [], status, { note, env = process.env, now =
       company: '',
       salary: '',
       city: '',
-      url: `[https://www.zhipin.com/job_detail/$](https://www.zhipin.com/job_detail/$){id}.html`,
+      url: detailUrl(id),
       firstSeenAt: ts,
       lastSeenAt: ts,
     };
@@ -159,7 +161,7 @@ export function importStatuses(payload, { env = process.env, now = Date.now(), w
       company: '',
       salary: '',
       city: '',
-      url: `[https://www.zhipin.com/job_detail/$](https://www.zhipin.com/job_detail/$){id}.html`,
+      url: detailUrl(id),
       firstSeenAt: ts,
       lastSeenAt: ts,
     };
@@ -176,7 +178,7 @@ export function importStatuses(payload, { env = process.env, now = Date.now(), w
 }
 
 export function getTrackerStats(tracker) {
-  const counts = { total: 0, seen: 0, applied: 0, ignored: 0, interview: 0 };
+  const counts = { total: 0, seen: 0, applied: 0, ignored: 0, interview: 0, pending: 0 };
   for (const item of Object.values(tracker?.jobs || {})) {
     counts.total++;
     const st = VALID_STATUSES.includes(item?.status) ? item.status : 'seen';

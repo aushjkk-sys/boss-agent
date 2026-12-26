@@ -76,6 +76,11 @@ export function loadSafety(env = process.env, { warn = () => {} } = {}) {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8'));
     const base = clone(DEFAULT_SAFETY);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+        (Object.hasOwn(raw, 'daily') && (!raw.daily || typeof raw.daily !== 'object' || Array.isArray(raw.daily))) ||
+        (Object.hasOwn(raw, 'maxDailyGreets') && (!Number.isInteger(raw.maxDailyGreets) || raw.maxDailyGreets < 1))) {
+      warn('安全配置或每日额度格式无效');
+    }
     return {
       ...base,
       ...(raw && typeof raw === 'object' ? raw : {}),
@@ -116,9 +121,16 @@ export function updateSafetyConfig(patch = {}, env = process.env) {
   return { file, config: next };
 }
 
-export function getDailyUsage(env = process.env, now = Date.now()) {
-  const cfg = loadSafety(env);
+export function getDailyUsage(env = process.env, now = Date.now(), options = {}) {
+  const cfg = loadSafety(env, options);
   const day = dateKey(now);
+  if (Object.hasOwn(cfg.daily, day)) {
+    const item = cfg.daily[day];
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        ('greets' in item && (!Number.isInteger(item.greets) || item.greets < 0))) {
+      options.warn?.('当日打招呼计数无效');
+    }
+  }
   const entry = cfg.daily[day] || { greets: 0, replies: 0 };
   return {
     day,
@@ -132,8 +144,8 @@ export function getDailyUsage(env = process.env, now = Date.now()) {
   };
 }
 
-export function recordGreetUsage(count = 1, env = process.env, now = Date.now()) {
-  const cfg = loadSafety(env);
+export function recordGreetUsage(count = 1, env = process.env, now = Date.now(), options = {}) {
+  const cfg = loadSafety(env, options);
   const day = dateKey(now);
   const entry = cfg.daily[day] || { greets: 0, replies: 0 };
   entry.greets = (entry.greets || 0) + count;

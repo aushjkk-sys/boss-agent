@@ -8,7 +8,12 @@
  *   daily cap (`safety.json`), 8–15s randomized delay, and immediate circuit-breaker.
  */
 import { evalJs, sleep } from './cdp.mjs';
+import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { dataDir } from './paths.mjs';
 import { loadTracker, markJobStatus } from './tracker.mjs';
+import { loadPrefs } from './prefs.mjs';
+import { broadExclusion, matchingPolicy } from './matching.mjs';
 import { detectRiskState, getDailyUsage, recordGreetUsage } from './safety.mjs';
 
 const sleepRandom = ([min, max] = [8000, 15000]) => sleep(min + Math.floor(Math.random() * (max - min)));
@@ -39,18 +44,22 @@ export function planApply({
   jobs = [],
   evaluation = {},
   greetings = {},
+  matching,
+  prefs,
   minScore = null,
   limit = 10,
   env = process.env,
   now = Date.now(),
 } = {}) {
+  if (matching && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
+  const policy = matchingPolicy(matching, prefs);
   const usage = getDailyUsage(env, now);
   const tracker = loadTracker(env);
   const effectiveMinScore = minScore !== null && minScore !== undefined ? Number(minScore) : usage.minScore;
   const numericScores = (jobs || [])
     .map((j) => evaluation?.[j?.id]?.score)
     .filter((v) => typeof v === 'number' && !Number.isNaN(v));
-  const threshold = normalizeThreshold(numericScores, effectiveMinScore);
+  const threshold = policy && minScore == null ? null : normalizeThreshold(numericScores, effectiveMinScore);
 
   const candidates = [];
   const skipped = [];
@@ -62,14 +71,29 @@ export function planApply({
     seenIds.add(id);
 
     const tracked = tracker.jobs[id];
-    if (tracked && ['applied', 'interview', 'ignored'].includes(tracked.status)) {
-      skipped.push({ id, title: job.title || '', company: job.company || '', reason: `本地已标记为 ${tracked.status}` });
+    const status = tracked?.status || job.trackStatus;
+    if (['applied', 'interview', 'ignored', 'pending'].includes(status)) {
+      skipped.push({ id, title: job.title || '', company: job.company || '', reason: `本地已标记为 ${status}` });
       continue;
     }
 
     const ev = evaluation?.[id] || null;
-    const score = typeof ev?.score === 'number' ? ev.score : null;
-    if (score !== null && score < threshold) {
+    if (policy) {
+      const reason = broadExclusion(job, ev, policy, prefs);
+      if (reason) {
+        skipped.push({ id, title: job.title, company: job.company, reason });
+        continue;
+      }
+    } else if (ev && Object.hasOwn(ev, 'shouldApply') && ev.shouldApply !== true) {
+      skipped.push({ id, title: job.title || '', company: job.company || '', reason: '评估未明确同意投递' });
+      continue;
+    }
+    const score = ev?.score;
+    if (threshold !== null && (!Number.isFinite(score) || score < 0 || score > 100 || !Number.isFinite(threshold))) {
+      skipped.push({ id, title: job.title || '', company: job.company || '', reason: '缺少有效评分或阈值' });
+      continue;
+    }
+    if (threshold !== null && score < threshold) {
       skipped.push({ id, title: job.title || '', company: job.company || '', reason: `评分 ${score} 低于阈值 ${threshold}` });
       continue;
     }
@@ -83,12 +107,13 @@ export function planApply({
       url: job.url || buildDetailUrl(job),
       lid: job.lid || '',
       securityId: job.securityId || '',
-      score,
+      score: Number.isFinite(score) ? score : null,
+      ...(policy ? { matchedDirections: ev.matchedDirections, jobTypes: ev.jobTypes || [], reason: ev.reason } : {}),
       greeting,
     });
   }
 
-  candidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  if (!policy) candidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   const requestedLimit = Math.max(1, Math.floor(Number(limit || 10)));
   const maxAllowed = Math.min(requestedLimit, usage.remainingGreets);
   const selected = candidates.slice(0, maxAllowed);
@@ -107,6 +132,7 @@ export function planApply({
     day: usage.day,
     quota: usage,
     threshold,
+    ...(policy ? { matching: policy, eligibleCount: candidates.length, deferredCount: deferred.length } : {}),
     selectedCount: selected.length,
     skippedCount: skipped.length,
     selected,
@@ -174,7 +200,13 @@ export function buildSendGreetingExpr(text) {
   })()`;
 }
 
-async function defaultInspectDetail(cdp, timeoutMs = 14000) {
+export function sameJob(href, expected) {
+  if (!URL.canParse(href)) return false;
+  const parsed = new URL(href);
+  return parsed.origin + parsed.pathname === expected;
+}
+
+export async function defaultInspectDetail(cdp, timeoutMs = 14000, expectedUrl) {
   const deadline = Date.now() + timeoutMs;
   let last = null;
   while (Date.now() < deadline) {
@@ -182,13 +214,37 @@ async function defaultInspectDetail(cdp, timeoutMs = 14000) {
       last = await evalJs(cdp, INSPECT_STARTCHAT_EXPR, { timeoutMs: 5000 });
       const risk = detectRiskState(last);
       if (risk.risk) return last;
-      if (last.found && last.hasJd) return last;
+      if (last.found && last.hasJd && (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
     } catch {
       // navigation in flight
     }
     await sleep(500);
   }
   return last;
+}
+
+// Also serialize separate CLI and MCP processes using the same browser profile.
+export async function withApplyLock(env, task) {
+  const home = dataDir(env);
+  mkdirSync(home, { recursive: true });
+  const path = join(home, 'apply.lock');
+  let fd;
+  try {
+    fd = openSync(path, 'wx', 0o600);
+  } catch (err) {
+    if (err.code === 'EEXIST') throw new Error('已有投递在执行，已停止。请核实运行状态及 apply.lock。');
+    throw err;
+  }
+  try {
+    return await task();
+  } finally {
+    closeSync(fd);
+    unlinkSync(path);
+  }
+}
+
+export function executeApply(options) {
+  return withApplyLock(options.env || process.env, () => executeApproved(options));
 }
 
 /**
@@ -198,7 +254,7 @@ async function defaultInspectDetail(cdp, timeoutMs = 14000) {
  * - Halts immediately on CAPTCHA / daily limit / login expiry
  * - Updates tracker.json (`applied`) and safety.json daily counter
  */
-export async function executeApply({
+async function executeApproved({
   cdp,
   candidates = [],
   env = process.env,
@@ -219,6 +275,11 @@ export async function executeApply({
 
   for (let i = 0; i < candidates.length; i++) {
     const item = candidates[i];
+    const tracked = loadTracker(env).jobs[item.id];
+    if (tracked && tracked.status !== 'seen') {
+      results.push({ id: item.id, status: 'skipped', reason: '本地状态已变化' });
+      continue;
+    }
     const tsNow = typeof now === 'function' ? now() : now;
     const usage = getDailyUsage(env, tsNow);
     if (usage.remainingGreets <= 0) {

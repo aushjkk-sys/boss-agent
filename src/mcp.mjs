@@ -11,10 +11,12 @@ import { resolveCities } from './core/city.mjs';
 import { fetchDetails } from './core/detail.mjs';
 import { loadPrefs, mergePrefs, savePrefs } from './core/prefs.mjs';
 import { applyFilters } from './core/filter.mjs';
+import { JOB_TYPES, matchingPolicy, filterPrefs, planMatching } from './core/matching.mjs';
 import { summarizeMarket } from './core/market.mjs';
 import { loadCandidateProfile, loadQa, mergeQa, saveQa, saveResume } from './core/resume.mjs';
 import { getTrackerStats, importStatuses, listTrackedJobs, loadTracker, markJobStatus, recordSeen } from './core/tracker.mjs';
 import { executeApply, planApply } from './core/apply.mjs';
+import { createAutoApply } from './core/auto-apply.mjs';
 import { fetchInbox, readThread, sendChatReply } from './core/chat.mjs';
 import { exportReport } from './core/report.mjs';
 import { dataDir, jobsDir, reportsDir } from './core/paths.mjs';
@@ -23,6 +25,16 @@ import { readRuntime } from './core/runtime.mjs';
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 export const PROTOCOL_VERSION = '2024-11-05';
+
+const matchingSchema = {
+  type: 'object', additionalProperties: false, required: ['mode'],
+  description: '海投选 broad。只按岗位方向、指定的招聘类型和用户明确的限制，不设默认分数线。精准模式选 scored。',
+  properties: {
+    mode: { type: 'string', enum: ['broad', 'scored'] },
+    directions: { type: 'array', items: { type: 'string' }, description: '目标岗位方向，省略时读取偏好' },
+    jobTypes: { type: 'array', items: { type: 'string', enum: JOB_TYPES }, description: '空数组不限类型，校招包含春招与秋招' },
+  },
+};
 
 export const TOOLS = [
   {
@@ -59,6 +71,7 @@ export const TOOLS = [
         input: { type: 'string', description: 'boss_search 或 boss_detail 返回的本地 JSON 文件路径（推荐，省 Token）' },
         jobs: { type: 'array', items: { type: 'object' }, description: '直接传入岗位数组（与 input 二选一）' },
         prefs: { type: 'object', description: '可选：临时合并的筛选偏好（仅本次生效，不写盘）' },
+        matching: matchingSchema,
       },
     },
   },
@@ -116,7 +129,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['stats', 'list', 'mark', 'import'], description: '默认 stats' },
-        status: { type: 'string', enum: ['seen', 'applied', 'ignored', 'interview'], description: 'mark 时的目标状态，或 list 时的过滤状态' },
+        status: { type: 'string', enum: ['seen', 'applied', 'ignored', 'interview', 'pending'], description: 'mark 时的目标状态，或 list 时的过滤状态' },
         ids: { type: 'array', items: { type: 'string' }, description: 'mark 时的岗位 id 列表' },
         note: { type: 'string', description: 'mark 时的可选备注' },
         limit: { type: 'number', description: 'list 时最大返回条数，默认 50' },
@@ -135,19 +148,22 @@ export const TOOLS = [
         jobs: { type: 'array', items: { type: 'object' }, description: '直接传入岗位数组（兼容旧调用）' },
         evaluation: {
           type: 'object',
-          description: '{ [jobId]: { fit, reachability, growth, risk, score, reason, greeting?, missingSkills?, riskFlags? } }',
+          description: '海投传 { [jobId]: { matchedDirections, jobTypes, shouldApply, reason } }。精准模式另含 score、riskFlags 等。',
         },
         outDir: { type: 'string' },
+        matching: matchingSchema,
+        simulationOnly: { type: 'boolean', description: '回测报告禁止用于真实执行' },
       },
     },
   },
   {
     name: 'boss_apply_plan',
-    description: '只读预演自动打招呼计划：结合 tracker.json 去重、按评分阈值与今日剩余配额生成待投清单（绝不点击发送）',
+    description: '只读预演。海投按方向、招聘类型和明确限制匹配，精准模式按评分筛选。分别显示符合数和可执行数。',
     inputSchema: {
       type: 'object',
       properties: {
         input: { type: 'string', description: 'report.json / details.json / filtered.json 路径' },
+        matching: matchingSchema,
         evaluation: { type: 'object', description: '可选：评分与定制开场白映射 { [jobId]: { score, greeting } }' },
         minScore: { type: 'number', description: '最低投递分（默认读取 safety.json，通常 3.5）' },
         limit: { type: 'number', description: '本次最多计划数量，默认 10' },
@@ -162,6 +178,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         input: { type: 'string', description: 'report.json / details.json 路径' },
+        matching: matchingSchema,
         ids: { type: 'array', items: { type: 'string' }, description: '可选：限定只投这些已确认的 jobId' },
         greetings: { type: 'object', description: '可选：{ [jobId]: "定制开场白" }' },
         minScore: { type: 'number', description: '最低投递分阈值' },
@@ -169,6 +186,43 @@ export const TOOLS = [
         confirm: { type: 'boolean', description: '安全确认开关：必须为 true 才会真正点击立即沟通，否则只返回预演计划' },
       },
       required: ['input'],
+    },
+  },
+  {
+    name: 'boss_auto_start',
+    description: '逐条返回完整 JD，默认预演。海投传 matching.mode=broad，精准模式要求 minScore。只有已授权当前清单、规则和上限才能用 confirm=true。',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        input: { type: 'string', description: '含完整 JD 的本地 details.json、filtered.json 或 report.json' },
+        matching: matchingSchema,
+        minScore: { type: 'number', minimum: 1, maximum: 5 },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        confirm: { type: 'boolean', default: false },
+      },
+      required: ['input', 'limit'],
+    },
+  },
+  {
+    name: 'boss_auto_decide',
+    description: '只提交当前 next 岗位的独立判断。已授权的真实任务将立即对通过校验的岗位点击「立即沟通」，预演不会点击。收到 done=true 或异常必须停止。',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        runId: { type: 'string' }, jobId: { type: 'string' },
+        shouldApply: { type: 'boolean' }, score: { type: 'number', minimum: 1, maximum: 5 },
+        matchedDirections: { type: 'array', items: { type: 'string' }, description: '海投必传。根据实际职责选取匹配的目标方向原词，不符填 []' },
+        jobTypes: { type: 'array', items: { type: 'string', enum: JOB_TYPES }, description: '按 JD 标注，可多选。未识别用 []' },
+        reason: { type: 'string', minLength: 1 }, riskFlags: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['runId', 'jobId', 'shouldApply', 'reason'],
+    },
+  },
+  {
+    name: 'boss_auto_stop',
+    description: '撤销本轮剩余授权并返回结果，不能撤回已经执行的沟通。',
+    inputSchema: {
+      type: 'object', additionalProperties: false, properties: { runId: { type: 'string' } }, required: ['runId'],
     },
   },
   {
@@ -213,6 +267,12 @@ export const TOOLS = [
 ];
 
 const envOf = (ctx) => ctx.env || process.env;
+const autoSessions = new WeakMap();
+
+function autoSession(ctx) {
+  if (!autoSessions.has(ctx)) autoSessions.set(ctx, createAutoApply({ env: envOf(ctx) }));
+  return autoSessions.get(ctx);
+}
 
 function timestamp() {
   const d = new Date();
@@ -228,11 +288,12 @@ function readJobsPayload(file) {
   const parsed = JSON.parse(readFileSync(String(file), 'utf8'));
   if (Array.isArray(parsed)) return { jobs: parsed, rejected: [], evaluation: {} };
   const evaluation = parsed.evaluation && typeof parsed.evaluation === 'object' ? parsed.evaluation : {};
+  const meta = { matching: parsed.matching, simulationOnly: parsed.simulationOnly === true };
   if (Array.isArray(parsed.kept)) {
-    return { jobs: parsed.kept, rejected: Array.isArray(parsed.rejected) ? parsed.rejected : [], evaluation };
+    return { jobs: parsed.kept, rejected: Array.isArray(parsed.rejected) ? parsed.rejected : [], evaluation, ...meta };
   }
   if (Array.isArray(parsed.jobs)) {
-    return { jobs: parsed.jobs, rejected: Array.isArray(parsed.rejected) ? parsed.rejected : [], evaluation };
+    return { jobs: parsed.jobs, rejected: Array.isArray(parsed.rejected) ? parsed.rejected : [], evaluation, ...meta };
   }
   throw new Error(`无法从 ${file} 读出职位数组`);
 }
@@ -421,9 +482,10 @@ const MCP_TOOL_HANDLERS = {
 
   async boss_filter(args, ctx) {
     const env = envOf(ctx);
-    let jobs;
+    let jobs, source;
     if (args.input) {
-      ({ jobs } = readJobsPayload(args.input));
+      source = readJobsPayload(args.input);
+      jobs = source.jobs;
     } else if (Array.isArray(args.jobs)) {
       jobs = args.jobs;
     } else {
@@ -431,11 +493,13 @@ const MCP_TOOL_HANDLERS = {
     }
     const basePrefs = ((ctx.prefs && ctx.prefs.load) || (() => loadPrefs(env)))();
     const effectivePrefs = args.prefs && typeof args.prefs === 'object' ? mergePrefs(basePrefs, args.prefs) : basePrefs;
-    const { kept, rejected } = applyFilters(jobs, effectivePrefs);
+    const matching = matchingPolicy(args.matching ?? source?.matching, effectivePrefs);
+    const { kept, rejected } = applyFilters(jobs, filterPrefs(effectivePrefs, matching));
     const dir = jobsDir(timestamp(), env);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, 'filtered.json');
-    writeFileSync(file, JSON.stringify({ kept, rejected }, null, 2) + '\n', 'utf8');
+    writeFileSync(file, JSON.stringify({ kept, rejected, matching, simulationOnly: source?.simulationOnly || undefined,
+      evaluation: source?.evaluation }, null, 2) + '\n', 'utf8');
     return {
       keptCount: kept.length,
       rejectedCount: rejected.length,
@@ -555,9 +619,10 @@ const MCP_TOOL_HANDLERS = {
   async boss_export(args, ctx) {
     const env = envOf(ctx);
     let jobs = [];
-    let rejected = [];
+    let rejected = [], source;
     if (args.input) {
-      ({ jobs, rejected } = readJobsPayload(args.input));
+      source = readJobsPayload(args.input);
+      ({ jobs, rejected } = source);
     } else if (Array.isArray(args.jobs)) {
       jobs = args.jobs;
       rejected = Array.isArray(args.rejected) ? args.rejected : [];
@@ -570,7 +635,9 @@ const MCP_TOOL_HANDLERS = {
       prefs: (ctx.prefs && ctx.prefs.load ? ctx.prefs.load : () => loadPrefs(env))(),
       jobs,
       rejected,
-      evaluation: args.evaluation || {},
+      evaluation: args.evaluation || source?.evaluation || {},
+      matching: args.matching ?? source?.matching,
+      simulationOnly: args.simulationOnly === true || source?.simulationOnly === true,
       generatedAt: new Date().toISOString().slice(0, 10),
     });
     const reportDir = dirname(report);
@@ -586,8 +653,10 @@ const MCP_TOOL_HANDLERS = {
   async boss_apply_plan(args, ctx) {
     const env = envOf(ctx);
     if (!args.input) throw new Error('input 不能为空');
-    const { jobs, evaluation: fileEval } = readJobsPayload(args.input);
+    const payload = readJobsPayload(args.input);
+    const { jobs, evaluation: fileEval } = payload;
     return planApply({
+      matching: planMatching(payload, args.matching, false),
       jobs,
       evaluation: args.evaluation || fileEval,
       minScore: args.minScore ?? null,
@@ -599,11 +668,12 @@ const MCP_TOOL_HANDLERS = {
   async boss_apply_run(args, ctx) {
     const env = envOf(ctx);
     if (!args.input) throw new Error('input 不能为空');
-    const { jobs, evaluation: fileEval } = readJobsPayload(args.input);
-    const filteredJobs = Array.isArray(args.ids) && args.ids.length
-      ? jobs.filter((j) => args.ids.includes(j.id))
-      : jobs;
+    const payload = readJobsPayload(args.input);
+    const { jobs, evaluation: fileEval } = payload;
+    if (args.ids !== undefined && !Array.isArray(args.ids)) throw new Error('ids 必须是岗位 ID 数组');
+    const filteredJobs = args.ids === undefined ? jobs : jobs.filter((j) => args.ids.includes(j.id));
     const plan = planApply({
+      matching: planMatching(payload, args.matching, args.confirm === true),
       jobs: filteredJobs,
       evaluation: args.evaluation || fileEval,
       greetings: args.greetings || {},
@@ -631,6 +701,10 @@ const MCP_TOOL_HANDLERS = {
       session.cdp.close();
     }
   },
+
+  boss_auto_start(args, ctx) { return autoSession(ctx).start(args); },
+  boss_auto_decide(args, ctx) { return autoSession(ctx).decide(args); },
+  boss_auto_stop(args, ctx) { return autoSession(ctx).stop(args); },
 
   async boss_chat_inbox(args, ctx) {
     const env = envOf(ctx);

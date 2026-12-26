@@ -21,6 +21,22 @@ An end-to-end open-source AI job-hunting agent for **Boss直聘 (Boss Zhipin)** 
 - **Screening, resume matching & interactive HTML report**: Preference interview + local `resume.md` / `qa.json` → real Chrome/Edge daily incremental collection → hard filters, resume-aware scoring & tailored greetings → offline single-file `report.html`.
 - **Safeguarded auto-greeting & AI-assisted recruiter chat (opt-in)**: Dry-run preview by default; explicit confirmation required; daily caps, 8–15s randomized delays, deduplication, CAPTCHA circuit breaker, and **code-enforced human handoff** for interview scheduling, salary negotiation, personal contact sharing, and rejections.
 
+## Broad matching
+
+The local Skill defaults to broad matching for screening. The host reads each full job description and labels the job direction and recruiting types. Only the requested direction, specified types and explicit preferences determine eligibility. Scores, résumé tenure and job caveats do not veto a match. The report lists every match. The preview shows separate counts for eligible and deferred postings.
+
+Pass `matching: { mode: "broad", directions: ["Java 后端"], jobTypes: [] }` to the filter, export and per-job start tools. An empty type list accepts all types. See the [classification example](skills/boss-job/references/flows/broad.md). Use `simulationOnly: true` on export or CLI `--simulation-only` for a preview-only report. Older calls without a policy retain the scored workflow. Both modes keep the same authorization, quota and duplicate checks.
+
+## Per-job contact in this fork
+
+Configure the host to launch `node` with the absolute path to this checkout’s `src/mcp.mjs` as its only argument. Load the [local Skill](skills/boss-job/SKILL.md). The upstream npm commands below omit this feature. The host agent evaluates each full job description against the résumé. The Node.js process waits for tool calls.
+
+1. Import an approved résumé with `node src/cli.mjs resume import --file resume.md`, review preferences and collect full descriptions with `boss_detail`. Live contact requires a signed-in browser via `node src/cli.mjs login`.
+2. Start with a preview, e.g. “Preview details.json with a minimum score of 4/5 and a limit of five jobs. Do not contact anyone.” The host calls `boss_auto_start` with a fixed list, threshold and limit. The server relies on the host to set `confirm: true` only with explicit permission for that run. A preview cannot become a live run.
+3. The host calls `boss_auto_decide` for each job in order. Live contact requires an affirmative decision, a sufficient score, supporting evidence, no risk flags, and successful local and page checks. The first eligible jobs count toward the limit. Clicking the initial contact button may send the platform greeting. This flow sends no additional messages or attachments.
+
+The run expires after 30 minutes, at local midnight, or when the MCP process exits. Use `boss_auto_stop` to cancel remaining work. An action in progress may finish. An uncertain click consumes one slot, stops the run and leaves a `pending` status for manual review. See the [tool examples](skills/boss-job/references/flows/auto-apply.md).
+
 ## Quick Start
 
 Requires **Node.js ≥ 20** and **Google Chrome** or **Microsoft Edge**.
@@ -54,18 +70,19 @@ npx dsh-boss-job chat inbox --unread-only
 npx dsh-boss-job safety
 ```
 
-## MCP Tools (16)
+## MCP Tools (19)
 
 - **Environment & Auth**: `boss_doctor` · `boss_login`
 - **Preferences & Resume**: `boss_prefs_get` · `boss_prefs_set` · `boss_resume_get` · `boss_resume_set`
 - **Collection & Filtering**: `boss_search` · `boss_filter` · `boss_detail`
 - **Tracking & Reports**: `boss_track` · `boss_export`
 - **Safeguarded Apply**: `boss_apply_plan` · `boss_apply_run`
+- **Per-job Contact**: `boss_auto_start` · `boss_auto_decide` · `boss_auto_stop`
 - **Recruiter Chat Assist**: `boss_chat_inbox` · `boss_chat_thread` · `boss_chat_reply`
 
 ## Privacy, Safety & Compliance
 
-- All runtime data stays locally under `~/.dsh-boss-job/` (override via `BOSS_JOB_HOME`). No cloud upload, no telemetry.
+- Runtime data defaults to `~/.dsh-boss-job/` (override via `BOSS_JOB_HOME`). The host may send tool results, including résumé, job and chat data, to its model provider. Redact sensitive information first.
 - Read-only by default. Greeting and chat replies require explicit confirmation (`--confirm` / `confirm: true`) and enforce daily caps, randomized delays, CAPTCHA circuit breakers, and mandatory human handoff for sensitive recruiter topics.
 - For personal job-search assistance only. Please respect Boss Zhipin's Terms of Service.
 

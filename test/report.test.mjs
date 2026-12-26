@@ -60,6 +60,13 @@ test('5 分制下按 3.5 分划分主投与备选，并兼容 salaryRaw', () => 
 test('未评分岗位降级并标注', () => {
   const md = renderReport({ prefs, jobs: [job], evaluation: {}, generatedAt: '2026-11-22' });
   assert.match(md, /未评分/);
+  assert.match(md, /## 主投（0）/);
+});
+
+test('高分但明确否决的岗位留在备选', () => {
+  const md = renderReport({ prefs, jobs: [job], evaluation: { a: { score: 5, shouldApply: false } } });
+  assert.match(md, /## 主投（0）/);
+  assert.match(md, /## 备选（1）/);
 });
 
 test('renderHtmlReport 生成零依赖单文件网页并安全转义 </script>', () => {

@@ -13,6 +13,7 @@ import { sleep } from './core/cdp.mjs';
 import { fetchDetails } from './core/detail.mjs';
 import { loadPrefs } from './core/prefs.mjs';
 import { applyFilters } from './core/filter.mjs';
+import { filterPrefs, matchingPolicy, planMatching } from './core/matching.mjs';
 import { formatMarketSummary, summarizeMarket } from './core/market.mjs';
 import { loadCandidateProfile, saveResume } from './core/resume.mjs';
 import { getTrackerStats, importStatuses, listTrackedJobs, loadTracker, markJobStatus, recordSeen } from './core/tracker.mjs';
@@ -60,6 +61,15 @@ function toCityEntry(text) {
   return /^\d+$/.test(text) ? { code: text } : { name: text };
 }
 
+function cliMatching(flags, source) {
+  if (flags.mode === undefined && flags.directions === undefined && flags['job-types'] === undefined) return undefined;
+  return {
+    mode: flags.mode ?? 'broad',
+    directions: flags.directions === undefined ? source?.directions : splitList(flags.directions),
+    jobTypes: flags['job-types'] === undefined ? source?.jobTypes : splitList(flags['job-types']),
+  };
+}
+
 function timestamp() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -87,9 +97,10 @@ export function readJobs(file) {
 function readJobsAndEval(file) {
   const parsed = JSON.parse(readFileSync(file, 'utf8'));
   if (Array.isArray(parsed)) return { jobs: parsed, evaluation: {} };
-  const jobs = Array.isArray(parsed.kept) ? parsed.kept : Array.isArray(parsed.jobs) ? parsed.jobs : [];
+  const jobs = Array.isArray(parsed.kept) ? parsed.kept : parsed.jobs;
+  if (!Array.isArray(jobs)) throw new Error(`无法从 ${file} 读出职位数组`);
   const evaluation = parsed.evaluation && typeof parsed.evaluation === 'object' ? parsed.evaluation : {};
-  return { jobs, evaluation };
+  return { jobs, evaluation, matching: parsed.matching, simulationOnly: parsed.simulationOnly === true };
 }
 
 const MISSING_BROWSER_HINT =
@@ -331,7 +342,7 @@ export const COMMANDS = {
         return 0;
       }
       io.stdout(
-        `岗位追踪统计：总计 ${stats.total} | 已看(seen) ${stats.seen} | 已投(applied) ${stats.applied} | 约面(interview) ${stats.interview} | 忽略(ignored) ${stats.ignored}\n`,
+        `岗位追踪统计：总计 ${stats.total} | 已看(seen) ${stats.seen} | 已投(applied) ${stats.applied} | 待核实(pending) ${stats.pending} | 约面(interview) ${stats.interview} | 忽略(ignored) ${stats.ignored}\n`,
       );
       return 0;
     },
@@ -342,7 +353,7 @@ export const COMMANDS = {
       const flags = parseFlags(args);
       const inputFile = flags.input || flags.in;
       if (!inputFile) {
-        io.stderr('用法：dsh-boss-job apply --input <report.json|details.json> [--evaluation <eval.json>] [--limit 10] [--min-score 3.5] [--confirm] [--json]\n');
+        io.stderr('用法：dsh-boss-job apply --input <report.json|details.json> [--evaluation <eval.json>] [--mode broad --directions Java后端 --job-types 校招,社招] [--limit 10] [--min-score 3.5] [--confirm] [--json]\n');
         return 1;
       }
       const loaded = readJobsAndEval(String(inputFile));
@@ -350,22 +361,25 @@ export const COMMANDS = {
       const evaluation = evalFile ? JSON.parse(readFileSync(String(evalFile), 'utf8')) : loaded.evaluation;
       const plan = planApply({
         jobs: loaded.jobs,
+        matching: planMatching(loaded, cliMatching(flags, loaded.matching), flags.confirm === true),
         evaluation,
         minScore: flags['min-score'] !== undefined ? Number(flags['min-score']) : null,
         limit: flags.limit !== undefined ? Number(flags.limit) : 10,
         env: io.env,
       });
 
-      if (!flags.confirm) {
+      if (flags.confirm !== true) {
         if (flags.json) {
           io.stdout(JSON.stringify({ dryRun: true, ...plan }, null, 2) + '\n');
           return 0;
         }
+        if (plan.matching) io.stdout(`海投符合 ${plan.eligibleCount} 个，受额度或本次上限限制暂缓 ${plan.deferredCount} 个。\n`);
         io.stdout(`【预演模式】今日打招呼已用 ${plan.quota.greets}/${plan.quota.maxDailyGreets}，本次待投 ${plan.selectedCount} 个（跳过 ${plan.skippedCount} 个）：\n`);
         for (const item of plan.selected) {
           io.stdout(`- ${item.title} @ ${item.company}（${item.salary || '未知'}，评分 ${item.score ?? '-'}）${item.greeting ? ' [含定制开场白]' : ''}\n`);
         }
-        io.stdout('\n确认无误后追加 --confirm 执行实际打招呼（每条间隔 8–15 秒，遇风控自动停止）。\n');
+        io.stdout(loaded.simulationOnly ? '\n本报告仅用于回测，不能实际投递。\n' :
+          '\n确认无误后追加 ' + (plan.matching ? '--mode broad ' : '') + '--confirm 执行实际打招呼（每条间隔 8–15 秒，遇风控自动停止）。\n');
         return 0;
       }
 
@@ -467,8 +481,8 @@ export const COMMANDS = {
             company: flags.company ? String(flags.company) : '',
             index: flags.index !== undefined ? Number(flags.index) : null,
             text: String(flags.text),
-            confirm: Boolean(flags.confirm),
-            confirmHandoff: Boolean(flags['confirm-handoff'] || flags.confirmHandoff),
+            confirm: flags.confirm === true,
+            confirmHandoff: flags['confirm-handoff'] === true || flags.confirmHandoff === true,
             env: io.env,
           });
           if (flags.json) {
@@ -578,13 +592,15 @@ export const COMMANDS = {
         io.stderr('用法：dsh-boss-job filter --input <jobs.json|details.json> [--out <dir>] [--json]\n');
         return 1;
       }
-      const jobs = readJobs(String(inputFile));
+      const loaded = readJobsAndEval(String(inputFile));
       const prefs = loadPrefs(io.env, { warn: (m) => io.stderr(`[warn] ${m}\n`) });
-      const { kept, rejected } = applyFilters(jobs, prefs);
+      const matching = matchingPolicy(cliMatching(flags, loaded.matching) ?? loaded.matching, prefs);
+      const { kept, rejected } = applyFilters(loaded.jobs, filterPrefs(prefs, matching));
       const dir = flags.out ? String(flags.out) : jobsDir(timestamp(), io.env);
       mkdirSync(dir, { recursive: true });
       const file = join(dir, 'filtered.json');
-      writeFileSync(file, JSON.stringify({ kept, rejected }, null, 2) + '\n', 'utf8');
+      writeFileSync(file, JSON.stringify({ kept, rejected, matching, simulationOnly: loaded.simulationOnly || undefined,
+        evaluation: loaded.evaluation }, null, 2) + '\n', 'utf8');
       if (flags.json) {
         io.stdout(JSON.stringify({ keptCount: kept.length, rejectedCount: rejected.length, file, kept, rejected }) + '\n');
         return 0;
@@ -609,12 +625,14 @@ export const COMMANDS = {
       const jobs = Array.isArray(parsed) ? parsed : Array.isArray(parsed.kept) ? parsed.kept : parsed.jobs || [];
       const rejected = Array.isArray(parsed.rejected) ? parsed.rejected : [];
       const prefs = loadPrefs(io.env, { warn: (m) => io.stderr(`[warn] ${m}\n`) });
-      let evaluation = {};
+      let evaluation = parsed.evaluation || {};
       const evalFile = flags.evaluation || flags.eval;
       if (evalFile) evaluation = JSON.parse(readFileSync(String(evalFile), 'utf8'));
       const outDir = flags.out ? String(flags.out) : reportsDir(timestamp(), io.env);
       const mdPath = exportReport({
         outDir,
+        matching: cliMatching(flags, parsed.matching) ?? parsed.matching,
+        simulationOnly: parsed.simulationOnly === true || flags['simulation-only'] === true,
         prefs,
         jobs,
         rejected,
@@ -727,6 +745,7 @@ export function helpText() {
     '示例：dsh-boss-job setup --host claude && dsh-boss-job login',
     '      dsh-boss-job resume import --file my-resume.md',
     '      dsh-boss-job search --queries "关键词A,关键词B" --cities "杭州,上海" --only-new',
+    '      dsh-boss-job export --input details.json --evaluation eval.json --mode broad --directions Java后端 --job-types 校招,社招 --simulation-only',
     '      dsh-boss-job apply --input <report.json> --limit 10           # 预演',
     '      dsh-boss-job apply --input <report.json> --limit 10 --confirm # 确认投递',
     '      dsh-boss-job chat inbox --unread-only',

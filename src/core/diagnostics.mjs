@@ -11,6 +11,7 @@ import { dateKey } from './safety.mjs';
 const contexts = new AsyncLocalStorage();
 const retentionDays = 14;
 const filePattern = /^boss-(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const evidencePattern = /^(\d{4}-\d{2}-\d{2})-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.(?:png|json)$/;
 const folder = env => resolve(dataDir(env), 'logs');
 const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url),'utf8')).version;
 const cleanupDates = new Map();
@@ -47,6 +48,17 @@ function unsafeFile(file) {
   } catch (err) { if (err.code !== 'ENOENT') throw err; return false; }
 }
 
+function expireFiles(dir,pattern,cutoff) {
+  for (const item of readdirSync(dir,{withFileTypes:true})) {
+    const match = pattern.exec(item.name);
+    if (!item.isFile() || !match || match[1] >= cutoff) continue;
+    const old = join(dir,item.name);
+    if (!unsafeFile(old)) {
+      try { unlinkSync(old); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+    }
+  }
+}
+
 function append(dir, entry, date) {
   const day = dateKey(date);
   mkdirSync(dir, { recursive:true, mode:0o700 });
@@ -56,14 +68,9 @@ function append(dir, entry, date) {
   appendFileSync(file, JSON.stringify(entry) + '\n', {mode:0o600});
   if (cleanupDates.get(dir) === day) return;
   const cutoff = firstDay(date);
-  for (const item of readdirSync(dir,{withFileTypes:true})) {
-    const match = filePattern.exec(item.name);
-    if (!item.isFile() || !match || match[1] >= cutoff) continue;
-    const old = join(dir,item.name);
-    if (!unsafeFile(old)) {
-      try { unlinkSync(old); } catch (err) { if (err.code !== 'ENOENT') throw err; }
-    }
-  }
+  expireFiles(dir,filePattern,cutoff);
+  const notices = join(dir,'notices');
+  if (lstatSync(notices,{throwIfNoEntry:false})?.isDirectory()) expireFiles(notices,evidencePattern,cutoff);
   cleanupDates.set(dir,day);
 }
 
@@ -99,7 +106,8 @@ export function record(stage, status = 'ok', details = {}) {
 
 function category(message) {
   if (/安全验证|风控|滑块|操作频繁|频繁操作/.test(message)) return 'platform_verification';
-  if (/平台当日沟通|沟通人数上限|今日上限|明天再试/.test(message)) return 'platform_limit';
+  if (/平台当日沟通|沟通人数上限|今日上限|最后一次沟通|明天再试/.test(message)) return 'platform_limit';
+  if (/弹窗需要人工核对/.test(message)) return 'platform_dialog';
   if (/账号已|登录|身份已/.test(message)) return 'session';
   if (/聊天连接|socket (?:closed|error)|ECONNRESET|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(message)) return 'connection';
   if (/超时|timeout|timed out/i.test(message)) return 'timeout';
@@ -114,6 +122,7 @@ function category(message) {
 const guidance = {
   platform_verification:'请先在专用浏览器查看平台提示，暂停自动操作',
   platform_limit:'已遇到平台限制，请停止本轮操作并以平台提示为准',
+  platform_dialog:'请在专用窗口核对提示，弹窗文字及可用截图保存在本机日志的 notices 目录',
   session:'请核对专用 Chrome 中的登录状态和账号',
   connection:'请检查专用浏览器和网络连接，核对断开前的最后一步',
   timeout:'请核对超时前的最后一步和操作回执',

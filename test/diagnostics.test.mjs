@@ -81,6 +81,18 @@ test('日志写入失败不会改变业务结果和抛出的错误，轮询成�
   assert.deepEqual(result.records,[]);
 });
 
+test('只按日志保留期限清理本工具的弹窗记录，保留其他图片和当日证据',async t=>{
+  const {env,dir}=fixture(t);
+  const notices=join(dir,'notices');
+  mkdirSync(notices,{recursive:true});
+  const suffix='-62ad287f-9b42-4000-aadb-7345f5ded5bb';
+  for(const name of ['2000-01-01'+suffix+'.png','2000-01-01'+suffix+'.json',dateKey()+suffix+'.png','2000-01-01-family.png']) {
+    writeFileSync(join(notices,name),'test');
+  }
+  await diagnosticScope(env,'task','apply',async()=>{});
+  assert.deepEqual(readdirSync(notices).sort(),['2000-01-01-family.png',dateKey()+suffix+'.png']);
+});
+
 test('分类平台提示、会话、网络和选图故障，单独的警告不吞掉后续异常',async t=>{
   const {env} = fixture(t);
   for (const [text,code] of [['BOSS 安全验证','platform_verification'],['沟通人数上限','platform_limit'],

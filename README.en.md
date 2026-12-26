@@ -4,7 +4,7 @@
 >
 > This fork started from upstream [v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) at commit [`b621a04`](https://github.com/gro83j/boss-job-agent/commit/b621a04bf141a1d2fe64590a455ac0e9c832654a). It retains the original commit history, copyright notice, and [MIT license](LICENSE).
 
-[中文文档](README.md) · [Upstream changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[中文文档](README.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 ## Run this fork
 
@@ -27,6 +27,12 @@ The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 
 ## Changes in cccrobin/boss-agent
 
 This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
+
+### BOSS contact notices in v1.0.1
+
+The dashboard separates local attempts from the most recent count and time shown by BOSS. Attempts on other devices may be missing locally. If no number was displayed, the dashboard shows an unknown count. The worker never infers the remaining allowance from either value.
+
+The worker watches for short-lived alerts before clicking. It can acknowledge a recognized informational reminder, checks the current receipt on a final contact, and stops sending when BOSS reports exhaustion. Unknown dialogs pause the task. Inspect the dedicated browser and the text, buttons and available screenshots in <code>logs/notices/</code> before resuming. Review these files before sharing them. The original click is never retried. A platform greeting interrupted by a dialog can be reconciled with a fresh outgoing message for the same job and recruiter.
 
 ### Diagnose a failed action locally
 
@@ -67,6 +73,12 @@ With **不用 AI**, fixed rules identify hiring types and use the remaining text
 Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.
 
 ### Agent internships on December 27, 2026
+
+**Live tests of the contact notices.** Three dashboard runs using the search term `agent实习` made 84 attempts. We verified 82 distinct outgoing messages to 82 recruiters at 78 displayed company names. The first run confirmed 61 contacts with three resumes during development. The second confirmed 17 before a click on a page that had not finished initializing. After adding a page readiness check, the final run confirmed four more and stopped automatically at the platform limit. Two attempts had no verified receipt and remain reserved. BOSS showed 150 contacts while the local counter showed 152 attempts, including 68 recorded before these tests.
+
+On this account, the reminder appeared before starting the next conversation after 120 contacts. Choosing 好 completed that contact without a second click on the job. A new attempt after 150 contacts produced a hard limit.
+
+**Offline Web replay.** We simulated the platform using the observed dialogs. With one contact per company enabled, a single start read 180 listings over six pages, skipped 16 duplicate employer entries and confirmed 150 distinct displayed companies without a pause, resume or repeat send. A separate replay starting with 68 previous contacts acknowledged the 120 reminder and stopped at the 150 limit in a single task. No live run started with the full daily allowance available.
 
 **Updated default.** Three direct DeepSeek calls and one dashboard extraction used only `agent实习` with the revised prompt. All four returned both `agent` and `智能体`. One also returned `AI agent`. None added an engineering title. The software has no built-in translation for this pair, and other results may vary. Replaying the three long terms from the earlier test below produced `agent` and `智能体` after local processing, matching 64 of the same 81 titles, up from 3. These checks made no new recruiter contacts.
 
@@ -118,7 +130,9 @@ Search order and the mix of results differed between runs. A separate, read-only
 
 Run `npm run web`, sign in with the dedicated browser and open the [task center](http://127.0.0.1:3721/#tasks). Enter comma-separated cities and keywords, or import the dashboard filters. Each city and keyword pair forms a search group. Choose the hiring types, salary range, greeting mode and any explicit exclusions. Local matching uses the title, tags and experience fields. The worker rechecks the live posting and recruiter before contacting anyone.
 
-Leave the page count blank to turn pages until the last, empty or repeated page of each group. The optional application limit counts attempts. Skips do not consume it. With both fields blank, the worker goes through all groups until completion, a manual stop or a platform restriction. It waits 8–15 seconds between applications and has no local daily cap.
+Leave the page count blank to turn pages until the last, empty or repeated page of each group. Set a target such as 150 and start once. The progress bar counts confirmed new contacts. Skips do not count. Unverified clicks reserve a slot to prevent exceeding the authorized total. Jobs and recruiters are deduplicated, so multiple recruiters at one company may still be contacted. With both fields blank, the worker goes through all groups until completion, a manual stop or a platform restriction. It waits 8–15 seconds between applications and has no local daily cap.
+
+Select **本次每家公司只投一个岗位** for one contact per company within a task. The dashboard groups displayed names ignoring whitespace, case and character width. Different names for related companies are counted separately. Only an actual contact attempt reserves the company, including when resuming across pages.
 
 Click **核对并启动** to review the search scope and greeting settings. **确认启动海投** authorizes real first contacts for future matches in that scope. Sending a résumé image requires a separate opt-in for that task. Custom greetings require the platform's automatic greeting to be off. Keep Node.js and the dedicated browser running. You can close the dashboard, reopen it to view the latest 100 events, pause, resume or stop. A contact already in progress may finish when paused.
 

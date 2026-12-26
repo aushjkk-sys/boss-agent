@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { aiPreset, presetOptions, programKeywords } from '../src/web/task-keywords.js';
+import { aiPreset, createDirectionDraft, presetOptions, programKeywords } from '../src/web/task-keywords.js';
 import { keywordSuggestions, taskConfig, filterCard } from '../src/web/task-rules.mjs';
 import { generateTaskKeywords } from '../src/core/greetings.mjs';
 import { startWeb } from '../src/web/server.mjs';
@@ -45,6 +45,95 @@ test('本地提取不会自动将 Agent 翻译成智能体，补充中文方向�
   const job = {title:'智能体研发实习生',tags:[],city:'杭州'};
   assert.match(filterCard(job,english,{city:'全国'}),/岗位方向/);
   assert.equal(filterCard(job,both,{city:'全国'}),'');
+});
+
+test('AI 筛选词区分原词、建议和手动添加，修改可撤销，不改搜索词和提取结果', () => {
+  const search = ['agent实习'], response = ['Agent','智能体'];
+  const draft = createDirectionDraft(search,response);
+  assert.deepEqual(draft.items,[{word:'Agent',source:'original'},{word:'智能体',source:'ai'}]);
+  assert.equal(draft.label,'AI 提取原样使用');
+  assert.deepEqual(draft.missing,[]);
+  assert.equal(draft.changed,false);
+  assert.deepEqual(draft.add(['ＡＧＥＮＴ','智 能 体',' 智能代理 ','智能代理']),{added:1});
+  assert.deepEqual(draft.items[2],{word:'智能代理',source:'manual'});
+  assert.equal(draft.label,'AI 提取后手动修改');
+  draft.remove(1);
+  assert.deepEqual(draft.directions,['Agent','智能代理']);
+  assert.equal(draft.changed,true);
+  assert.deepEqual(search,['agent实习']);
+  assert.deepEqual(response,['Agent','智能体']);
+  draft.restore();
+  assert.deepEqual(draft.directions,response);
+  assert.equal(draft.label,'AI 提取原样使用');
+  assert.equal(draft.changed,false);
+  assert.deepEqual(draft.add(['agent']),{added:0});
+  assert.equal(draft.changed,false);
+});
+
+test('漏掉原词时供用户补回，允许删除任意词，删空不能创建 AI 任务', () => {
+  const search = ['agent实习'];
+  const draft = createDirectionDraft(search,['agent开发']);
+  assert.deepEqual(draft.missing,['agent']);
+  assert.deepEqual(draft.directions,['agent开发']);
+  draft.add(draft.missing);
+  draft.remove(0);
+  assert.deepEqual(draft.missing,[]);
+  assert.deepEqual(draft.directions,['agent']);
+  draft.remove(0);
+  assert.deepEqual(draft.directions,[]);
+  assert.deepEqual(draft.missing,['agent']);
+  assert.throws(()=>taskConfig({...base,keywordSource:'ai',prefs:{...base.prefs,keywords:search,directions:draft.directions}}),/核对 AI 关键词/);
+  draft.restore();
+  assert.deepEqual(draft.directions,['agent开发']);
+});
+
+test('复用时不臆测已保存词的来源，批量添加超限时保留原来的选择', () => {
+  const draft = createDirectionDraft(['Java 校招'],['Java','后端'],true);
+  assert.ok(draft.items.every(item=>item.source==='saved'));
+  assert.match(draft.add(['服务端','a'.repeat(101)]).error,/100/);
+  assert.match(draft.add(Array.from({length:59},(_,i)=>'词'+i)).error,/60/);
+  assert.deepEqual(draft.directions,['Java','后端']);
+  assert.equal(draft.add(['服务端']).added,1);
+  assert.equal(draft.label,'复用后手动修改');
+  draft.restore();
+  assert.equal(draft.label,'复用已保存的词');
+  assert.deepEqual(draft.directions,['Java','后端']);
+});
+
+test('预览按编辑后的方向匹配，原搜索词和招聘类型不变，预览不再提取', async t => {
+  const env = { BOSS_JOB_HOME:mkdtempSync(join(tmpdir(),'boss-edited-terms-')), DEEPSEEK_API_KEY:'mock' };
+  const search = ['agent实习'];
+  let calls = 0;
+  const server = await startWeb({port:0,env,handlers:{},taskOptions:{getIdentity:async()=> 'test'},
+    extractKeywords:async words => {
+      assert.deepEqual(words,search);
+      calls++;
+      return {directions:['agent','智能体'],jobTypes:['实习']};
+    }});
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true});});
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const post = async (route,data) => {
+    const res = await fetch(origin+'/api/tasks/'+route,{ method:'POST',
+      headers:{origin,'content-type':'application/json','x-boss-local':'1'},body:JSON.stringify(data) });
+    assert.equal(res.status,200);
+    return res.json();
+  };
+  const result = await post('extract',{source:'ai',keywords:search,confirmRemote:true});
+  const draft = createDirectionDraft(search,result.directions);
+  draft.remove(1);
+  draft.add(['智能代理']);
+  const {config,total} = await post('preview',{name:'方向编辑',mode:'platform',keywordSource:'ai',
+    prefs:{cities:['全国'],keywords:search,directions:draft.directions,jobTypes:result.jobTypes}});
+  assert.equal(total,1);
+  assert.equal(calls,1);
+  assert.deepEqual(config.prefs.keywords,search);
+  assert.deepEqual(config.prefs.directions,['agent','智能代理']);
+  assert.deepEqual(config.prefs.jobTypes,['实习']);
+  const checkTitle = title => filterCard({title,tags:[],city:'杭州'},config,{city:'全国'});
+  assert.equal(checkTitle('智能代理研发实习生'),'');
+  assert.match(checkTitle('智能体研发实习生'),/岗位方向/);
+  assert.match(checkTitle('智能代理开发工程师'),/招聘类型/);
+  assert.equal((await post('list',{})).items.length,0);
 });
 
 test('快捷模式可以关闭已选 AI 招呼，保留模板选择，支持独立组合', () => {

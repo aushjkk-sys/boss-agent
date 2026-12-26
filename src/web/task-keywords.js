@@ -24,6 +24,40 @@ export function programKeywords(terms) {
   return { directions:uniqueTerms(directions), jobTypes:[...types] };
 }
 
+// Keep the model response separate from the editable selection. Saved tasks
+// contain the final words only, so their original sources are unknown.
+export function createDirectionDraft(terms, directions, reused = false) {
+  const originals = programKeywords(terms).directions;
+  const originalKeys = new Set(originals.map(key));
+  const initial = uniqueTerms(directions).map(word => ({
+    word, source:reused ? 'saved' : originalKeys.has(key(word)) ? 'original' : 'ai',
+  }));
+  let items = initial;
+  return {
+    reused,
+    get label() {
+      if (reused) return this.changed ? '复用后手动修改' : '复用已保存的词';
+      return this.changed ? 'AI 提取后手动修改' : 'AI 提取原样使用';
+    },
+    get items() { return items; },
+    get directions() { return items.map(item => item.word); },
+    get missing() {
+      const selected = new Set(items.map(item => key(item.word)));
+      return originals.filter(word => !selected.has(key(word)));
+    },
+    get changed() { return items.length !== initial.length || items.some((item,i) => item !== initial[i]); },
+    add(words) {
+      const added = uniqueTerms([...this.directions,...words]).slice(items.length);
+      if (added.some(word => word.length > 100)) return { error:'每个筛选词最多 100 个字符，请缩短后再添加。' };
+      if (items.length + added.length > 60) return { error:'最多可选 60 个筛选词，请减少后再添加。' };
+      items = [...items, ...added.map(word => ({ word, source:'manual' }))];
+      return { added:added.length };
+    },
+    remove(index) { items = items.filter((_,i) => i !== index); },
+    restore() { items = initial; },
+  };
+}
+
 export function aiPreset({ keywordSource, ai, mode }) {
   const extract = keywordSource === 'ai', greet = mode === 'ai';
   if (!greet && !ai) return extract ? 'keywords' : 'off';

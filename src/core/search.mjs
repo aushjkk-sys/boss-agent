@@ -1,6 +1,7 @@
 import { evalJs, sleep } from './cdp.mjs';
 import { LoginRequiredError } from './auth.mjs';
 import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
+import { record, failure } from './diagnostics.mjs';
 
 export function buildSearchUrl({ query, city, page = 1 }) {
   if (!city) throw new Error('city is required: finish the preference interview or pass --city');
@@ -174,6 +175,8 @@ export async function searchTaskPage({ cdp, query, city, page, evaluate = evalJs
   await inspect();
   const data = await evaluate(cdp, apiExpr(buildApiUrl({ query, city, page })), { timeoutMs: 20000 });
   const risk = detectRiskState({ body: data?.message });
+  record('search.response',risk.risk || data?.code !== 0 ? 'warn' : 'ok',{code:data?.code,reason:data?.message,
+    page,query,count:data?.list?.length,result:risk.risk || data?.code !== 0 ? 'stop' : 'api'});
   if (risk.risk) throw new Error(risk.reason);
   if (data?.code === 37) throw new Error('BOSS 安全验证');
   if (data?.code !== 0 || !Array.isArray(data.list)) throw new Error('搜索结果无法确认');
@@ -202,6 +205,8 @@ export async function searchJobs({ cdp, query, city, pages = 1, delay = sleepRan
     let usedApi = false;
     try {
       const data = await evalJs(cdp, apiExpr(buildApiUrl({ query, city, page })), { timeoutMs: 20000 });
+      record('search.response',data?.code === 0 ? 'ok' : 'warn',{code:data?.code,reason:data?.message,
+        page,query,city,count:data?.list?.length,result:data?.code === 0 && data?.list?.length ? 'api' : 'dom'});
       if (data && data.code === 0 && Array.isArray(data.list) && data.list.length > 0) {
         for (const raw of data.list) {
           const job = mapApiJob(raw);
@@ -214,6 +219,7 @@ export async function searchJobs({ cdp, query, city, pages = 1, delay = sleepRan
         warnings.push(`第 ${page} 页接口返回 code=${data.code} ${data.message || ''}，改用 DOM 解析`);
       }
     } catch (err) {
+      failure('search.response',err,{page,query,city,result:'dom',warning:true});
       warnings.push(`第 ${page} 页接口调用失败：${err.message}，改用 DOM 解析`);
     }
 

@@ -10,6 +10,7 @@ import { findChrome } from './chrome.mjs';
 import { DETAIL_EXPR } from './detail.mjs';
 import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 import { openSession } from './session.mjs';
+import { record } from './diagnostics.mjs';
 
 // Re-read the original detail fields and click in the same page task. The tab
 // might have navigated or the posting might have changed while the AI scored it.
@@ -49,6 +50,7 @@ export function guardedClick(job, click = true, partial = false) {
 
 function checkRisk(state) {
   const risk = detectRiskState(state || {});
+  if (risk.risk) record('platform.stop','warn',{code:risk.type,reason:risk.reason});
   if (risk.risk) throw new Error(risk.reason);
 }
 
@@ -93,10 +95,12 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
   try {
     if (!identity || await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
     const url = buildDetailUrl({ id: job.id });
+    record('job.detail','start');
     const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
     if (nav?.errorText) throw new Error('岗位页面导航失败');
     const state = await inspect(cdp, 14000, url);
     checkRisk(state);
+    record('job.detail','ok',{result:state?.label,reason:state?.onlineOnly ? '仅支持网申' : undefined});
     if (onSkip && state?.onlineOnly && !state.found && state.hasJd && sameJob(state.href, url)) {
       onSkip('仅支持立即网申，无法在 BOSS 发起沟通');
       return 'filtered';
@@ -129,7 +133,9 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
     // Record pending before a potentially irreversible click, including CDP timeouts.
     reserve();
+    record('contact.click','start',{attempted:true});
     const click = await evaluate(cdp, guardedClick(job, true, partial), { timeoutMs: 8000 });
+    record('contact.click',click?.status === 'clicked' ? 'ok' : 'warn',{result:click?.status});
     if (click?.status === 'changed' || click?.status === 'blocked') return click.status;
     if (click?.status !== 'clicked') throw new Error('无法确认点击结果');
     // Short-lived limit notices may disappear by the normal receipt check.
@@ -143,6 +149,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
           (isContacted(after) && !recipientKey)) {
         throw new Error('已进入沟通或页面已变化，未追加招呼，请核实');
       }
+      record('greeting.send','start',{total:sequence?.messages?.length || 1});
       await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait,
         verifyAccount:async () => {
           if (await getIdentity(env, session.port) !== identity) throw new Error('确认回执时账号已变化');
@@ -151,11 +158,14 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
           verifySettings();
           if (sequence) reserveGreetingPart(job, text, env);
         },
-        onConfirmed: (count, total) => markJobStatus([job.id], 'pending', {
-          env, job, greetingProgress: { confirmed: count, total },
-          note: '组合发送已确认 ' + count + '/' + total + ' 条，勿重复联系',
-          warn: message => { throw new Error(message); },
-        }),
+        onConfirmed: (count, total) => {
+          record('greeting.receipt','ok',{confirmed:count,total});
+          return markJobStatus([job.id], 'pending', {
+            env, job, greetingProgress: { confirmed: count, total },
+            note: '组合发送已确认 ' + count + '/' + total + ' 条，勿重复联系',
+            warn: message => { throw new Error(message); },
+          });
+        },
         verify: async inline => {
           if (isContacted(after) && !inline) throw new Error('已经进入沟通，未追加招呼，请核实');
           if (inline) await requireManualGreeting(env, probe);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createTaskCenter } from '../src/web/task-center.mjs';
+import { readDiagnostics } from '../src/core/diagnostics.mjs';
 import { taskConfig, taskCard, filterCard } from '../src/web/task-rules.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
@@ -70,6 +71,28 @@ function fixture(t, overrides = {}) {
   };
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
+
+test('后台日志按任务关联筛选和发送，原始平台提示与待核实记录同时保留',async t=>{
+  const f = fixture(t,{
+    search:async()=>page([raw('x',{title:'财务'}),raw('a')]),
+    contact:async(job,options)=>{options.reserve();throw new Error('BOSS 安全验证，发送回执未知');},
+  });
+  const task = await f.start({limit:1});
+  const done = await f.drain();
+  assert.equal(done.state,'stopped');
+  assert.equal(done.counts.pending,1);
+  const {records} = readDiagnostics(f.env,{runId:task.id,limit:100});
+  assert.equal(records.find(r=>r.stage==='search.rejected').counts['标题和标签未匹配岗位方向'],1);
+  const search = records.find(r=>r.stage==='search.filtered');
+  assert.equal(search.count,1);
+  const row = records.find(r=>r.code==='platform_verification' && r.status==='pending');
+  assert.equal(row.taskId,task.id);
+  assert.equal(row.jobId,'a');
+  assert.equal(row.company,'示例科技');
+  assert.notEqual(row.trace,search.trace);
+  assert.match(row.advice,/禁止自动补发/);
+  assert.doesNotMatch(JSON.stringify(records),/private-token|private-lid|private-account/);
+});
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
 test('后台图片随预览确认、恢复时再核对，文件不写入任务，删除后无法启动',async t=>{

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { diagnosticScope, failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
 import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
 import { planSelectedJobs, executeApply } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
@@ -123,6 +124,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       check(!closed && available(), '请先结束其他浏览器操作');
       check(settingsFor(task.config, env).version === task.version, '招呼语或简历已变化，请重新创建任务');
       current = task;
+      identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId});
+      record(fresh ? 'task.created' : 'task.resumed');
       task.state = 'running';
       task.reason = '';
       task.current = '';
@@ -168,6 +171,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (task.state === 'pausing') finish(task, 'paused', '已暂停，进度已保存在本机');
     if (task.state === 'stopping') finish(task, 'stopped', '已手动停止');
     if (task.state !== 'running') {
+      record('task.settled','info',{taskId:task.id,result:task.state,reason:task.reason,counts:task.counts});
       log(task, now, task.reason, '', task.state === 'done' ? 'ok' : 'info');
       try { store.write(task); } finally { release(); }
     } else queueStep(task);
@@ -177,7 +181,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     task.current = task.queue.length ? label(task.queue[0]) : '';
     const wait = Math.max(0, task.nextAt - now());
     store.write(task);
-    cancel = schedule(() => runStep(task), wait);
+    cancel = schedule(() => diagnosticScope(env,'task',task.queue.length ? 'apply' : 'search',() => runStep(task),{
+      taskId:task.id, group:task.group+1, page:task.page, ...pair(task), ai:task.config.ai, hasImage:!!task.config.imageId,
+    }), wait);
   }
   const interrupted = new Error('任务已中断');
   function verify(task) {
@@ -230,22 +236,29 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const repeated = task.signatures.includes(signature);
     task.signatures.push(signature);
     const seen = new Set(task.ids);
-    const valid = [];
+    const valid = [], rejected = new Map();
+    const skip = reason => {
+      task.counts.filtered++;
+      rejected.set(reason,(rejected.get(reason) || 0)+1);
+    };
     for (const raw of jobs) {
       const card = taskCard(raw);
-      if (!card) { task.counts.filtered++; continue; }
+      if (!card) { skip('岗位卡片无效或信息缺失'); continue; }
       // An out-of-city recommendation may reappear in its own search group.
-      if (city !== '全国' && cityKey(card.city) !== cityKey(city)) { task.counts.filtered++; continue; }
+      if (city !== '全国' && cityKey(card.city) !== cityKey(city)) { skip('工作城市不符'); continue; }
       if (seen.has(card.id)) { task.counts.duplicates++; continue; }
       seen.add(card.id);
       task.ids.push(card.id);
       valid.push(card);
       const reason = filterCard(card, config, { city, query });
-      if (reason) { task.counts.filtered++; continue; }
+      if (reason) { skip(reason); continue; }
       task.queue.push(card);
     }
     if (valid.length) recordSeen(valid, env, { now:now(), warn:message => { throw new Error(message); } });
     task.more = hasMore && jobs.length > 0 && !repeated && (!config.pages || task.page < config.pages);
+    if (rejected.size) record('search.rejected','skip',{counts:Object.fromEntries(rejected)});
+    record('search.filtered','ok',{total:jobs.length,count:task.queue.length,counts:task.counts,
+      result:repeated ? 'repeated' : task.more ? 'more' : 'last'});
     task.loaded = true;
     task.nextSearch = now() + 2500 + Math.floor(random() * 2001);
     log(task, now, city + ' · ' + query + ' · 第 ' + task.page + ' 页',
@@ -261,6 +274,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (!result.selected.length) {
       task.counts.duplicates++;
       const skip = result.skipped[0]?.reason || '';
+      record('apply.dedup','skip',{reason:skip});
       log(task, now, label(card), skip.startsWith('本地已标记') ? '已处理或待核实' : skip, 'skip');
       task.queue.shift();
       return;
@@ -285,7 +299,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
               await verifyIdentity(task, session.port);
               let decision;
               try { decision = await judge(live, config.prefs, env); }
-              catch { throw new Error('AI 判断失败'); }
+              catch (err) { failure('ai.judge',err); throw new Error('AI 判断失败'); }
               verify(task);
               if (!allowDecision(decision, config.prefs)) { excluded = 'AI 判断方向或招聘类型不符'; return null; }
             }
@@ -310,6 +324,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       throw new Error(outcome.abortReason);
     }
     if (entry.status === 'skipped' || entry.status === 'already_greeted') {
+      record('apply.skipped','skip',{reason:excluded || entry.reason || entry.status});
       if (excluded) task.counts.filtered++;
       else task.counts.duplicates++;
       log(task, now, label(card), excluded || '曾经沟通或已处理，已跳过', 'skip');
@@ -337,14 +352,18 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     working = true;
     let session;
     try {
+      if (task.queue.length) identifyJob(task.queue[0]);
+      record('browser.connect','start');
       await verifyIdentity(task);
       session = await connect(env);
       await verifyIdentity(task, session.port);
+      record('browser.connected');
       if (task.queue.length) await applyOne(task, session);
       else await fetchPage(task, session);
       if (task.state !== 'stopped') advance(task);
     } catch (err) {
       if (err !== interrupted || task.pending) {
+        failure('task.stopped',err,{pending:task.pending,counts:task.counts});
         const why = reasonFor(err);
         if (task.current) log(task, now, task.current, why, 'warn');
         finish(task, 'stopped', why + (task.pending ? '。本次结果待核实，请勿补发' : ''));
@@ -353,7 +372,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       try { session?.cdp.close(); } catch { /* Browser already closed. */ }
       working = false;
       try { settle(task); }
-      catch { release(); } // Never advance after a checkpoint write failed.
+      catch (err) { failure('task.checkpoint',err,{pending:task.pending}); release(); } // Never advance after a failed write.
     }
   }
   function close() {

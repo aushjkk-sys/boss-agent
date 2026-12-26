@@ -8,6 +8,7 @@
  *   randomized delay between applications, and immediate platform circuit-breaker.
  */
 import { sleep } from './cdp.mjs';
+import { identify, identifyJob, record, failure } from './diagnostics.mjs';
 import { attachAfterContact } from './application-image.mjs';
 import { requireImage } from './resume-image.mjs';
 import { withApplyLock } from './apply-lock.mjs';
@@ -190,6 +191,9 @@ async function executeApproved({
   for (const item of candidates) {
     let reserved = false, startedAt;
     const job = jobs.find(j => j.id === item.id) || item;
+    identifyJob(job);
+    identify({mode:settings.mode});
+    record('apply.preflight','start');
     const { id, title, company } = item;
     try {
       if (item.greetingVersion && item.greetingVersion !== settingsVersion(settings)) throw new Error('招呼语设置已变化，请重新预演');
@@ -197,6 +201,7 @@ async function executeApproved({
       const tracker = loadTracker(env, { warn });
       const tracked = tracker.jobs[id];
       if ((tracked && tracked.status !== 'seen') || alreadyAttempted(job, tracker, env)) {
+        record('apply.dedup','skip',{reason:'已沟通或待核实'});
         results.push({ id, status: 'skipped', reason: '已沟通或待核实' });
         continue;
       }
@@ -217,6 +222,7 @@ async function executeApproved({
           startedAt = ts;
           reserveContact(job, env, ts, settings.mode === 'sequence' ? settings.sequence.length : undefined);
           reserved = true;
+          record('apply.reserved','ok',{attempted:true});
           recordGreetUsage(1, env, ts, { warn });
         },
       });
@@ -234,6 +240,7 @@ async function executeApproved({
         draft.messages ? '组合发送已确认 ' + draft.messages.length + ' 条' :
         customGreetingSent ? '已发送自定义招呼' : '已通过平台发起沟通' });
       if (!old) greetedCount++;
+      record('apply.receipt',old ? 'skip' : 'ok',{result:status,sourceType:draft?.source,confirmed:draft?.messages?.length});
       const attachment = !old && picture ? await attachAfterContact({
         ...picture, env, job, draft, startedAt, now:time, identity, verify,
       }) : null;
@@ -248,6 +255,7 @@ async function executeApproved({
         break;
       }
     } catch (err) {
+      failure('apply.failed',err,{pending:reserved,confirmed:err.confirmedCount});
       abortReason = err.message;
       warnings.push(abortReason);
       results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason,

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { dataDir } from './paths.mjs';
 import { loadResume } from './resume.mjs';
+import { failure, record } from './diagnostics.mjs';
 
 export const GREETING_DEFAULTS = Object.freeze({
   mode: 'platform',
@@ -167,6 +168,9 @@ async function requestDraft(env, fetchImpl, prompt, fields) {
 }
 
 async function requestCompletion(env, fetchImpl, prompt, fields, maxTokens = 240) {
+  const started = Date.now();
+  const step = fields.keywords ? 'keywords' : fields.directions ? 'judge' : fields.resume ? 'greeting' : 'followup';
+  record('ai.request','start',{step});
   const response = await fetchImpl('https://api.deepseek.com/chat/completions', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.DEEPSEEK_API_KEY.trim() },
@@ -178,6 +182,7 @@ async function requestCompletion(env, fetchImpl, prompt, fields, maxTokens = 240
       ],
     }),
   });
+  record('ai.response',response.ok ? 'ok' : 'warn',{step,statusCode:response.status,elapsedMs:Date.now()-started});
   if (!response.ok) throw new Error('model unavailable');
   const choice = (await response.json())?.choices?.[0];
   return choice?.finish_reason === 'stop' ? choice.message?.content || '' : '';
@@ -195,7 +200,9 @@ export async function prepareGreeting(settings, job, { draft, env = process.env,
   try {
     const text = cleanDraft(await generate(job, env));
     if (text) return { source: 'ai', text };
+    record('ai.greeting','warn',{reason:'模型文案无效，使用备用模板',result:'fallback'});
   } catch (err) {
+    failure('ai.greeting',err,{warning:true,result:'fallback'});
     if (err instanceof GreetingError) return { ...chooseGreeting(settings, job), note: err.message + '，使用备用模板' };
   }
   return { ...chooseGreeting(settings, job), note: 'AI 生成失败或文案不合适，使用备用模板' };

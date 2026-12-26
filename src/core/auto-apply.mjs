@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { identify, identifyJob, failure, record } from './diagnostics.mjs';
 import { readFileSync } from 'node:fs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
 import { withApplyLock } from './apply-lock.mjs';
@@ -161,6 +162,8 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     check(decision.runId);
     const job = run.jobs[run.index];
     if (decision.jobId !== job.id) fail('只接受当前 JD 的判断，不能跳过或重复提交');
+    identify({runId:run.id,index:run.index+1,mode:run.settings.mode});
+    identifyJob(job);
     busy = true;
     let reserved = false;
     try {
@@ -212,9 +215,11 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
         });
       }
       run.results.push(entry);
+      record('agent.decision','ok',{result:entry.status,reason:entry.reason});
       run.index++;
       return advance();
     } catch (error) {
+      failure('agent.decision',error,{pending:reserved,confirmed:error.confirmedCount});
       run.results.push({ id: job.id, status: reserved ? 'pending' : 'stopped', reason: error.message,
         ...(error.confirmedCount != null ? { confirmedCount: error.confirmedCount } : {}) });
       run.index++;

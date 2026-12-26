@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
 import { executeApply, planSelectedJobs } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
 import { findChrome } from '../core/chrome.mjs';
@@ -188,6 +189,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     working = true;
     run.ticket = randomUUID();
     entry.status = 'sending';
+    identify({runId:run.id,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture});
+    identifyJob(entry.job);
     let session, interrupted = false, reserved = false, excluded = '';
     const verifyScope = () => {
       expire();
@@ -241,6 +244,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     } catch (err) {
       if (interrupted && !reserved) entry.status = 'waiting';
       else {
+        failure('applications.next',err,{pending:reserved});
         entry.status = reserved ? 'pending' : 'failed';
         const why = safeReason(err.message);
         entry.reason = reserved ? why + '。本次结果待核实，请勿补发' : why;
@@ -248,6 +252,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         run.reason = entry.reason;
       }
     } finally {
+      record('applications.result','info',{result:entry.status,reason:entry.reason,confirmed:entry.confirmed});
       try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
       working = false;
       nextAt = now() + randomApplyDelayMs(random);

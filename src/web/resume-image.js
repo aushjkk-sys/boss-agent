@@ -3,8 +3,8 @@ const info = image => (image.type === 'image/png' ? 'PNG' : 'JPEG') + ' · ' + i
   image.height + ' · ' + Math.max(1,Math.round(image.size / 1024)) + ' KB';
 const source = image => 'data:' + image.type + ';base64,' + image.base64;
 
-// The server only accepts locally decoded, re-encoded images. No path, file name,
-// EXIF, raw file reference or actual image is stored in an application plan.
+// Re-encode in this browser to omit the original file name and EXIF metadata.
+// Application plans keep only the digest of the resulting picture.
 async function decode(file) {
   if (!['image/jpeg','image/png'].includes(file?.type) || file.size > 5 * 1024 * 1024) {
     throw new Error('请选择 5 MB 以内的 PNG 或 JPEG 图片');

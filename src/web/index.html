@@ -326,7 +326,7 @@
               <h2>谁来发第一条消息？</h2>
               <p><strong>平台默认</strong>只点一次「立即沟通」。是否发消息和发什么，由 BOSS 的设置决定。</p>
               <p><strong>自定义招呼</strong>请先在 BOSS 网页端进入「头像 → 消息通知 → 设置打招呼语」，关闭自动招呼。切换本地模式不会替你改开关。</p>
-              <p>随机模板每岗一条。组合按顺序发送 2～3 条，逐条核对回执。AI 生成需要先保存本地简历。首次沟通不会附加简历文件。</p>
+              <p>随机模板每岗一条。组合按顺序发送 2～3 条，逐条核对回执。AI 生成需要先保存本地文字简历。图片简历默认不发，需单独勾选。</p>
               <button class="guide-link" data-view="greetings">去招呼语设置检测开关 <i data-icon="arrow" data-size="16"></i></button>
             </section>
             <section class="panel guide-card">
@@ -336,6 +336,12 @@
               <p>标题常有括号或宣传语时，推荐把模板写成「您好，想了解一下这个岗位的具体工作内容，方便聊聊吗？」</p>
             </section>
           </div>
+          <section class="panel guide-card">
+            <div class="guide-heading"><h2>怎样发图片简历？</h2><button class="guide-link" data-view="resume">去我的简历 <i data-icon="arrow" data-size="16"></i></button></div>
+            <p>在「我的简历」保存一张 PNG 或 JPEG，最大 5 MB。图片只存本机，不参与 AI 分析。先确认图片上的电话、邮箱等信息可以发给名单中的每个人。</p>
+            <p><strong>联系新 HR</strong>　在「任务中心」或「一键海投」预览勾选追加图片。程序先核实刚发出的招呼，再向同一会话发一张图片。使用平台默认且 BOSS 没发招呼时会跳过图片。</p>
+            <p><strong>跟进已聊过的 HR</strong>　在「HR 跟进」选「文字后追加图片简历」或「只发图片简历」。只发图片不调用 AI。确认前点缩略图看大图，核对收件人和消息总数。</p>
+          </section>
         </article>
         <article id="guide-results" hidden>
           <section class="panel guide-card">
@@ -370,13 +376,15 @@
         <article id="guide-faq" hidden>
           <section class="panel guide-card guide-questions">
             <h2>操作与排查</h2>
+            <details open><summary>只想投给最近活跃的招聘者，在哪里选？</summary><p>在「岗位筛选」或「任务中心」展开「更多筛选」，选择「招聘者活跃状态」。可选仅在线、今日活跃（含在线）、3 天、7 天、30 天或自定义天数。默认不限。卡片缺少标记时留到详情页核对，投递时仍无法确认就跳过。</p></details>
+            <details><summary>沟通已成功，为什么没有收到图片回执？</summary><p>平台没有发出招呼、HR 已回复、图片入口不可用或收件人无法确认时会跳过。图片回执不明时会停止，先去原会话核实。同一张图片向同一招聘者只尝试一次，换岗位或换到跟进页也不会重发。替换图片后需重新预览。</p></details>
             <details open><summary>为什么搜得到，却没投递？</summary><p>先看任务的「执行记录」或一键海投预览中的「跳过或暂缓」。本地规则看标题、标签和招聘类型。选择校招包含春招、秋招，未标明类型的岗位可能被跳过。只支持网申、匿名代招、公司缺失和已联系的招聘者也会跳过。</p></details>
             <details><summary>怎样设置薪资、页数和投递数量？</summary><p>月薪以千元计。最低填 12，默认按起薪时 10–15K 不通过，选择「区间有交集」则保留。面议保留。任务中心的页数留空会自动翻页，数量留空会处理全部搜索组或停在平台限制处。数量按尝试沟通计，跳过不占用。</p></details>
             <details><summary>任务中断或出现「待核实」怎么办？</summary><p>先去 BOSS 原会话确认是否发出，避免补发。遇到验证、平台上限或登录变化时，先在专用浏览器处理。已暂停的任务可核对后继续，已停止的任务可复用条件。程序会按岗位和招聘者去重。</p></details>
             <details><summary>关掉页面后还会投递吗？</summary><p>任务中心在本机后台运行，关掉管理台仍会继续。要中止请点「暂停」或「停止」。重启服务需手动继续。一键海投和 HR 跟进依赖当前页面，离开会暂停后续操作。已发出的消息无法撤回。</p></details>
             <details><summary>「未回复」和「从未回复」有什么区别？</summary><p>「未回复」表示最后一条由你发出。「从未回复」还会核对历史，排除以前回复过或记录无法确认的会话。跟进默认等待 24 小时，可修改。面试、薪资、联系方式和简历请求请本人处理。</p></details>
             <details><summary>简历和记录存在哪里？</summary><p>「我的简历」支持粘贴文字或导入 UTF-8 的 TXT、Markdown。保存只更新本机简历。偏好、任务和记录默认在 <code>~/.dsh-boss-job/</code>，可用 <code>BOSS_JOB_HOME</code> 指定目录。收藏只保存在当前浏览器和端口。开启外部 AI 前请检查资料。</p></details>
-            <details><summary>哪些功能来自原版，哪些是二次开发？</summary><p>原作者大肥鱼（gro83j）的 boss-job-agent v0.8.1 提供 CLI、Skill、MCP、搜索、筛选、报告、批量沟通和聊天辅助。本仓库增加了 Web 管理台、海投规则、后台任务、分环节 AI、组合招呼和批量跟进。详细来源和命令见仓库 README。</p></details>
+            <details><summary>哪些功能来自原版，哪些是二次开发？</summary><p>原作者大肥鱼（gro83j）的 boss-job-agent v0.8.1 提供 CLI、Skill、MCP、搜索、按活跃天数筛选、报告、批量沟通和聊天辅助。本仓库增加了 Web 管理台、海投规则、后台任务、分环节 AI、组合招呼、批量跟进、仅在线和今日活跃筛选、图片简历。详细来源和命令见仓库 README。</p></details>
           </section>
         </article>
       </section>

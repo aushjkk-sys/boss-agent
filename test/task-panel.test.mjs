@@ -19,7 +19,8 @@ test('管理台提供任务中心表单、导航和所需的本地资源', async
   assert.match(html,/id="taskForm"/);
   assert.match(html,/data-view="tasks"/);
   for (const id of ['taskKeywordSource','taskExtract','taskDirections','taskPresets','taskAi','taskMode',
-    'taskDirectionEditor','taskDirectionTags','taskDirectionMissing','taskDirectionInput','taskDirectionAdd','taskDirectionReset']) {
+    'taskDirectionEditor','taskDirectionTags','taskDirectionMissing','taskDirectionInput','taskDirectionAdd','taskDirectionReset',
+    'taskModelWords','taskModelDirections']) {
     assert.equal(html.split('id="'+id+'"').length,2);
   }
   for (const file of ['tasks.js','tasks.css','task-keywords.js']) assert.equal((await fetch(base+'/'+file)).status,200);

@@ -41,7 +41,8 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
   const edited = results.split('id="guide-edited-keywords"')[1].split('</section>')[0];
-  for (const word of ['只搜「agent实习」','只提取 1 次','396 毫秒','智能体开发工程师','手动只留原词','没有再次调用 AI',
+  for (const word of ['新版默认保留原词','用新提示词独立提取 3 次','另从 Web 提取 1 次','4 次均未加「工程师」','未新增投递','改版前的两组实投',
+    '只搜「agent实习」','只提取 1 次','396 毫秒','智能体开发工程师','手动只留原词','没有再次调用 AI',
     '沟通 3 人','41 秒','沟通 5 人','1 分 31 秒','81 个岗位','通过 3 个','通过 64 个','保留全部建议，也通过 64 个','不能当作投递准确率',
     '8 个会话均已核实','按内容去重共 7 份','完整 JD 在投后复核']) assert.ok(edited.includes(word),word);
   const run = results.split('id="guide-original-agent"')[1].split('</section>')[0];

@@ -7,7 +7,7 @@ import { chosenImage, imageReview } from './resume-image.js';
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成 · DeepSeek' };
 const sources = { manual:'手动填写', local:'程序提取', ai:'AI 提取模式' };
-const termSources = { original:'原词', ai:'AI 建议', manual:'手动添加', saved:'已保存' };
+const termSources = { original:'原词', ai:'AI 建议', shortened:'AI 建议简化', manual:'手动添加', saved:'已保存' };
 const titles = { running:'运行中', paused:'已暂停', pausing:'暂停中', stopping:'停止中', stopped:'已停止', done:'已完成' };
 const extras = { taskTitles:'excludeTitles', taskJd:'excludeJdKeywords',
   taskCategories:'excludeCategories', taskAvoid:'avoid' };
@@ -57,7 +57,10 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   }
   function rememberDirections(search,result,reused = false) {
     extracted = { key:JSON.stringify(search), jobTypes:[...result.jobTypes],
-      draft:createDirectionDraft(search,result.directions,reused) };
+      draft:createDirectionDraft(search,result.directions,reused,result.modelDirections) };
+    $('taskModelWords').open = false;
+    $('taskModelWords').hidden = reused;
+    $('taskModelDirections').textContent = reused ? '' : keywords(extracted.draft.modelDirections) || '模型未返回方向';
     clearTermInput();
   }
   function applySuggestions(result) {
@@ -88,7 +91,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       const result = await call('extract',{ source:'ai', keywords, confirmRemote:true });
       if (revision !== stamp || !viewing || !editing) return;
       rememberDirections(keywords,result);
-      applySuggestions(result);
+      applySuggestions({directions:extracted.draft.directions,jobTypes:extracted.jobTypes});
     } finally { extracting = false; summary(); }
     const editor = $('taskDirectionEditor');
     if (document.activeElement === document.body || document.activeElement === $('taskExtract')) {
@@ -176,8 +179,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskExtract').hidden = !pending;
     $('taskExtract').disabled = !available || !terms().length || extracting;
     $('taskExtract').textContent = extracting ? '正在提取…' : '用 DeepSeek 提取一次';
-    let hint = ai ? pending ? '仅将搜索关键词发给 DeepSeek，可能产生费用。不会发送简历或 JD。' :
-      (extracted.draft.reused ? '已载入上次保存的筛选词。' : 'AI 已提取，请核对下方筛选词和招聘类型。') + '增删筛选词不会再次调用 AI。' :
+    let hint = ai ? pending ? '默认保留原词，AI 补充简短别称。仅发送搜索词，可能产生费用。不会发送简历或 JD。' :
+      (extracted.draft.reused ? '已载入上次保存的筛选词。' : '默认保留原词，可删除任意词。') + '增删筛选词不会再次调用 AI。' :
       source() === 'manual' ? '不提取。岗位方向留空时，按完整搜索关键词匹配。' :
       '按固定规则拆分岗位方向和招聘类型，不自动补充别称。可手动修改，BOSS 搜索词保持原样。';
     if (source() === 'local' && terms().length && !config.prefs.directions.length)

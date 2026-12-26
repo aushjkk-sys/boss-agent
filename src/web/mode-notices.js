@@ -20,7 +20,7 @@ export function taskNotice(config, pending) {
   const extract = config.keywordSource === 'ai', write = config.mode === 'ai';
   const live = config.ai || write, billable = live || (extract && pending);
   const parts = [];
-  if (extract) parts.push(pending ? '点击提取才会发送搜索词，请核对 AI 是否漏掉岗位别称。' : '使用当前选中的筛选词。');
+  if (extract) parts.push(pending ? '点击提取后默认保留原词，AI 补充简短别称。' : '使用当前选中的筛选词。');
   if (config.ai) parts.push('逐岗发送方向、标题、经验和 JD 片段。');
   else parts.push('用本地规则判断方向和招聘类型。');
   if (write) parts.push('生成招呼语会发送标题、JD 和简历片段。');

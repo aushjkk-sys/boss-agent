@@ -220,6 +220,10 @@
                     <button class="btn" id="taskDirectionAdd" type="button"><i data-icon="plus" data-size="15"></i>添加</button>
                   </div>
                   <p id="taskDirectionStatus" role="status"></p>
+                  <details id="taskModelWords" hidden>
+                    <summary>查看 AI 原始返回词</summary>
+                    <p id="taskModelDirections"></p>
+                  </details>
                 </section>
                 <div class="field tc-full">
                   <span class="field-label">招聘类型 <small>可多选</small></span>
@@ -345,7 +349,7 @@
                 <div><dt>岗位方向</dt><dd id="guideDirection"></dd></div>
                 <div><dt>招聘类型</dt><dd id="guideType"></dd></div>
               </dl>
-              <p>试试「agent实习」。程序会识别出「实习」，留下「agent」作为岗位方向，不会自动补出「智能体」。AI 也可能漏掉别称。想匹配中文标题，可在岗位方向补上「智能体」。想让 BOSS 也搜索「智能体 实习」，请另加一条搜索词。</p>
+              <p>试试「agent实习」。程序会拆出「agent」和「实习」。使用 AI 扩词时也会默认保留「agent」，模型可能补充「智能体」。本地规则没有内置这组翻译。想让 BOSS 也搜索「智能体 实习」，请另加一条搜索词。</p>
               <button class="guide-link" data-guide="modes">查看四种模式怎么选 <i data-icon="arrow" data-size="16"></i></button>
             </section>
           </div>
@@ -369,7 +373,8 @@
               <div><strong>全程 AI</strong><p>想为每个岗位定制开场白。除提取和判断外，还会把标题、JD 和本地简历片段交给 DeepSeek 写招呼语。生成失败会用备用模板。</p></div>
             </div>
             <h3>怎样修改 AI 提取的筛选词？</h3>
-            <p>提取完成后，查看「岗位方向筛选词」。标签会区分「原词」「AI 建议」和「手动添加」。点 × 删除，输入新词后按回车或点「添加」，多个词用逗号分隔。点「未选原词」旁的 + 可补回漏掉的方向。误删时点「恢复提取结果」，无需再次调用 AI。</p>
+            <p>每次新提取都默认保留去掉招聘类型后的原词，AI 补充简短别称。输入「agent实习」会保留「agent」，能匹配「Agent 工程师」和「Agent 产品实习生」里的方向。自己写的「Java后端工程师」也会完整保留。</p>
+            <p>「岗位方向筛选词」会标明来源。程序会合并多余的职称变体，缩短过的词标为「AI 建议简化」。展开「查看 AI 原始返回词」可对照模型输出。点 × 删除任意词，输入新词后按回车或点「添加」，多个词用逗号分隔。点「未选原词」旁的 + 补回原词，或点「恢复提取结果」撤销修改，无需再次调用 AI。</p>
             <p>右侧执行计划会同步更新。筛选词只影响岗位判断，BOSS 搜索词保持原样。至少保留一个筛选词。复用任务时，标签显示上次保存的最终选择。</p>
             <p class="guide-note">DeepSeek 调用可能产生费用。需在启动管理台的环境中配置 <code>DEEPSEEK_API_KEY</code>。切换模式不会发起模型请求，逐岗判断失败会停止任务。</p>
           </section>
@@ -399,6 +404,8 @@
         <article id="guide-results" hidden>
           <section class="panel guide-card" id="guide-edited-keywords">
             <div class="guide-heading"><h2>补回「agent」后，多匹配了哪些实习岗？</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
+            <p class="guide-note"><strong>新版默认保留原词</strong>　只输入「agent实习」，用新提示词独立提取 3 次，另从 Web 提取 1 次。DeepSeek 每次都返回「agent」和「智能体」，其中一次还返回「AI agent」。4 次均未加「工程师」。把下面旧版的 3 个长词交给新规则处理，也得到「agent」和「智能体」。复测只提取和回放，未新增投递。</p>
+            <h3>改版前的两组实投</h3>
             <p>两组在全国都只搜「agent实习」。DeepSeek 只提取 1 次，用时 396 毫秒，返回「agent工程师」「Agent开发工程师」「智能体开发工程师」和类型「实习」，漏掉了单独的「agent」。</p>
             <p><strong>A 组</strong>　原样使用 3 个建议词。<strong>B 组</strong>　复用 A 组条件，测试者点「未选原词」旁的 + 补回「agent」，再删除 3 个建议词。没有再次调用 AI。</p>
             <dl class="guide-run">

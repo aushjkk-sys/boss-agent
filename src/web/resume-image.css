@@ -11,3 +11,4 @@
 .picture-review small { color:#895c2a }
 .picture-choice { display:flex; gap:8px; align-items:center; cursor:pointer; font-size:14px; margin:13px 0; color:var(--ink) }
 .picture-choice input { accent-color:var(--teal-deep); width:16px; height:16px; flex-shrink:0 }
+.fu-image { margin:14px 0 }

@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { followupNotice } from './mode-notices.js';
+import { chosenImage, imageReview } from './resume-image.js';
 
 const $ = id => document.getElementById(id);
 const formatTime = t => new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
@@ -15,15 +16,16 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   const chosen = new Set();
   const selected = () => list.filter(e => chosen.has(e.key));
   const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
-  const count = () => chosen.size * (settings.mode === 'sequence' ? settings.templates.length : 1);
-  const canAI = () => settings.mode !== 'ai' || config.aiAvailable;
+  const onlyImage = () => $('followImage').value === 'only';
+  const count = () => chosen.size * (onlyImage() ? 1 :
+    (settings.mode === 'sequence' ? settings.templates.length : 1) + Number(!!$('followImage').value));
+  const canAI = () => onlyImage() || settings.mode !== 'ai' || config.aiAvailable;
   const valid = () => ['followHours','followInterval'].every(id => $(id).value && $(id).checkValidity()) &&
-    settings.templates.every(t => t.trim()) &&
-    (settings.mode !== 'sequence' || settings.templates.length >= 2);
+    (onlyImage() || (settings.templates.every(t => t.trim()) && (settings.mode !== 'sequence' || settings.templates.length >= 2)));
   function eligibility(item) {
     if (item.reason) return { group:'manual', label:'需人工', hint:item.reason };
     if (item.direction === 'incoming') {
-      const allowed = $('followReplies').checked && settings.mode !== 'ai';
+      const allowed = $('followReplies').checked && (onlyImage() || settings.mode !== 'ai');
       return { group:'incoming', label:'已回复', hint:allowed ? '' : '请先查看回复，普通回复可手动开启选择' };
     }
     if (!Number.isInteger(settings.waitHours) || settings.waitHours < 0 || settings.waitHours > 720) {
@@ -51,7 +53,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followSync').disabled = busy || !!job;
     for (const b of $('followFilters').children) b.disabled = busy || !config;
     $('followFields').disabled = busy;
-    $('followSave').disabled = busy || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
+    $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
     $('followPreview').disabled = busy || !chosen.size || !config || !valid() || !canAI();
     $('followClear').disabled = busy || !chosen.size;
     $('followChosen').textContent = '已选 ' + chosen.size + ' 位';
@@ -59,7 +61,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followEstimate').textContent = '预计 ' + count() + ' 条';
     $('followQuota').textContent = '今日回复与跟进尝试 ' + config.quota.used + ' 条';
     $('followPreview').querySelector('span').textContent = busy ? '正在处理…' :
-      (settings.mode === 'ai' ? '生成并预览' : '预览跟进消息') + (chosen.size ? ' · ' + chosen.size + ' 位' : '');
+      (onlyImage() ? '预览图片简历' : settings.mode === 'ai' ? '生成并预览' : '预览跟进消息') + (chosen.size ? ' · ' + chosen.size + ' 位' : '');
   }
   function renderList() {
     if (!config) return;
@@ -108,8 +110,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   function renderTemplates() {
     const { mode, templates } = settings;
     const ai = mode === 'ai';
-    $('followCopy').hidden = ai;
-    $('followModeHint').textContent = followupNotice(mode,config.aiAvailable);
+    $('followModes').hidden = onlyImage();
+    $('followCopy').hidden = ai || onlyImage();
+    $('followModeHint').textContent = onlyImage() ? '每人只发一张图片，不生成文字，也不调用 AI。' :
+      followupNotice(mode,config.aiAvailable) + ($('followImage').value ? ' 最后一条文字确认后，再按间隔发一张图片。' : '');
     $('followAdd').hidden = ai || mode === 'fixed' || templates.length >= 3;
     $('followTemplates').innerHTML = (mode === 'fixed' ? templates.slice(0,1) : templates).map((s, i) =>
       '<div class="fu-template"><textarea rows="3" maxlength="200" aria-label="跟进文案 ' + (i+1) + '" data-copy="' + i +
@@ -160,18 +164,22 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     renderList();
     alertUser();
     try {
-      const data = await call('preview', { keys:selected().map(e => e.key), settings,
-        neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:settings.mode === 'ai' });
+      const image = await chosenImage(api,!!$('followImage').value);
+      const imageOnly = onlyImage();
+      const data = await call('preview', { keys:selected().map(e => e.key), settings, imageId:image?.id, imageOnly,
+        neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:!imageOnly && settings.mode === 'ai' });
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
       const body = '<div class="fu-review"><strong>' + (filter === 'never' ? '从未回复 · ' : '') +
-        modes[settings.mode] + ' · ' + eligible + ' 位 HR · ' +
+        (imageOnly ? '仅图片' : modes[settings.mode]) + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认后会向以下真实会话发送消息。' : '本次没有可发送的消息。') + '</p></div>' +
+        imageReview(eligible ? image : null,'每位可发送的招聘者将收到一张图片，请核对隐私信息。') +
         data.entries.map(e => '<section class="fu-review-row"><strong>' + esc(e.bossName) + '</strong> · ' +
           esc([e.company,e.title].filter(Boolean).join(' · ')) + '<p>' + (e.direction === 'incoming' ? 'HR：' : '我：') + esc(e.lastMsg) + '</p>' +
           (e.reason ? '<div class="fu-skip">跳过 · ' + esc(e.reason) + '</div>' :
-            e.messages.map(msg => '<div class="fu-bubble">' + esc(msg) + '</div>').join('')) + '</section>').join('');
+            e.messages.map(msg => '<div class="fu-bubble">' + esc(msg) + '</div>').join('') +
+            (e.hasImage ? '<div class="fu-bubble">图片简历 × 1</div>' : '')) + '</section>').join('');
       modal('确认跟进名单', body, '<button class="btn" id="cancelFollow">返回编辑</button>' +
         (data.token ? '<button class="btn primary" id="confirmFollow">确认发送 ' + data.count + ' 条</button>' : ''));
       click('cancelFollow', closeDialog);
@@ -180,7 +188,9 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         $('confirmFollow').disabled = true;
         busy = true;
         try {
-          const result = await call('start', { token:data.token, confirm:true });
+          const result = await call('start', { token:data.token, confirm:true, imageId:image?.id });
+          $('followImage').value = '';
+          renderTemplates();
           closeDialog();
           setJob(result);
           if (visible) schedule();
@@ -213,7 +223,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followRunReason').textContent = job.reason || (paused ? '已确认的消息不会重复发送。' : '');
     $('followCountdown').textContent = '';
     $('followResults').innerHTML = job.entries.map(e => '<div class="fu-result"><strong>' + esc(e.bossName) +
-      '</strong><span>' + esc(e.company) + '</span><span class="fu-outcome ' + e.status + '">' +
+      '</strong><span>' + esc(e.company) + (e.hasImage ? ' · 含图片' : '') + '</span><span class="fu-outcome ' + e.status + '">' +
       (job.state === 'stopped' && e.status === 'waiting' ? '未执行' : outcomes[e.status]) +
       (e.total ? ' · ' + e.confirmed + '/' + e.total : '') + '</span>' +
       (e.reason ? '<small>' + esc(e.reason) + '</small>' : '') + '</div>').join('');
@@ -346,6 +356,11 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   });
   click('followClear', () => { chosen.clear(); renderList(); });
   listen($('followReplies'),'change', renderList);
+  listen($('followImage'),'change',() => {
+    renderTemplates();
+    renderList();
+    toast($('followImage').value ? '图片仅对本轮生效。请在预览中核对图片和收件人。' : '本轮只发送文字');
+  });
   for (const [id, key] of [['followHours','waitHours'],['followInterval','intervalSeconds']]) {
     listen($(id),'input',() => { settings[key] = $(id).valueAsNumber; renderList(); });
   }

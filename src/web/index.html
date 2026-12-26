@@ -422,6 +422,11 @@
               <fieldset id="followFields">
                 <label class="fu-after">我发出消息后，HR 未回复满 <input id="followHours" type="number" required min="0" max="720" step="1" aria-label="未回复小时数"> 小时</label>
                 <label class="fu-allow"><input type="checkbox" id="followReplies">允许选择已读的普通 HR 回复</label>
+                <div class="field fu-image"><label for="followImage">本次图片简历</label>
+                  <div class="select-box"><select id="followImage" autocomplete="off">
+                    <option value="">不发送图片</option><option value="append">文字后追加图片简历</option><option value="only">只发图片简历</option>
+                  </select><i data-icon="down" data-size="15"></i></div>
+                </div>
                 <div class="fu-label">发送方式</div>
                 <div class="fu-modes" id="followModes">
                   <label><input type="radio" name="fuMode" value="fixed">固定模板</label>

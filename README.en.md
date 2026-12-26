@@ -20,13 +20,23 @@ Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0
 
 ## Features inherited from boss-job-agent v0.8.1
 
-The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 大肥鱼 (gro83j) provides the CLI, Skill, 16 MCP tools, a dedicated browser session, market analysis, multi-city search, profile and résumé management, filtering, host-assisted scoring, and offline reports. It also provides previewed batch greetings, 8–15 second randomized delays, daily limits, deduplication, chat assistance, and manual review of sensitive topics.
+The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 大肥鱼 (gro83j) provides the CLI, Skill, 16 MCP tools, a dedicated browser session, market analysis, multi-city search, profile and résumé management, filtering by days since recruiter activity, host-assisted scoring, and offline reports. It also provides previewed batch greetings, 8–15 second randomized delays, daily limits, deduplication, chat assistance, and manual review of sensitive topics.
 
 ![boss-job-agent architecture and workflow](assets/workflow.svg)
 
 ## Changes in cccrobin/boss-agent
 
 This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
+
+### Recruiter activity and résumé images
+
+The fork adds **仅在线** (online now) and **今日活跃** (active today, including online) to the original day-based filter. Open **更多筛选** in job search or the task center to choose a status, 3, 7, 30 or a custom number of days. A missing card badge is checked on the live job page. When a filter is active, unverifiable or out-of-range recruiters are skipped.
+
+Save one PNG or JPEG in **我的简历** (5 MB, 24 megapixels, up to 16,000 pixels per side). The browser re-encodes the image without the original name or EXIF data. The local file `resume-image.bin` is excluded from AI requests. Review personal information before sharing.
+
+For a task or one-click application, opt in to send one picture after a verified new outgoing greeting. If there is no greeting, the recruiter has replied, or the picture control is unavailable, the image is skipped. In **HR 跟进**, append a picture after the text or choose image only without AI. Each image counts as a message. Check the preview and recipients before confirming.
+
+Plans bind to the approved image digest. Replacing or deleting the file invalidates those plans. In one data directory, all three paths share a single attempt per recruiter and image. An uncertain image receipt stops delivery for manual review. A confirmed first contact still counts as successful.
 
 ### Choosing an AI mode
 
@@ -52,7 +62,7 @@ Run `npm run web`, sign in with the dedicated browser and open the [task center]
 
 Leave the page count blank to turn pages until the last, empty or repeated page of each group. The optional application limit counts attempts. Skips do not consume it. With both fields blank, the worker goes through all groups until completion, a manual stop or a platform restriction. It waits 8–15 seconds between applications and has no local daily cap.
 
-Click **核对并启动** to review the search scope and greeting settings. **确认启动海投** authorizes real first contacts for future matches in that scope. No résumé attachments are sent. Custom greetings require the platform's automatic greeting to be off. Keep Node.js and the dedicated browser running. You can close the dashboard, reopen it to view the latest 100 events, pause, resume or stop. A contact already in progress may finish when paused.
+Click **核对并启动** to review the search scope and greeting settings. **确认启动海投** authorizes real first contacts for future matches in that scope. Sending a résumé image requires a separate opt-in for that task. Custom greetings require the platform's automatic greeting to be off. Keep Node.js and the dedicated browser running. You can close the dashboard, reopen it to view the latest 100 events, pause, resume or stop. A contact already in progress may finish when paused.
 
 Progress is saved in `tasks/` under the local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or uncertain result stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
 
@@ -62,7 +72,7 @@ AI is optional. With `DEEPSEEK_API_KEY` on the server, job classification sends 
 
 Run `npm run web`, sign in with the dedicated browser and open **岗位筛选**. Use **更多筛选** to search one to three pages per city and keyword, optionally showing only previously unseen jobs. Select jobs across pages, or leave the selection empty to use all matching rows in their current order. Click **一键海投** to preview the recipients, greeting mode, skipped jobs and send interval. No AI score is required.
 
-Leave the count blank to use all eligible jobs in the preview or enter a smaller number. Click **确认投递** to initiate real first contacts. The dashboard waits a random 8–15 seconds between jobs and stops on a platform limit or security prompt. Daily totals are for reporting only. The queue expires after 30 minutes of inactivity or at local midnight. The app never attaches a résumé. Simulations cannot start a live run. Keep the page open and use the progress panel to pause, resume or stop. Reloading does not resume delivery automatically. An uncertain attempt is left pending for manual review.
+Leave the count blank to use all eligible jobs in the preview or enter a smaller number. Click **确认投递** to initiate real first contacts. The dashboard waits a random 8–15 seconds between jobs and stops on a platform limit or security prompt. Daily totals are for reporting only. The queue expires after 30 minutes of inactivity or at local midnight. A résumé image is optional and off by default. Simulations cannot start a live run. Keep the page open and use the progress panel to pause, resume or stop. Reloading does not resume delivery automatically. An uncertain attempt is left pending for manual review.
 
 ### Follow up with recruiters
 

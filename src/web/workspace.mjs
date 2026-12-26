@@ -152,7 +152,7 @@ function batch(id, kind, time, payload) {
 }
 
 // One conservative local hint for unclassified cards. Never manufacture an AI recommendation.
-function typeHints(job) {
+export function typeHints(job) {
   const text = [job.title, job.exp, ...job.tags].join(' ');
   const types = JOB_TYPES.filter(t => text.includes(t));
   if (/应届|在校|校园招聘/.test(text) && !types.includes('校招')) types.push('校招');

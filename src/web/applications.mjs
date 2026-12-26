@@ -17,7 +17,7 @@ const check = (ok, reason) => { if (!ok) throw new InputError(reason); };
 const minute = 60000;
 const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, '');
 const titles = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中' };
-const safeReason = reason => {
+export const safeReason = reason => {
   const text = String(reason || '');
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
   if (/安全验证|频繁操作|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
@@ -53,7 +53,7 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs)
   return complete;
 }
 
-async function connectBrowser(env) {
+export async function connectBrowser(env) {
   const chromePath = findChrome({ env });
   check(chromePath, '未找到专用浏览器');
   return openSession({ chromePath, env });

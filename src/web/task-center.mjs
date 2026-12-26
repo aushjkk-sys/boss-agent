@@ -1,0 +1,351 @@
+import { randomUUID } from 'node:crypto';
+import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
+import { planSelectedJobs, executeApply } from '../core/apply.mjs';
+import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
+import { resolveCities } from '../core/city.mjs';
+import { searchTaskPage } from '../core/search.mjs';
+import { getDailyUsage, randomApplyDelayMs } from '../core/safety.mjs';
+import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { contactRecruiterKey, recordSeen } from '../core/tracker.mjs';
+import { InputError } from './workspace.mjs';
+import { connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
+import { check, cityKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, allowDecision } from './task-rules.mjs';
+import { activeState, createTaskStore, publicTask } from './task-store.mjs';
+
+const normalTimer = (fn, ms) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
+const reasonFor = err => {
+  if (/搜索页|搜索结果/.test(err.message)) return '未能核实搜索页，已停止本轮任务';
+  if (/AI 判断/.test(err.message)) return 'AI 判断失败，未投递该岗位，任务已停止';
+  if (/无法识别城市/.test(err.message)) return '无法识别城市，请检查城市全名';
+  return safeReason(err.message);
+};
+const initialCounts = () => ({ pages:0, scanned:0, filtered:0, duplicates:0, sent:0, attempted:0, pending:0 });
+function log(task, now, title, note, kind = 'info') {
+  task.log.unshift({ at:now(), title, note, kind });
+  if (task.log.length > 100) task.log.pop();
+}
+function finish(task, state, reason) {
+  task.state = state;
+  task.reason = reason;
+  task.phase = '';
+  task.current = '';
+}
+const label = job => job.title + ' · ' + job.company;
+const pair = (task) => groupAt(task.config, task.group);
+
+export function createTaskCenter({ env = process.env, now = Date.now, random = Math.random,
+  getIdentity = sessionIdentity, connect = connectBrowser, resolve = resolveCities, search = searchTaskPage,
+  contact = contactJob, detail = readApplicationDetail, judge = classifyTaskJob, generate,
+  schedule = normalTimer, port = () => 0, available = () => true } = {}) {
+  const store = createTaskStore(env, now);
+  let plan, current, lease, cancel, working = false, starting = false, closed = false;
+  function owner() {
+    const info = applyOwner(env);
+    return info?.taskId && !info.dead ? info : null;
+  }
+  function list({ id } = {}) {
+    const { items, damaged } = store.list();
+    const selected = items.find(task => task.id === id) || items[0];
+    const info = owner();
+    let settings, settingsError;
+    try { settings = loadGreetingSettings(env); }
+    catch {
+      // Leave progress and the stop button available even if an edit corrupted the settings.
+      settingsError = '招呼语配置无法读取，请检查本机 greetings.json';
+      settings = { mode:'platform' };
+    }
+    return {
+      items:items.map(task => publicTask(task, info?.port, now())),
+      task:selected ? publicTask(selected, info?.port, now(), true) : null,
+      activeId:info?.taskId || null, damaged, usage:getDailyUsage(env, now()),
+      defaults:{ mode:settings.mode, provider:settings.provider, settingsError, hasSequence:!!settings.sequence,
+        modelAvailable:!!env.DEEPSEEK_API_KEY?.trim() },
+    };
+  }
+  const identity = async p => {
+    try { const id = await getIdentity(env, p); return id && settingsVersion(id); }
+    catch { return null; }
+  };
+  function checkAvailable() {
+    check(!closed && !current && !starting && !owner() && available(), '浏览器正忙，请先结束正在执行的投递或跟进任务');
+  }
+  async function preview(input) {
+    checkAvailable();
+    plan = null;
+    const config = taskConfig(input);
+    const { settings, version } = settingsFor(config, env);
+    const account = await identity();
+    check(account, '请先登录 BOSS 直聘，再核对任务');
+    checkAvailable();
+    const token = randomUUID();
+    plan = { config, account, token, version, expires:now() + 10 * 60000 };
+    return { config, token, total:totalGroups(config), mode:settings.mode,
+      interval:settings.intervalSeconds, parts:settings.sequence?.length,
+      templates:settings.mode === 'platform' ? [] : settings.mode === 'sequence'
+        ? settings.sequence.map(i => settings.templates[i]) : settings.templates };
+  }
+  async function start({ token, confirm }) {
+    checkAvailable();
+    check(confirm === true && token && plan?.token === token && plan.expires > now(), '请重新核对任务后确认启动');
+    const { config, version, account } = plan;
+    plan = null;
+    const task = { schema:1, id:randomUUID(), config, version, account, created:now(), group:0, page:1,
+      counts:initialCounts(), queue:[], ids:[], signatures:[], log:[], nextAt:0, nextSearch:0,
+      loaded:false, more:false, pending:false, state:'new', current:'' };
+    return launch(task);
+  }
+  function release() {
+    cancel?.();
+    cancel = null;
+    current = null;
+    lease?.release();
+    lease = null;
+  }
+  async function launch(task) {
+    starting = true;
+    try {
+      try { lease = acquireApplyLock(env, { taskId:task.id, port:port() }); }
+      catch { throw new InputError('当前账号正在执行其他操作，请稍后再试'); }
+      const fresh = task.state === 'new';
+      if (!fresh) {
+        // Check the checkpoint again under the lease, before resuming.
+        const locked = store.read(task.id, null);
+        check(locked.state === 'paused' && !locked.pending && locked.updated === task.updated,
+          '任务状态已变化，请刷新后重试');
+        task = locked;
+      }
+      check(await identity() === task.account, '登录已失效或账号已切换，请使用原账号');
+      check(!closed && available(), '请先结束其他浏览器操作');
+      check(settingsFor(task.config, env).version === task.version, '招呼语或简历已变化，请重新创建任务');
+      current = task;
+      task.state = 'running';
+      task.reason = '';
+      task.current = '';
+      log(task, now, fresh ? '已启动任务' : '已恢复进度', '共 ' + totalGroups(task.config) + ' 组城市与关键词');
+      queueStep(task);
+      return publicTask(task, port(), now(), true);
+    } catch (err) { release(); throw err; }
+    finally { starting = false; }
+  }
+  async function control({ id, action, confirm }) {
+    check(!starting && ['pause','resume','stop'].includes(action), '任务状态正在变化或操作无效');
+    if (action === 'resume') {
+      checkAvailable();
+      const paused = store.read(id);
+      check(paused.state === 'paused' && confirm === true, '请确认继续原任务');
+      return launch(paused);
+    }
+    if (id !== current?.id || !current) {
+      const task = store.read(id);
+      check(!activeState(task.state), '请在启动任务的管理台操作');
+      check(action === 'stop' && task.state === 'paused', '此任务已结束或已暂停');
+      checkAvailable();
+      let guard;
+      try {
+        try { guard = acquireApplyLock(env); }
+        catch { throw new InputError('浏览器正在使用，请稍后再试'); }
+        const latest = store.read(id);
+        check(latest.state === 'paused', '任务状态已变化，请刷新');
+        finish(latest, 'stopped', '已手动停止');
+        store.write(latest);
+        return publicTask(latest, null, now(), true);
+      } finally { guard?.release(); }
+    }
+    const task = current;
+    check(task.state === 'running' || (action === 'stop' && task.state === 'pausing'), '正在结束本次操作');
+    task.state = action === 'pause' ? 'pausing' : 'stopping';
+    if (!working) settle(task);
+    else store.write(task);
+    return publicTask(task, port(), now(), true);
+  }
+  function settle(task) {
+    if (task.state === 'pausing') finish(task, 'paused', '已暂停，进度已保存在本机');
+    if (task.state === 'stopping') finish(task, 'stopped', '已手动停止');
+    if (task.state !== 'running') {
+      log(task, now, task.reason, '', task.state === 'done' ? 'ok' : 'info');
+      try { store.write(task); } finally { release(); }
+    } else queueStep(task);
+  }
+  function queueStep(task) {
+    task.phase = task.queue.length ? '核对岗位' : '搜索岗位';
+    task.current = task.queue.length ? label(task.queue[0]) : '';
+    const wait = Math.max(0, task.nextAt - now());
+    store.write(task);
+    cancel = schedule(() => runStep(task), wait);
+  }
+  const interrupted = new Error('任务已中断');
+  function verify(task) {
+    if (current !== task || (task.state !== 'running' && !(task.pending && task.state === 'pausing'))) throw interrupted;
+    if (settingsFor(task.config, env).version !== task.version) throw new Error('招呼语设置已变化');
+  }
+  async function verifyIdentity(task, p) {
+    check(await identity(p) === task.account, '账号已切换或登录失效');
+    verify(task);
+    return task.account;
+  }
+  function advance(task) {
+    if (task.config.limit && task.counts.attempted >= task.config.limit) {
+      finish(task, 'done', '已达到本次指定投递数量');
+      return;
+    }
+    if (task.queue.length || !task.loaded) return;
+    task.loaded = false;
+    if (task.more) task.page++;
+    else {
+      task.group++;
+      task.signatures = [];
+      if (task.group >= totalGroups(task.config)) {
+        finish(task, 'done', '所有搜索组已完成');
+        return;
+      }
+      task.page = 1;
+    }
+    task.nextAt = Math.max(task.nextAt, task.nextSearch);
+  }
+  async function fetchPage(task, session) {
+    const { config } = task;
+    const { city, query } = pair(task);
+    if (!task.cityCodes) {
+      const { resolved, unknown } = await resolve(session.cdp, env, config.prefs.cities);
+      const codes = config.prefs.cities.map(name => resolved.find(c => cityKey(c.name) === cityKey(name))?.code);
+      check(!unknown.length && codes.every(Boolean), '无法识别城市');
+      task.cityCodes = codes;
+    }
+    await verifyIdentity(task, session.port);
+    const cityCode = task.cityCodes[Math.floor(task.group / config.prefs.keywords.length)];
+    const { jobs, hasMore } = await search({ cdp:session.cdp, query, city:cityCode, page:task.page });
+    await verifyIdentity(task, session.port);
+    check(Array.isArray(jobs) && typeof hasMore === 'boolean', '搜索结果无法确认');
+    task.counts.pages++;
+    task.counts.scanned += jobs.length;
+    const signature = settingsVersion(jobs.map(j => j?.id).sort());
+    const repeated = task.signatures.includes(signature);
+    task.signatures.push(signature);
+    const seen = new Set(task.ids);
+    const valid = [];
+    for (const raw of jobs) {
+      const card = taskCard(raw);
+      if (!card) { task.counts.filtered++; continue; }
+      // An out-of-city recommendation may reappear in its own search group.
+      if (cityKey(card.city) !== cityKey(city)) { task.counts.filtered++; continue; }
+      if (seen.has(card.id)) { task.counts.duplicates++; continue; }
+      seen.add(card.id);
+      task.ids.push(card.id);
+      valid.push(card);
+      const reason = filterCard(card, config, { city, query });
+      if (reason) { task.counts.filtered++; continue; }
+      task.queue.push(card);
+    }
+    if (valid.length) recordSeen(valid, env, { now:now(), warn:message => { throw new Error(message); } });
+    task.more = hasMore && jobs.length > 0 && !repeated && (!config.pages || task.page < config.pages);
+    task.loaded = true;
+    task.nextSearch = now() + 2500 + Math.floor(random() * 2001);
+    log(task, now, city + ' · ' + query + ' · 第 ' + task.page + ' 页',
+      repeated ? '结果重复，本组停止翻页' :
+        '搜索到 ' + jobs.length + ' 个，待核对 ' + task.queue.length + ' 个' +
+        (task.more ? '' : '，本组最后一页'));
+  }
+  async function applyOne(task, session) {
+    const card = task.queue[0];
+    const config = task.config;
+    const readSettings = () => settingsFor(config, env).settings;
+    const result = planSelectedJobs({ jobs:[card], settings:readSettings(), env, now:now() });
+    if (!result.selected.length) {
+      task.counts.duplicates++;
+      const skip = result.skipped[0]?.reason || '';
+      log(task, now, label(card), skip.startsWith('本地已标记') ? '已处理或待核实' : skip, 'skip');
+      task.queue.shift();
+      return;
+    }
+    let excluded = '';
+    const outcome = await executeApply({
+      cdp:session.cdp, port:session.port, env, now, jobs:[card], candidates:result.selected,
+      generate, lease, readSettings, verifyScope:() => verify(task),
+      getIdentity:(_, p) => verifyIdentity(task, p),
+      contact:async (job, options) => {
+        verify(task);
+        contactRecruiterKey(job, env);
+        return contact(job, { ...options,
+          prepareJob:async (cdp, source) => {
+            const live = await detail(cdp, source, config.prefs);
+            verify(task);
+            if (!live) { excluded = '岗位详情与指定筛选条件不符'; return null; }
+            if (config.ai) {
+              await verifyIdentity(task, session.port);
+              let decision;
+              try { decision = await judge(live, config.prefs, env); }
+              catch { throw new Error('AI 判断失败'); }
+              verify(task);
+              if (!allowDecision(decision, config.prefs)) { excluded = 'AI 判断方向或招聘类型不符'; return null; }
+            }
+            return live;
+          },
+          reserve() {
+            verify(task);
+            options.reserve();
+            task.pending = true;
+            task.counts.attempted++;
+            task.counts.pending = 1;
+            task.phase = '确认沟通结果';
+            store.write(task);
+          },
+        });
+      },
+    });
+    const entry = outcome.results[0];
+    if (outcome.aborted) {
+      if (entry?.status === 'pending') { task.pending = true; task.counts.pending = 1; }
+      if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
+      throw new Error(outcome.abortReason);
+    }
+    if (entry.status === 'skipped' || entry.status === 'already_greeted') {
+      if (excluded) task.counts.filtered++;
+      else task.counts.duplicates++;
+      log(task, now, label(card), excluded || '曾经沟通或已处理，已跳过', 'skip');
+    } else {
+      task.counts.sent++;
+      const note = entry.confirmedCount ? '已确认 ' + entry.confirmedCount + ' 条组合消息' :
+        entry.greetingSource === 'fallback' ? '已使用备用模板' : '已确认沟通';
+      log(task, now, label(card), note, 'ok');
+    }
+    task.pending = false;
+    task.counts.pending = 0;
+    task.queue.shift();
+    task.nextAt = now() + randomApplyDelayMs(random);
+  }
+  async function runStep(task) {
+    if (current !== task || working || task.state !== 'running') return;
+    if (now() < task.nextAt) return queueStep(task);
+    working = true;
+    let session;
+    try {
+      await verifyIdentity(task);
+      session = await connect(env);
+      await verifyIdentity(task, session.port);
+      if (task.queue.length) await applyOne(task, session);
+      else await fetchPage(task, session);
+      advance(task);
+    } catch (err) {
+      if (err !== interrupted || task.pending) {
+        const why = reasonFor(err);
+        if (task.current) log(task, now, task.current, why, 'warn');
+        finish(task, 'stopped', why + (task.pending ? '。本次结果待核实，请勿补发' : ''));
+      }
+    } finally {
+      try { session?.cdp.close(); } catch { /* Browser already closed. */ }
+      working = false;
+      try { settle(task); }
+      catch { release(); } // Never advance after a checkpoint write failed.
+    }
+  }
+  function close() {
+    closed = true;
+    plan = null;
+    if (current?.state === 'running') current.state = 'pausing';
+    if (current && !working) settle(current);
+  }
+  return { preview, start, list, control, close, active:() => !!(starting || current || owner()) };
+}

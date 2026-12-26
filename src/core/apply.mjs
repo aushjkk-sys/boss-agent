@@ -37,8 +37,8 @@ export function planApply(options) {
 
 // The Web workspace has already filtered these cards. Keep this entry point
 // separate so no CLI/MCP argument can bypass the scored or broad matching rules.
-export function planSelectedJobs({ jobs, greetings, limit, env, now }) {
-  return planBatch({ jobs, greetings, limit, env, now }, true);
+export function planSelectedJobs({ jobs, greetings, limit, env, now, settings }) {
+  return planBatch({ jobs, greetings, limit, env, now }, true, settings);
 }
 
 function planBatch({
@@ -51,12 +51,12 @@ function planBatch({
   limit,
   env = process.env,
   now = Date.now(),
-} = {}, preselected) {
+} = {}, preselected, taskSettings) {
   if (matching && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
   const policy = matchingPolicy(matching, prefs);
   const usage = getDailyUsage(env, now);
   const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
-  const settings = loadGreetingSettings(env);
+  const settings = taskSettings || loadGreetingSettings(env);
   const effectiveMinScore = minScore !== null && minScore !== undefined ? Number(minScore) : usage.minScore;
   const numericScores = (jobs || [])
     .map((j) => evaluation?.[j?.id]?.score)
@@ -164,24 +164,24 @@ function planBatch({
 }
 
 export function executeApply(options) {
-  return withApplyLock(options.env || process.env, () => executeApproved(options));
+  return withApplyLock(options.env || process.env, () => executeApproved(options), options.lease);
 }
 
 async function executeApproved({
   cdp, port, candidates = [], jobs = [], env = process.env, now = () => Date.now(),
   delay = sleep, onProgress = () => {}, contact = contactJob, getIdentity = sessionIdentity, generate,
-  verifyScope = () => {},
+  verifyScope = () => {}, readSettings = loadGreetingSettings,
 } = {}) {
   const results = [], warnings = [];
   const time = () => typeof now === 'function' ? now() : now;
   const warn = message => { throw new Error(message); };
-  const settings = loadGreetingSettings(env);
+  const settings = readSettings(env);
   const snapshot = JSON.stringify(settings);
   const identity = await getIdentity(env, port);
   if (!identity) throw new Error('请先登录 BOSS 直聘');
   const verifySettings = () => {
     verifyScope();
-    if (JSON.stringify(loadGreetingSettings(env)) !== snapshot) throw new Error('招呼语设置已变化，请重新预演');
+    if (JSON.stringify(readSettings(env)) !== snapshot) throw new Error('招呼语设置已变化，请重新预演');
   };
   let greetedCount = 0;
   let abortReason = '';

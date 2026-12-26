@@ -1,5 +1,6 @@
 import { evalJs, sleep } from './cdp.mjs';
 import { LoginRequiredError } from './auth.mjs';
+import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 
 export function buildSearchUrl({ query, city, page = 1 }) {
   if (!city) throw new Error('city is required: finish the preference interview or pass --city');
@@ -27,7 +28,7 @@ export function apiExpr(url) {
   return (
     `fetch(${JSON.stringify(url)},{credentials:'include',headers:{'x-requested-with':'XMLHttpRequest'}})`
     + '.then(r=>r.json())'
-    + '.then(j=>({code:j.code,message:j.message,list:(j.zpData&&j.zpData.jobList)||[]}))'
+    + '.then(j=>({code:j.code,message:j.message,list:j.zpData?.jobList,hasMore:j.zpData?.hasMore}))'
     + '.catch(e=>({code:-1,message:String(e),list:[]}))'
   );
 }
@@ -151,6 +152,38 @@ async function pageShowsGuestHeader(cdp) {
   } catch {
     return false;
   }
+}
+
+// An unattended search needs an unambiguous page boundary and recruiter IDs.
+// Never substitute cards from another page or continue after a platform warning.
+export async function searchTaskPage({ cdp, query, city, page, evaluate = evalJs, ready = waitForCards }) {
+  const url = buildSearchUrl({ query, city, page });
+  const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
+  if (nav?.errorText) throw new Error('搜索页加载失败');
+  await ready(cdp);
+  async function inspect() {
+    const state = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 5000 });
+    const risk = detectRiskState(state);
+    if (risk.risk) throw new Error(risk.reason);
+    if (!state?.href || new URL(state.href).origin !== 'https://www.zhipin.com' ||
+        new URL(state.href).pathname !== '/web/geek/jobs') throw new Error('搜索页发生跳转');
+    if (await evaluate(cdp, "!!document.querySelector('.header-login-btn')", { timeoutMs: 5000 })) {
+      throw new LoginRequiredError('登录已失效');
+    }
+  }
+  await inspect();
+  const data = await evaluate(cdp, apiExpr(buildApiUrl({ query, city, page })), { timeoutMs: 20000 });
+  const risk = detectRiskState({ body: data?.message });
+  if (risk.risk) throw new Error(risk.reason);
+  if (data?.code === 37) throw new Error('BOSS 安全验证');
+  if (data?.code !== 0 || !Array.isArray(data.list)) throw new Error('搜索结果无法确认');
+  await inspect();
+  const jobs = data.list.map(mapApiJob).filter(Boolean);
+  if (data.list.length && !jobs.length) throw new Error('搜索岗位信息异常');
+  const more = data.hasMore;
+  const hasMore = typeof more === 'boolean' ? more : more === 1 || more === '1' || more === 'true' ||
+    (more == null && data.list.length >= 30);
+  return { jobs, hasMore: jobs.length > 0 && hasMore };
 }
 
 export async function searchJobs({ cdp, query, city, pages = 1, delay = sleepRandom }) {

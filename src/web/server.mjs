@@ -10,6 +10,7 @@ import { createFollowups } from '../core/followups.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
+import { createTaskCenter } from './task-center.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -51,12 +52,16 @@ function browserError(error) {
 }
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
-  probe = readPlatformGreeting, generate, followupOptions, applicationOptions } = {}) {
+  probe = readPlatformGreeting, generate, followupOptions, applicationOptions, taskOptions } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
   const followups = createFollowups({ ...followupOptions, env });
   let busy = false;
   let generating = false;
+  const tasks = createTaskCenter({ generate, ...taskOptions, env, port:() => server.address()?.port,
+    available:() => !busy && !applications.status().activeRunId && !followups.config().activeRunId });
+  const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
+    '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/start','/api/followups/next']);
   async function browser(name, params = {}) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
@@ -66,8 +71,13 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   }
 
   async function api(route, data) {
+    if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');
     switch (route) {
-      case '/api/state': return workspace.state();
+      case '/api/tasks/list': return tasks.list(data);
+      case '/api/tasks/preview': return tasks.preview(data);
+      case '/api/tasks/start': return tasks.start(data);
+      case '/api/tasks/control': return tasks.control(data);
+      case '/api/state': return { ...workspace.state(), taskActive:tasks.active() };
       case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
       case '/api/history': return { jobs: workspace.history() };
       case '/api/applications/preview': return applications.preview(data);
@@ -202,6 +212,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });
     }
   });
+  server.on('close', () => tasks.close());
   return server;
 }
 

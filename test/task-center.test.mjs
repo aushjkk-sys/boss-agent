@@ -1,0 +1,432 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { createTaskCenter } from '../src/web/task-center.mjs';
+import { taskConfig, taskCard, filterCard } from '../src/web/task-rules.mjs';
+import { startWeb } from '../src/web/server.mjs';
+import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
+import { withApplyLock } from '../src/core/apply-lock.mjs';
+import { recordGreetUsage, getDailyUsage, PAGE_RISK_EXPR } from '../src/core/safety.mjs';
+import { classifyTaskJob, saveGreetingSettings, loadGreetingSettings } from '../src/core/greetings.mjs';
+import { searchTaskPage } from '../src/core/search.mjs';
+import { contactJob } from '../src/core/auto-contact.mjs';
+import { DETAIL_EXPR } from '../src/core/detail.mjs';
+import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
+
+const params = { name:'杭州 Java 海投', prefs:{ cities:['杭州'], directions:['Java'], jobTypes:[] }, mode:'platform' };
+const raw = (id, patch = {}) => ({ id, bossId:'private-id-' + id, bossName:'内部招聘者', company:'示例科技',
+  city:'杭州', salaryRaw:'13-20K', title:'Java 开发 ' + id, tags:['服务端'], exp:'3-5年', valid:true,
+  lid:'private-lid', securityId:'private-token', ...patch });
+const page = (jobs, hasMore = false) => ({ jobs, hasMore });
+
+function fixture(t, overrides = {}) {
+  const home = mkdtempSync(join(tmpdir(),'boss-center-'));
+  const env = { BOSS_JOB_HOME:home };
+  const actor = { id:'private-account' }, sent = [], pages = [], waits = [];
+  let clock = Date.UTC(2026, 11, 26, 2), scheduled;
+  const now = () => clock;
+  const deps = { env, now, random:() => 0, port:() => 3721,
+    getIdentity:async () => actor.id,
+    connect:async () => ({ port:0, cdp:{ close() {} } }),
+    resolve:async (_,env,cities) => ({ unknown:[], resolved:cities.map(name => ({ name,code:'code-' + name })) }),
+    search:async () => page([raw('a'),raw('b'),raw('c')]),
+    detail:async (_,job) => ({ ...job,jd:'Java 服务开发' }),
+    contact:async (job,o) => {
+      const live = await o.prepareJob({},job);
+      if (!live) return 'filtered';
+      const text = o.resolveGreeting ? await o.resolveGreeting(live) : o.greeting;
+      await o.getIdentity(env,0);
+      o.reserve();
+      sent.push({ id:job.id, text, sequence:o.sequence });
+      return 'contacted';
+    },
+    schedule(fn,ms) {
+      assert.equal(scheduled, undefined);
+      const entry = { fn,ms };
+      scheduled = entry;
+      return () => { if (scheduled === entry) scheduled = undefined; };
+    },
+    ...overrides,
+  };
+  const search = deps.search;
+  deps.search = async opts => { pages.push([opts.city,opts.query,opts.page]); return search(opts); };
+  const center = createTaskCenter(deps);
+  t.after(() => { center.close(); rmSync(home, { recursive:true, force:true }); });
+  const start = async (overrides = {}) => center.start({ token:(await center.preview({ ...params,...overrides })).token, confirm:true });
+  const step = async () => {
+    assert.ok(scheduled, 'missing timer');
+    const { fn,ms } = scheduled;
+    scheduled = undefined;
+    waits.push(ms); clock += ms;
+    await fn();
+  };
+  const drain = async () => {
+    let count = 0;
+    while (scheduled) { assert.ok(++count < 500); await step(); }
+    return center.list().task;
+  };
+  return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
+}
+
+test('后台连续搜索所有城市和关键词，支持三页以上，重复页、空页和末页分别切组', async t => {
+  const f = fixture(t, { search:async ({ city,query,page:p }) => {
+    if (city === 'code-杭州' && query === 'Java') return page([raw('job-' + Math.min(4,p))],true);
+    if (city === 'code-杭州') return page([],true);
+    if (query === 'Java') return page([raw('sh1',{ city:'上海' }), raw('sh2',{ city:'上海',bossId:'private-id-job-1' })]);
+    return page([raw('sh1',{ city:'上海' }),raw('other',{ city:'上海',title:'销售' })]);
+  }});
+  recordGreetUsage(130,f.env,f.now());
+  const task = await f.start({ prefs:{ ...params.prefs, cities:['杭州','上海','杭州市'], keywords:['Java','java','服务端'] } });
+  assert.equal(task.total,4);
+  assert.equal(f.pages.length,0);
+  const done = await f.drain();
+  assert.equal(done.state,'done');
+  assert.equal(done.completed,4);
+  assert.deepEqual(f.pages.map(p=>p[2]),[1,2,3,4,5,1,1,1]);
+  assert.deepEqual(f.sent.map(s=>s.id),['job-1','job-2','job-3','job-4','sh1']);
+  assert.equal(done.counts.sent,5);
+  assert.equal(done.counts.duplicates,3);
+  assert.equal(done.counts.filtered,1);
+  assert.equal(getDailyUsage(f.env,f.now()).greets,135);
+  assert.ok(f.waits.includes(8000));
+  assert.ok(f.waits.includes(2500));
+  assert.doesNotMatch(JSON.stringify(f.center.list()),/private-|内部招聘者|cookie|securityId/);
+  assert.equal(existsSync(join(f.home,'apply.lock')),false);
+});
+
+test('预览只授权搜索条件，不能注入岗位或扩大数量，单次令牌不重放，按已尝试数停止', async t => {
+  const f = fixture(t);
+  for (const patch of [{ name:'' }, { prefs:{} }, { limit:0 }, { pages:1.2 }, { mode:'invalid' }, { ai:true }]) {
+    await assert.rejects(f.center.preview({ ...params,...patch }));
+  }
+  const preview = await f.center.preview({ ...params, limit:1, jobs:[raw('injected')] });
+  assert.equal(f.pages.length,0);
+  await assert.rejects(f.center.start({ token:preview.token,confirm:'true' }));
+  await f.center.start({ token:preview.token,confirm:true,limit:999 });
+  await assert.rejects(f.center.start({ token:preview.token,confirm:true }));
+  const done = await f.drain();
+  assert.match(done.reason,/指定投递数量/);
+  assert.deepEqual(f.sent.map(s=>s.id),['a']);
+  await assert.rejects(f.center.start({ token:preview.token,confirm:true }));
+  const expired = await f.center.preview(params);
+  f.tick(600001);
+  await assert.rejects(f.center.start({ token:expired.token,confirm:true }));
+  const wrong = await f.center.preview(params);
+  f.actor.id = 'different';
+  await assert.rejects(f.center.start({ token:wrong.token,confirm:true }),/账号/);
+});
+
+test('仅使用明确筛选项，任务跳过失效、回测、未知身份、方向或城市不匹配的岗位', () => {
+  const config = taskConfig({ ...params,prefs:{ ...params.prefs, jobTypes:['校招'], salary:{floor:10000}, excludeTitles:['测试'] } });
+  const match = patch => !filterCard(taskCard(raw('a',{ title:'Java 开发（秋招）', ...patch })),config,{ city:'杭州' });
+  assert.ok(match({}));
+  for (const patch of [{ city:'上海' }, { salaryRaw:'7-9K' }, { title:'Java 开发' }, { title:'JavaScript 秋招' },
+    { title:'Java 测试秋招' }, { title:'销售秋招' }]) assert.equal(match(patch),false);
+  for (const patch of [{ valid:false }, { simulationOnly:true }, { bossId:'' }, { id:'__proto__' }]) assert.equal(taskCard(raw('a',patch)),null);
+});
+
+test('暂停保留页内进度和剩余间隔，另一进程接管后继续，不重搜已完成页，停止不可恢复', async t => {
+  const f = fixture(t);
+  const { id } = await f.start();
+  await f.step(); await f.step();
+  const paused = await f.center.control({id,action:'pause'});
+  assert.equal(paused.state,'paused');
+  assert.equal(paused.left,2);
+  f.center.close();
+  const other = createTaskCenter(f.deps);
+  t.after(() => other.close());
+  f.tick(3500);
+  await assert.rejects(other.control({id,action:'resume'}));
+  await other.control({id,action:'resume',confirm:true});
+  await f.step();
+  assert.equal(f.waits.at(-1),4500);
+  assert.deepEqual(f.sent.map(s=>s.id),['a','b']);
+  assert.equal(f.pages.length,1);
+  await other.control({id,action:'stop'});
+  await assert.rejects(other.control({id,action:'resume',confirm:true}));
+  assert.equal(other.list().task.state,'stopped');
+});
+
+test('同一数据目录下任务、普通投递和其他管理台互斥，切号或设置变化后阻止发送', async t => {
+  for (const change of [f => { f.actor.id = 'other'; },f => saveGreetingSettings({mode:'template',templates:['你好。']},f.env)]) {
+    const f = fixture(t);
+    await f.start();
+    await f.step();
+    const other = createTaskCenter({...f.deps,port:() => 3722});
+    assert.equal(other.list().task.port,3721);
+    await assert.rejects(other.preview(params),/浏览器/);
+    await assert.rejects(withApplyLock(f.env,async () => {}),/已有投递/);
+    change(f);
+    const stopped = await f.drain();
+    assert.equal(stopped.state,'stopped');
+    assert.equal(f.sent.length,0);
+    assert.match(stopped.reason,/账号|设置/);
+    other.close();
+  }
+});
+
+test('后台规则检查和可选的 AI 判断均在点击前完成，模型报错不会放行', async t => {
+  let judged = 0;
+  const f = fixture(t,{ judge:async (job,prefs) => {
+    judged++;
+    assert.ok(job.jd);
+    if (job.id === 'c') throw Error('private-api-failure');
+    return { matches:job.id === 'b',types:['秋招'] };
+  } });
+  f.env.DEEPSEEK_API_KEY='test-key';
+  await f.start({ai:true,prefs:{...params.prefs,jobTypes:['校招']}});
+  const stopped=await f.drain();
+  assert.equal(judged,3);
+  assert.deepEqual(f.sent.map(s=>s.id),['b']);
+  assert.equal(stopped.state,'stopped');
+  assert.match(stopped.reason,/AI 判断失败/);
+  assert.doesNotMatch(JSON.stringify(stopped),/private-|test-key/);
+});
+
+test('临时选择组合招呼不修改全局设置，保持原消息顺序和间隔', async t => {
+  const f = fixture(t);
+  const settings = saveGreetingSettings({ mode:'platform',templates:['您好。','请问{岗位}还在招吗？'], sequence:[1,0], intervalSeconds:7 },f.env);
+  await f.start({mode:'sequence',limit:1});
+  await f.drain();
+  assert.deepEqual(f.sent[0].sequence,{messages:['请问Java 开发 a还在招吗？','您好。'],intervalSeconds:7});
+  assert.deepEqual(loadGreetingSettings(f.env),settings);
+});
+
+test('Java 后端兼容开发工程师，区分 JavaScript、实习和校招', () => {
+  for (const term of ['Java 后端','Java后端']) {
+    const config = taskConfig({ ...params, prefs:{ ...params.prefs,directions:[term],jobTypes:['校招'] } });
+    const match = title => !filterCard(taskCard(raw('a',{ title,exp:'在校/应届',tags:[] })),config,{city:'杭州'});
+    assert.ok(match('Java开发工程师（秋招）'));
+    assert.ok(match('JAVA服务端开发'));
+    assert.equal(match('JavaScript 工程师'),false);
+    assert.equal(match('Java 开发实习生'),false);
+    assert.equal(match('Java 培训讲师'),false);
+  }
+});
+
+test('平台上限在操作前或操作后均叫停，结果不明的岗位下次不重发', async t => {
+  for (const clicked of [false,true]) {
+    const attempts = [];
+    const f = fixture(t,{ contact:async (job,o) => {
+      attempts.push(job.id);
+      if (job.id === 'b') {
+        if (clicked) o.reserve();
+        throw Error('今日沟通人数已达上限，明天再试');
+      }
+      o.reserve();
+      return 'contacted';
+    }});
+    const {id} = await f.start();
+    const task = await f.drain();
+    assert.equal(task.state,'stopped');
+    assert.match(task.reason,/上限/);
+    assert.equal(task.counts.sent,1);
+    assert.equal(task.counts.attempted,clicked ? 2 : 1);
+    assert.equal(task.counts.pending,Number(clicked));
+    assert.deepEqual(attempts,['a','b']);
+    assert.equal(loadTracker(f.env).jobs.b.status,clicked ? 'pending' : 'seen');
+    await assert.rejects(f.center.control({id,action:'resume',confirm:true}));
+    if (clicked) {
+      await f.start();
+      await f.drain();
+      assert.deepEqual(attempts,['a','b','c']);
+    }
+  }
+});
+
+test('正在核对 JD 时暂停不会点击，恢复后仍处理原岗位，跳过本机忽略项', async t => {
+  let signal, release;
+  const arrived = new Promise(resolve => { signal = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  const f = fixture(t,{ detail:async (_,job) => { signal(); await hold; return job; } });
+  markJobStatus(['b'],'ignored',{env:f.env,now:f.now()});
+  const { id } = await f.start();
+  await f.step();
+  const inFlight = f.step();
+  await arrived;
+  assert.equal((await f.center.control({id,action:'pause'})).state,'pausing');
+  release();
+  await inFlight;
+  const paused = f.center.list().task;
+  assert.equal(paused.state,'paused');
+  assert.equal(paused.left,3);
+  assert.equal(paused.counts.attempted,0);
+  assert.deepEqual(f.sent,[]);
+  await f.center.control({ id,action:'resume',confirm:true });
+  assert.equal((await f.drain()).state,'done');
+  assert.deepEqual(f.sent.map(s=>s.id),['a','c']);
+});
+
+test('服务意外退出只恢复进度，已预留的沟通不可恢复，文件不保存登录或职位令牌', async t => {
+  for (const pending of [false,true]) {
+    const f = fixture(t);
+    const { id } = await f.start();
+    await f.step();
+    const path = join(f.home,'tasks',id + '.json');
+    const checkpoint = readFileSync(path,'utf8');
+    assert.doesNotMatch(checkpoint,/private-account|private-token|private-lid|securityId|cookie/);
+    const snapshot = JSON.parse(checkpoint);
+    assert.equal(snapshot.state,'running');
+    f.center.close();
+    snapshot.pending = pending;
+    snapshot.counts.pending = Number(pending);
+    writeFileSync(path,JSON.stringify(snapshot));
+    const other = createTaskCenter(f.deps);
+    const recovered = other.list();
+    assert.equal(recovered.activeId,null);
+    assert.equal(recovered.task.state,pending ? 'stopped' : 'paused');
+    if (pending) {
+      assert.match(recovered.task.reason,/待核实/);
+      await assert.rejects(other.control({id,action:'resume',confirm:true}));
+    } else {
+      await other.control({id,action:'resume',confirm:true});
+      await f.drain();
+      assert.equal(f.pages.length,1);
+      assert.equal(f.sent.length,3);
+    }
+    other.close();
+  }
+});
+
+test('后台搜索严格使用当前城市和页码，识别末页、验证码、跳转与登录失效', async () => {
+  const jobs = [{encryptJobId:'a',jobValidStatus:1,jobName:'Java 工程师'}];
+  let result = {code:0,hasMore:false,list:jobs};
+  let href = 'https://www.zhipin.com/web/geek/jobs', guest = false;
+  let requests = 0;
+  const run = () => searchTaskPage({ query:'Java',city:'101210100',page:4,
+    cdp:{send:async (method,{url}) => {
+      assert.equal(method,'Page.navigate');
+      assert.equal(new URL(url).searchParams.get('page'),'4');
+      return {};
+    }},ready:async () => {},evaluate:async (_,expr) => {
+      if (expr === PAGE_RISK_EXPR) return {href,body:''};
+      if (expr.includes('header-login-btn')) return guest;
+      assert.match(expr,/joblist\.json/);
+      assert.match(expr,/city=101210100&page=4&/);
+      requests++;
+      return result;
+    }});
+  const last = await run();
+  assert.equal(last.jobs[0].id,'a');
+  assert.equal(last.hasMore,false);
+  result = {code:0,hasMore:true,list:jobs};
+  assert.equal((await run()).hasMore,true);
+  result = {code:37,list:jobs};
+  await assert.rejects(run(),/安全验证/);
+  result = {code:0,message:'今日沟通人数已达上限',list:jobs};
+  await assert.rejects(run(),/上限/);
+  guest = true;
+  await assert.rejects(run(),/登录/);
+  guest = false;
+  href = 'https://www.zhipin.com/web/geek/chat';
+  await assert.rejects(run(),/跳转/);
+  assert.equal(requests,4);
+});
+
+test('AI 判断仅提交必要的岗位片段，过滤电话、邮箱、账号和本机简历', async () => {
+  const job = { ...raw('a'),jd:'负责开发 Java 系统\n电话 13800000000\nhello@example.com',resume:'private-cv' };
+  const answer = {matches:true,types:['校招']};
+  const decision = await classifyTaskJob(job,params.prefs,{DEEPSEEK_API_KEY:'test-key'},async (url,options) => {
+    assert.equal(url,'https://api.deepseek.com/chat/completions');
+    const fields = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.deepEqual(fields,{directions:['Java'],title:job.title,experience:job.exp,jd:'负责开发 Java 系统'});
+    assert.doesNotMatch(options.body,/private-|example\.com|13800000000|内部招聘者|test-key/);
+    return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(answer)}}]})};
+  });
+  assert.deepEqual(decision,answer);
+});
+
+test('管理台接口只允许本机同源核对启动，任务占用期间拦截手动搜索，后端独立执行', async t => {
+  const f = fixture(t,{search:async () => page([raw('a')],true)});
+  const server = await startWeb({port:0,env:f.env,taskOptions:f.deps,handlers:{}});
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = async (route,body={},origin=base) => fetch(base+'/api/'+route,{method:'POST',
+    headers:{'x-boss-local':'1','content-type':'application/json',origin},body:JSON.stringify(body)});
+  assert.equal((await post('tasks/preview',params,'https://example.org')).status,403);
+  const preview = await (await post('tasks/preview',{...params,pages:1})).json();
+  assert.ok(preview.token);
+  assert.equal((await post('tasks/start',{token:preview.token,confirm:'true'})).status,400);
+  const started = await (await post('tasks/start',{token:preview.token,confirm:true})).json();
+  assert.equal(started.state,'running');
+  assert.equal(started.port,server.address().port);
+  assert.equal((await (await post('state')).json()).taskActive,true);
+  assert.equal((await post('search',{prefs:params.prefs})).status,400);
+  assert.equal(f.pages.length,0);
+  await f.drain();
+  const done = await (await post('tasks/list')).json();
+  assert.equal(done.task.state,'done');
+  assert.equal(done.activeId,null);
+  assert.equal(done.task.counts.sent,1);
+  assert.equal(f.pages.length,1);
+  assert.equal(f.sent.length,1);
+  assert.doesNotMatch(JSON.stringify(done),/private-|内部招聘者/);
+});
+
+test('不同城市的推荐岗位只在目标城市投递，拒绝用失效或模糊的城市代码开跑', async t => {
+  const f = fixture(t,{search:async () => page([raw('sh',{city:'上海'})])});
+  await f.start({prefs:{...params.prefs,cities:['杭州','上海']}});
+  const done = await f.drain();
+  assert.equal(done.counts.filtered,1);
+  assert.equal(done.counts.sent,1);
+  assert.deepEqual(f.sent.map(j=>j.id),['sh']);
+  const unknown = fixture(t,{resolve:async () => ({unknown:[],resolved:[{name:'杭州市',code:'101210100'}]})});
+  await unknown.start({prefs:{...params.prefs,cities:['杭']}});
+  assert.equal((await unknown.drain()).state,'stopped');
+  assert.equal(unknown.pages.length,0);
+});
+
+test('失效锁只按进程存活状态判断，配置损坏后仍能查看任务和手动停止', async t => {
+  const f = fixture(t);
+  const lockPath = join(f.home,'apply.lock');
+  writeFileSync(lockPath,JSON.stringify({pid:process.pid,dead:true}));
+  await assert.rejects(f.start(),/其他操作/);
+  assert.equal(JSON.parse(readFileSync(lockPath,'utf8')).pid,process.pid);
+  rmSync(lockPath);
+  const {id} = await f.start();
+  writeFileSync(join(f.home,'greetings.json'),'{broken');
+  assert.match(f.center.list().defaults.settingsError,/greetings\.json/);
+  assert.equal(f.center.list().activeId,id);
+  assert.equal((await f.center.control({id,action:'stop'})).state,'stopped');
+  assert.equal(existsSync(lockPath),false);
+});
+
+test('模拟浏览器贯通搜索、实时 JD 过滤、点击前预留与沟通回执，不依赖前端推进', async t => {
+  let url, clicked = false, clicks = 0;
+  const apiJobs = ['a','b','c'].map(id => ({encryptJobId:id,encryptBossId:'boss-'+id,jobName:'Java 开发 '+id,
+    salaryDesc:'13-20K',cityName:'杭州',brandName:'示例科技',bossName:'招聘专员',jobValidStatus:1}));
+  const cdp = { close(){}, async send(method,args) {
+    if (method === 'Page.navigate') { url = args.url; clicked = false; return {}; }
+    assert.equal(method,'Runtime.evaluate');
+    const expr = args.expression;
+    const ret = value => ({ result:{ value } });
+    if (expr === PAGE_RISK_EXPR) return ret({href:url,body:''});
+    if (expr.includes('joblist.json')) return ret({code:0,hasMore:false,list:apiJobs});
+    if (expr.includes('header-login-btn') && !expr.includes('btn.click()')) return ret(false);
+    const id = new URL(url).pathname.match(/\/(\w+)\.html$/)[1];
+    if (expr === INSPECT_STARTCHAT_EXPR) return ret({href:url,hasJd:true,found:true,
+      label:clicked || id==='c' ? '继续沟通' : '立即沟通',body:''});
+    if (expr === DETAIL_EXPR) return ret({url,title:'Java 开发 '+id,company:'示例科技',salary:'13-20K',
+      city:'杭州',bossName:'招聘专员',jd:id === 'a' ? '需驻场' : '服务端开发'});
+    assert.match(expr,/btn\.click\(\)/);
+    assert.equal(id,'b');
+    if (expr.includes('if (!false)')) return ret({status:'ready'});
+    assert.match(expr,/if \(!true\)/);
+    assert.equal(loadTracker(f.env).jobs.b.status,'pending');
+    assert.equal(f.center.list().task.counts.pending,1);
+    clicks++;
+    clicked = true;
+    return ret({status:'clicked'});
+  }};
+  const f = fixture(t,{ connect:async()=>({cdp,port:0}),
+    search:opts=>searchTaskPage({...opts,ready:async()=>{}}),
+    detail:undefined,contact:(job,options)=>contactJob(job,{...options,wait:async()=>{}}) });
+  await f.start({prefs:{...params.prefs,excludeJdKeywords:['驻场']}});
+  const done = await f.drain();
+  assert.equal(done.state,'done',done.reason);
+  assert.equal(clicks,1);
+  assert.deepEqual(done.counts,{pages:1,scanned:3,filtered:1,duplicates:1,sent:1,attempted:1,pending:0});
+  assert.equal(loadTracker(f.env).jobs.b.status,'applied');
+});

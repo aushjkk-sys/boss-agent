@@ -1,0 +1,104 @@
+import { applyFilters } from '../core/filter.mjs';
+import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
+import { loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { loadResume } from '../core/resume.mjs';
+import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
+
+export function check(ok, msg) { if (!ok) throw new InputError(msg); }
+const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
+export const cityKey = city => normalize(city).replace(/市$/, '');
+function unique(list, key = normalize) {
+  const seen = new Set();
+  return list.filter(s => !seen.has(key(s)) && seen.add(key(s)));
+}
+
+export function taskConfig(input) {
+  const name = typeof input?.name === 'string' ? input.name.trim() : '';
+  check(name && name.length <= 60 && !/[\r\n]/.test(name), '请填写任务名称，最多 60 个字');
+  const prefs = validatePrefs(input.prefs);
+  prefs.directions = unique(prefs.directions);
+  prefs.keywords = unique(prefs.keywords.length ? prefs.keywords : prefs.directions);
+  if (!prefs.directions.length) prefs.directions = [...prefs.keywords];
+  prefs.cities = unique(prefs.cities, cityKey);
+  check(prefs.cities.length && prefs.cities.every(cityKey) && prefs.keywords.length, '请填写工作城市和搜索关键词');
+  for (const value of [input.limit, input.pages]) {
+    check(value == null || (Number.isSafeInteger(value) && value >= 1), '投递数量和每组页数应为正整数，留空表示不限');
+  }
+  check(['platform','template','sequence','ai'].includes(input.mode), '请选择招呼语模式');
+  check(input.ai == null || typeof input.ai === 'boolean', '请检查 AI 判断选项');
+  return { name, prefs, mode:input.mode, ai:input.ai === true, limit:input.limit ?? null, pages:input.pages ?? null };
+}
+
+export function settingsFor(config, env) {
+  const base = loadGreetingSettings(env);
+  if (config.mode === 'sequence') check(base.sequence, '请先在招呼语设置中保存组合模板');
+  if (config.mode === 'ai' || config.ai) check(env.DEEPSEEK_API_KEY?.trim(), '启用 AI 需要配置 DEEPSEEK_API_KEY');
+  const settings = validateGreetingSettings({ ...base, mode:config.mode,
+    provider:config.mode === 'ai' ? 'deepseek' : base.provider });
+  const resume = config.mode === 'ai' ? loadResume(env) : '';
+  if (config.mode === 'ai') check(resume.trim(), '请先保存本地简历，再使用 AI 招呼语');
+  return { settings, version:settingsVersion({ config, settings, resume }) };
+}
+
+export const totalGroups = config => config.prefs.cities.length * config.prefs.keywords.length;
+export function groupAt(config, index) {
+  const { cities, keywords } = config.prefs;
+  return { city:cities[Math.floor(index / keywords.length)], query:keywords[index % keywords.length] };
+}
+
+function typeMatches(accepted, types) {
+  return !accepted.length || types.some(t => accepted.includes(t) ||
+    (accepted.includes('校招') && ['春招','秋招'].includes(t)));
+}
+
+function directionMatches(card, directions) {
+  const text = [card.title, ...card.tags].join(' ').normalize('NFKC').toLowerCase();
+  return directions.some(direction => {
+    // A BOSS search can contain unrelated recommendations. The search term
+    // by itself is never evidence that the card matches it.
+    const target = normalize(direction);
+    const content = target.includes('java') && !target.includes('javascript') ? text.replace(/javascript/g, '') : text;
+    // "Java 后端" and "Java后端" should cover a Java developer posting
+    // even when the title omits 后端. Do not match incidental JavaScript.
+    const backend = target.match(/^([a-z][a-z0-9+#.]*)(?:后端|服务端|后台)(?:研发|开发)?(?:工程师)?$/);
+    if (backend) {
+      const language = backend[1];
+      const title = normalize(card.title).replace(/javascript/g, '');
+      if (!normalize(content).includes(language)) return false;
+      if (/测试|培训|讲师|销售|运维|客服/.test(title)) return false;
+      if (/后端|服务端|后台/.test(title)) return true;
+      return title.includes(language) && (/开发|工程师|研发/.test(title) ||
+        /后端|服务端|后台/.test(content));
+    }
+    return normalize(content).includes(target) ||
+      direction.trim().split(/\s+/).every(word => normalize(content).includes(normalize(word)));
+  });
+}
+
+export function taskCard(raw) {
+  if (!raw || typeof raw.id !== 'string' || !/^[\w~-]+$/.test(raw.id) ||
+      Object.hasOwn(Object.prototype, raw.id) || raw.simulationOnly || raw.valid === false) return null;
+  const card = publicJob(raw);
+  if (!card.title || !card.company || !card.city ||
+      ![raw.bossId,raw.bossName].every(value => typeof value === 'string' && value.trim())) return null;
+  // Keep only what is needed to recheck the live posting. No JD, URL tokens,
+  // cookies, résumé or greeting content belong in a checkpoint.
+  delete card.jd;
+  return { ...card, bossId:raw.bossId, bossName:raw.bossName };
+}
+
+export function filterCard(card, config, group) {
+  const { prefs, ai } = config;
+  if (cityKey(card.city) !== cityKey(group.city)) return '工作城市不符';
+  if (!ai && !directionMatches(card, prefs.directions)) return '标题和标签未匹配岗位方向';
+  const types = /实习/.test(card.title) ? ['实习'] : typeHints(card);
+  if (!ai && !typeMatches(prefs.jobTypes, types)) return '招聘类型不符或未标明';
+  const { rejected } = applyFilters([card], filterPrefs(prefs, { mode:'broad' }));
+  return rejected[0]?.reasons.join('，') || '';
+}
+
+export function allowDecision(result, prefs) {
+  check(typeof result?.matches === 'boolean' && Array.isArray(result.types) &&
+    result.types.every(t => JOB_TYPES.includes(t)), 'AI 判断结果无效，本轮已停止');
+  return result.matches && typeMatches(prefs.jobTypes, result.types);
+}

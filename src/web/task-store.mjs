@@ -1,0 +1,79 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { dataDir } from '../core/paths.mjs';
+import { applyOwner } from '../core/apply-lock.mjs';
+import { InputError } from './workspace.mjs';
+import { check, groupAt, totalGroups } from './task-rules.mjs';
+
+const validId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export const activeState = state => ['running','pausing','stopping'].includes(state);
+
+export function createTaskStore(env, now) {
+  const dir = join(dataDir(env), 'tasks');
+  const location = id => {
+    check(typeof id === 'string' && validId.test(id), '无效的任务编号');
+    return join(dir, id + '.json');
+  };
+  function write(task) {
+    mkdirSync(dir, { recursive:true });
+    task.updated = now();
+    const path = location(task.id), tmp = path + '.' + randomUUID() + '.tmp';
+    try {
+      writeFileSync(tmp, JSON.stringify(task), { flag:'wx', mode:0o600 });
+      renameSync(tmp, path);
+    } finally { rmSync(tmp, { force:true }); }
+  }
+  function read(id, owner = applyOwner(env)) {
+    const path = location(id);
+    let task;
+    try {
+      task = JSON.parse(readFileSync(path, 'utf8'));
+      if (task?.id !== id || task.schema !== 1 || !task.config?.prefs || !Array.isArray(task.queue) ||
+          !Array.isArray(task.log) || !Array.isArray(task.ids) || !Array.isArray(task.signatures)) throw Error();
+    } catch { throw new InputError('任务记录无法读取，请核实本机任务文件'); }
+    // Restoring the dashboard never re-authorizes a send after a process exit.
+    if (activeState(task.state) && (owner?.dead || owner?.taskId !== id)) {
+      if (task.pending) {
+        task.state = 'stopped';
+        task.reason = '上次发起沟通后服务中断，结果待核实，请勿补发';
+      } else if (task.state === 'stopping') {
+        task.state = 'stopped';
+        task.reason = '任务已停止';
+      } else {
+        task.state = 'paused';
+        task.reason = '服务已中断，已保留进度，请确认后继续';
+      }
+    }
+    return task;
+  }
+  function list() {
+    const owner = applyOwner(env);
+    const items = [];
+    let damaged = 0;
+    if (existsSync(dir)) {
+      for (const file of readdirSync(dir)) {
+        if (!file.endsWith('.json') || !validId.test(file.slice(0,-5))) continue;
+        try { items.push(read(file.slice(0,-5), owner)); }
+        catch { damaged++; }
+      }
+    }
+    items.sort((a,b) => Number(activeState(b.state)) - Number(activeState(a.state)) || b.updated - a.updated);
+    return { items, damaged };
+  }
+  return { write, read, list };
+}
+
+// Deliberate allowlist. IDs for recruiters, the session fingerprint and the
+// private queue never leave the service.
+export function publicTask(task, ownerPort, now, details = false) {
+  const { id, state, config, created, updated, counts, reason } = task;
+  const total = totalGroups(config);
+  const group = groupAt(config, Math.min(total - 1, task.group));
+  return { id, state, name:config.name, created, updated, counts, reason, total,
+    completed:task.group, ...group, page:task.page, left:task.queue.length,
+    phase:activeState(state) ? task.phase : '', current:task.current || '',
+    delayMs:state === 'running' ? Math.max(0, task.nextAt - now) : 0,
+    port:activeState(state) ? ownerPort : null,
+    ...(details ? { config, log:task.log } : {}) };
+}

@@ -109,6 +109,17 @@ export function publicJob(j) {
   return item;
 }
 
+// Only expose numeric counts. Older completed sequences used a fixed status
+// note. Never copy free-form tracker notes or message bodies into the UI.
+function publicProgress(job) {
+  const { confirmed, total } = job.greetingProgress || {};
+  if ([2, 3].includes(total) && Number.isInteger(confirmed) && confirmed >= 0 && confirmed <= total) {
+    return { greetingProgress: { confirmed, total } };
+  }
+  const match = /^组合发送已确认 ([23]) 条$/.exec(str(job.note));
+  return match && job.status === 'applied' ? { greetingProgress: { confirmed: +match[1], total: +match[1] } } : {};
+}
+
 function batch(id, kind, time, payload) {
   const analyzed = payload?.matching?.mode === 'broad';
   const demo = kind === 'demo' || payload?.simulationOnly === true;
@@ -239,7 +250,7 @@ export function createWorkspace(env) {
     history() {
       const t = loadTracker(env);
       return listTrackedJobs(t, { limit: Object.keys(t.jobs).length }).filter(j => j.status !== 'seen').map(j =>
-        ({ ...publicJob(j), status: j.status, updatedAt: j.updatedAt }));
+        ({ ...publicJob(j), ...publicProgress(j), status: j.status, updatedAt: j.updatedAt }));
     },
     preview(id, data) {
       const prefs = validatePrefs(data);

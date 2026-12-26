@@ -1,5 +1,6 @@
 // All icon geometry is local. Only predefined paths are inserted into markup.
 const shapes = {
+  sequence: '<rect x="3" y="3" width="14" height="8" rx="2"/><path d="M7 7h6m-6 7v3a2 2 0 0 0 2 2h8l4 3V11a2 2 0 0 0-1-1M11 15h6"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   message: '<path d="M20 15a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z"/><path d="M7 9h10M7 13h6"/>',
   shuffle: '<path d="M3 6h2c5 0 8 12 13 12h3m-4-4 4 4-4 4M3 18h2c2 0 3-2 4.5-4M14 9c1.5-2 2.5-3 4-3h3m-4-4 4 4-4 4"/>',

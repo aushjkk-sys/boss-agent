@@ -58,6 +58,24 @@ test('管理台仅监听回环地址，静态资源白名单，不暴露通用�
   await assert.rejects(main(['web','--port','65536']), /端口/);
 });
 
+test('组合模式按所选顺序预览并保存，拒绝错误配置和过期编辑，不会开聊', async t => {
+  const { api, home } = await setup(t);
+  const { version } = await api('greetings');
+  const settings = { mode:'sequence', provider:'agent', templates:['能聊聊吗？', '我在{城市}求职。', '您好，想应聘{岗位}。'],
+    sequence:[2, 1, 0], intervalSeconds:7 };
+  const preview = await api('greetings/preview', { settings });
+  assert.deepEqual(preview.messages, ['您好，想应聘Java 后端工程师。', '我在杭州求职。', '能聊聊吗？']);
+  assert.equal(preview.intervalSeconds, 7);
+  assert.equal(existsSync(join(home, 'greetings.json')), false);
+  for (const patch of [{ sequence:[1, 1] }, { sequence:[0] }, { intervalSeconds:0 }]) {
+    await api('greetings/save', { version, settings:{ ...settings, ...patch } }, 400);
+  }
+  await api('greetings/save', { version, settings });
+  await api('greetings/save', { version, settings:{ ...settings, sequence:[0, 2] } }, 400);
+  assert.deepEqual((await api('greetings')).settings, settings);
+  assert.equal(existsSync(join(home, 'tracker.json')), false);
+});
+
 test('招呼语设置和预览不会开聊，只有主动检测或生成预览才会调用对应服务', async t => {
   let generated = 0, probes = 0;
   const { api, home } = await setup(t, {}, {
@@ -147,6 +165,21 @@ test('保存偏好允许清空数组，保留城市编码和隐藏字段，拒�
   assert.equal((await api('state')).damaged,true);
   await api('preferences',{ prefs:{} },400);
   assert.equal(readFileSync(file,'utf8'),'broken');
+});
+
+test('组合投递记录仅展示已确认和计划条数，不带出备注或非法字段', async t => {
+  const { api, home } = await setup(t);
+  write(home,'tracker.json',{ jobs:{
+    a:{ id:'a',status:'applied',note:'组合发送已确认 2 条' },
+    b:{ id:'b',status:'pending',greetingProgress:{ confirmed:1, total:3, text:'private-text' },note:'private-note' },
+    c:{ id:'c',status:'pending',greetingProgress:{ confirmed:4, total:3 },note:'组合发送已确认 3 条 private-note' },
+  } });
+  const data = await api('history');
+  const progress = id => data.jobs.find(j => j.id === id).greetingProgress;
+  assert.deepEqual(progress('a'),{ confirmed:2, total:2 });
+  assert.deepEqual(progress('b'),{ confirmed:1, total:3 });
+  assert.equal(progress('c'),undefined);
+  assert.doesNotMatch(JSON.stringify(data), /private-|组合发送已确认/);
 });
 
 test('本地简历编辑和投递记录查询相互独立，不返回招聘备注', async t => {

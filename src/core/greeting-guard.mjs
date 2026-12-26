@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState } from './safety.mjs';
-import { cleanDraft, GreetingError } from './greetings.mjs';
+import { cleanDraft, GreetingError, validateSequence } from './greetings.mjs';
 import { INBOX_API_EXPR, normalizeInboxItem } from './chat.mjs';
 import { recruiterKey } from './tracker.mjs';
 
@@ -76,7 +77,7 @@ export async function requireManualGreeting(env, probe = readPlatformGreeting) {
 
 // Executed only on the authorized job page. Never use a generic textarea/button
 // or switch to an inbox conversation selected by name or index.
-function inComposer(jobId, text, phase, recipient) {
+function inComposer(jobId, text, phase, recipient, step) {
   const visible = el => !!el?.getBoundingClientRect().width && !!el.getBoundingClientRect().height &&
     getComputedStyle(el).visibility !== 'hidden' && !el.closest('.v-leave,.v-leave-active,[aria-hidden="true"]');
   const expected = () => location.origin === 'https://www.zhipin.com' && location.pathname === '/job_detail/' + jobId + '.html';
@@ -99,6 +100,7 @@ function inComposer(jobId, text, phase, recipient) {
   };
   const listing = () => root.querySelector('.startchat-content .message .message-list');
   if (inline && (!matchesRecipient() || !listing())) return 'unverified';
+  if (step && !inline) return 'unverified';
   const matchesHistory = messages => {
     const list = listing();
     if (!list || list.children.length !== messages.length) return false;
@@ -107,7 +109,10 @@ function inComposer(jobId, text, phase, recipient) {
       row === list.children[i] && row.querySelector('.text')?.innerText.trim() === messages[i] &&
       /^(已发送|已送达|已读)$/.test(row.querySelector('.status')?.innerText.trim() || ''));
   };
-  const attempt = '1';
+  const previous = step?.previous || [];
+  const tag = count => count ? step.token + ':' + count : undefined;
+  const attempt = step ? tag(previous.length + 1) : '1';
+  if (step && root.dataset.bossAgentAttempted !== (phase === 'confirm' ? attempt : tag(previous.length))) return 'unverified';
   const prior = () => /已发送|发送成功|已打招呼|已向.{0,40}发送|已沟通|等待.{0,10}回复|继续沟通|已读|未读/.test(root.innerText) ||
     (inline && (listing()?.children.length !== 0 || !!listing()?.innerText.trim())) ||
     !!root.querySelector('.message-item,.item-myself,.item-friend,.msg-text,.message-text,.greet-selected,.sending,.sent');
@@ -115,7 +120,7 @@ function inComposer(jobId, text, phase, recipient) {
     [...root.querySelectorAll('.item-myself,.message-item.mine,.message-item.self')].some(n => n.innerText.trim() === text));
   if (phase === 'confirm') {
     if (!inline) return sent() ? 'confirmed' : 'unverified';
-    return matchesHistory([text]) ? 'confirmed' : 'unverified';
+    return matchesHistory([...previous, text]) ? 'confirmed' : 'unverified';
   }
   const newContact = () => {
     const buttons = [...document.querySelectorAll('.btn-startchat')].filter(visible);
@@ -123,7 +128,8 @@ function inComposer(jobId, text, phase, recipient) {
     return buttons.length === 1 && buttons[0].innerText.trim() === '立即沟通' &&
       ['0', 'false', null, ''].includes(buttons[0].getAttribute('data-isfriend'));
   };
-  if (!newContact() || prior()) return 'existing';
+  const changed = () => previous.length ? !matchesHistory(previous) : prior();
+  if (!newContact() || changed()) return 'existing';
   if (!inline && !root.matches('.greet-boss-dialog') && !root.querySelector('.greet-boss-dialog') &&
       !/打招呼|招呼语|向.{1,24}发起沟通/.test(root.innerText)) return 'unverified';
   const editors = [...root.querySelectorAll('textarea,[contenteditable="true"]')].filter(visible);
@@ -134,12 +140,12 @@ function inComposer(jobId, text, phase, recipient) {
   const buttonSelector = inline ? '.startchat-content .edit-area .send-message' : 'button,.btn-send,a.btn';
   const buttons = () => [...root.querySelectorAll(buttonSelector)].filter(e => visible(e) &&
     /^(发送|发送招呼语|发送消息)$/.test(e.innerText.trim()));
-  if (getValue().trim() || buttons().length !== 1 || root.dataset.bossAgentAttempted) return 'unverified';
+  if (getValue().trim() || buttons().length !== 1 || (!step && root.dataset.bossAgentAttempted)) return 'unverified';
   if (phase === 'inspect') return inline ? 'empty-inline' : 'empty';
   if (phase !== (inline ? 'send-inline' : 'send')) return 'unverified';
   root.dataset.bossAgentAttempted = attempt;
   editor.focus();
-  if (getValue().trim() || prior()) return 'unverified';
+  if (getValue().trim() || changed()) return 'unverified';
   if ('value' in editor) editor.value = text;
   else editor.textContent = text;
   editor.dispatchEvent(new Event('input', { bubbles: true }));
@@ -148,7 +154,7 @@ function inComposer(jobId, text, phase, recipient) {
     const current = getRoots();
     if (!expected() || !newContact() || document.querySelector('.header-login-btn') || current.length !== 1 ||
         current[0] !== root || !root.isConnected || !visible(editor) || !root.contains(editor) || getValue() !== text ||
-        root.dataset.bossAgentAttempted !== attempt || prior() || actions.length !== 1 ||
+        root.dataset.bossAgentAttempted !== attempt || changed() || actions.length !== 1 ||
         actions[0].disabled || actions[0].getAttribute('aria-disabled') === 'true' ||
         actions[0].classList.contains('disabled') || actions[0].classList.contains('disable')) return 'unverified';
     actions[0].click();
@@ -156,38 +162,65 @@ function inComposer(jobId, text, phase, recipient) {
   });
 }
 
-export function composerExpression(jobId, text, phase, job = {}, identified = !!job.bossId) {
+export function composerExpression(jobId, text, phase, job = {}, identified = !!job.bossId, step) {
   const recipient = { name: job.bossName, company: job.company || '', identified };
-  return '(' + inComposer.toString() + ')(...' + JSON.stringify([jobId, text, phase, recipient]) + ')';
+  return '(' + inComposer.toString() + ')(...' + JSON.stringify([jobId, text, phase, recipient, step]) + ')';
 }
 
 // Require both identifiers. Never continue on a name match or a stale/ambiguous
 // inbox entry. A reply may have arrived even when the popup has not updated yet.
-export async function checkGreetingInbox(cdp, job, recipientKey, evaluate = evalJs) {
+export async function checkGreetingInbox(cdp, job, recipientKey, evaluate = evalJs, previous = '') {
   const recent = await evaluate(cdp, INBOX_API_EXPR, { timeoutMs: 6000 });
   if (recent?.code !== 0 || !Array.isArray(recent.list)) throw new GreetingError('无法核对最近沟通，未追加招呼');
   const matches = recent.list.map(normalizeInboxItem).filter(e => e &&
     (recruiterKey(e) === recipientKey || e.jobId === job.id));
+  if (previous && matches.length !== 1) throw new GreetingError('无法确认上一条消息对应的会话');
   for (const e of matches) {
-    if (recruiterKey(e) !== recipientKey || e.jobId !== job.id || e.lastMsg || e.unreadCount) {
+    if (recruiterKey(e) !== recipientKey || e.jobId !== job.id || !previous && (e.lastMsg || e.unreadCount)) {
       throw new GreetingError('当前招聘者已有消息或其他会话，未追加招呼');
+    }
+    if (previous && (e.unreadCount || e.lastMsg !== previous)) {
+      throw new GreetingError('对方可能已回复或会话已变化，停止后续消息');
     }
   }
 }
 
-export async function sendInitialGreeting({ cdp, job, recipientKey = recruiterKey(job), text, evaluate = evalJs, wait = sleep,
-  verify }) {
+async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, evaluate = evalJs, wait = sleep,
+  verify, beforeMessage }, step) {
   if (!cleanDraft(text)) throw new GreetingError('招呼语无效，已停止');
-  const run = phase => evaluate(cdp, composerExpression(job.id, text, phase, job, !!recipientKey), { timeoutMs: 5000 });
+  const run = phase => evaluate(cdp, composerExpression(job.id, text, phase, job, !!recipientKey, step), { timeoutMs: 5000 });
   const first = await run('inspect');
-  if (first === 'existing') throw new GreetingError('检测到已有沟通或平台消息，未追加招呼，请核实');
+  const previous = step?.previous.at(-1);
+  if (first === 'existing') throw new GreetingError(previous ? '对方可能已回复或会话已变化' : '检测到已有沟通或平台消息，未追加招呼，请核实');
   const inline = first === 'empty-inline';
-  if (!inline && first !== 'empty') {
-    throw new GreetingError('未确认当前岗位有空白招呼框，未追加招呼，请核实');
+  if (!inline && (first !== 'empty' || step)) {
+    throw new GreetingError(previous ? '原岗位的招呼框已变化，未追加招呼' : '未确认当前岗位有空白招呼框，未追加招呼，请核实');
   }
   await verify(inline);
-  if (inline) await checkGreetingInbox(cdp, job, recipientKey, evaluate);
+  if (inline) await checkGreetingInbox(cdp, job, recipientKey, evaluate, previous);
+  if (step) beforeMessage?.(text);
   if (await run(inline ? 'send-inline' : 'send') !== 'clicked') throw new GreetingError('招呼框状态发生变化，已停止，请核实');
   await wait(1200);
   if (await run('confirm') !== 'confirmed') throw new GreetingError('无法确认招呼语发送结果，已停止，请勿重复发送');
+}
+
+export async function sendInitialGreeting(options) {
+  if (!options.sequence) return sendPart(options);
+  const { messages, intervalSeconds } = options.sequence;
+  validateSequence(messages, intervalSeconds);
+  const token = randomUUID();
+  const previous = [];
+  try {
+    for (const text of messages) {
+      if (previous.length) await (options.wait || sleep)(intervalSeconds * 1000);
+      await sendPart({ ...options, text }, { token, previous });
+      previous.push(text);
+      options.onConfirmed?.(previous.length, messages.length);
+    }
+  } catch (err) {
+    const error = new GreetingError('组合发送已确认 ' + previous.length + '/' + messages.length +
+      ' 条，已停止且不会补发。' + err.message, { cause: err });
+    error.confirmedCount = previous.length;
+    throw error;
+  }
 }

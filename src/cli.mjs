@@ -376,8 +376,11 @@ export const COMMANDS = {
         if (plan.matching) io.stdout(`海投符合 ${plan.eligibleCount} 个，受额度或本次上限限制暂缓 ${plan.deferredCount} 个。\n`);
         io.stdout(`【预演模式】今日打招呼已用 ${plan.quota.greets}/${plan.quota.maxDailyGreets}，本次待投 ${plan.selectedCount} 个（跳过 ${plan.skippedCount} 个）：\n`);
         for (const item of plan.selected) {
-          const source = { platform: '平台默认', template: '随机模板', ai: 'AI 文案', fallback: '备用模板' }[item.greetingSource];
-          io.stdout(`- ${item.title} @ ${item.company}（${item.salary || '未知'}，评分 ${item.score ?? '-'}）[${source}] ${item.greeting}\n`);
+          const source = { platform: '平台默认', template: '随机模板', sequence: '组合发送', ai: 'AI 文案', fallback: '备用模板' }[item.greetingSource];
+          const preview = item.greetingMessages
+            ? '最短间隔 ' + item.intervalSeconds + ' 秒\n' + item.greetingMessages.map((msg, i) => '  ' + (i + 1) + '. ' + msg).join('\n')
+            : item.greeting;
+          io.stdout(`- ${item.title} @ ${item.company}（${item.salary || '未知'}，评分 ${item.score ?? '-'}）[${source}] ${preview}\n`);
           if (item.greetingNote) io.stdout(`  ${item.greetingNote}\n`);
         }
         io.stdout(loaded.simulationOnly ? '\n本报告仅用于回测，不能实际投递。\n' :

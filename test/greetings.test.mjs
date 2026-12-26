@@ -9,7 +9,7 @@ import { GREETING_DEFAULTS, validateGreetingSettings, saveGreetingSettings, load
 import { SETTINGS_EXPR, sendInitialGreeting } from '../src/core/greeting-guard.mjs';
 import { saveResume } from '../src/core/resume.mjs';
 import { alreadyAttempted, contactRecruiterKey, loadTracker, markJobStatus, recordSeen, reserveContact,
-  importStatuses } from '../src/core/tracker.mjs';
+  reserveGreetingPart, importStatuses } from '../src/core/tracker.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
 import { INBOX_API_EXPR } from '../src/core/chat.mjs';
@@ -286,4 +286,129 @@ test('真实首聊框遇到历史消息、其他岗位、收件箱异常、招�
   const unidentified = inlinePopup();
   await assert.rejects(unidentified.send(''));
   assert.equal(unidentified.clicks(), 0);
+});
+
+const combination = { mode: 'sequence', provider: 'agent', intervalSeconds: 5,
+  templates: ['团队在{城市}吗？', '方便交流吗？', '您好，我想应聘{岗位}。'], sequence: [2, 0, 1] };
+
+test('组合发送按选择顺序渲染，配置校验不允许重复、越界或错误间隔', t => {
+  const env = local(t);
+  const saved = saveGreetingSettings({ ...combination, intervalSeconds: undefined }, env);
+  assert.deepEqual(saved, combination);
+  assert.deepEqual(loadGreetingSettings(env), combination);
+  assert.deepEqual(chooseGreeting(saved, job, '外部文案'), {
+    source: 'sequence', text: '您好，我想应聘Java 后端。', intervalSeconds: 5,
+    messages: ['您好，我想应聘Java 后端。', '团队在杭州吗？', '方便交流吗？'],
+  });
+  for (const sequence of [[], undefined, [0], [2, 0, 2], [1, 0, 2, 3], [-1, 0], ['1', 0], [0, 3], [0, 1.5]]) {
+    assert.throws(() => validateGreetingSettings({ ...combination, sequence }));
+  }
+  for (const intervalSeconds of [null, 2, 61, 4.5, '5', NaN]) {
+    assert.throws(() => validateGreetingSettings({ ...combination, intervalSeconds }), /间隔/);
+  }
+  for (const templates of [['在{城市}', '在 杭州'], ['13800', '000000'], ['请问{岗位}', '另一条']]) {
+    const bad = { ...combination, templates, sequence: [0, 1] };
+    assert.throws(() => chooseGreeting(bad, { ...job, title: '长'.repeat(200) }));
+  }
+});
+
+function sequenceFixture(t, overrides = {}) {
+  const env = local(t);
+  const sent = [], delays = [];
+  const p = inlinePopup({ ...overrides, onSend: text => sent.push(text) });
+  const item = { ...p.item, bossId: 'hr-a' };
+  recordSeen([item], env);
+  saveGreetingSettings({ ...combination, ...overrides.settings }, env);
+  const plan = planApply({ jobs: [item], evaluation: { [item.id]: { score: 5 } }, env });
+  let clicked = false;
+  const base = { found: true, hasJd: true, href: p.context.location.href };
+  const contact = (job, opts) => contactJob(job, {
+    ...opts, probe: async () => overrides.probe?.(sent) || 'off',
+    wait: async ms => {
+      delays.push(ms);
+      if (ms >= 3000) overrides.duringWait?.(p, env, sent);
+    },
+    inspect: async () => ({ ...base, label: clicked ? '继续沟通' : '立即沟通' }),
+    evaluate: async (_, expr) => {
+      if (expr === INBOX_API_EXPR) {
+        const entry = { encryptBossId: item.bossId, encryptJobId: item.id, lastMsg: sent.at(-1), unreadMsgCount: 0 };
+        return { code: 0, list: overrides.inboxList?.(entry, sent) || (sent.length ? [entry] : []) };
+      }
+      if (expr.includes("return { status: 'ready' }")) {
+        if (expr.includes('if (!false)')) return { status: 'ready' };
+        clicked = true;
+        return { status: 'clicked' };
+      }
+      return runInNewContext(expr, p.context, { timeout: 1000 });
+    },
+  });
+  const run = () => executeApply({ candidates: plan.selected, jobs: [item], env, contact, cdp: { send: async () => ({}) },
+    getIdentity: async () => 'same-session', delay: async () => {} });
+  return { env, plan, item, run, sent, delays, p, clicked: () => clicked };
+}
+
+test('同一首聊框连续发送两条或三条，逐条核实，每位招聘者只占一次额度', async t => {
+  for (const sequence of [[0, 2], [2, 0, 1]]) {
+    const f = sequenceFixture(t, { settings: { sequence, intervalSeconds: 3 } });
+    const expected = f.plan.selected[0].greetingMessages;
+    assert.equal(f.plan.selected[0].intervalSeconds, 3);
+    const result = await f.run();
+    assert.equal(result.aborted, false, result.abortReason);
+    assert.equal(result.results[0].confirmedCount, expected.length);
+    assert.deepEqual(f.sent, expected);
+    assert.deepEqual(f.delays.filter(ms => ms === 3000), sequence.slice(1).map(() => 3000));
+    assert.equal(getDailyUsage(f.env).greets, 1);
+    assert.equal(loadTracker(f.env).jobs[job.id].status, 'applied');
+    recordSeen([f.item], f.env);
+    assert.deepEqual(loadTracker(f.env).jobs[job.id].greetingProgress, { confirmed: expected.length, total: expected.length });
+    assert.equal((await f.run()).greetedCount, 0);
+    assert.deepEqual(f.sent, expected);
+  }
+});
+
+test('组合遇到 HR 回复、回执不一致、弹框被替换、用户输入、开关或设置变化时停在第一条', async t => {
+  for (const scenario of [
+    { duringWait: p => p.messages.push({}) },
+    { duringWait: p => { p.editor.value = '手动输入'; } },
+    { duringWait: p => { p.root.dataset = {}; } },
+    { duringWait: p => { p.messages[0] = { querySelector: () => null }; } },
+    { duringWait: (_, env) => saveGreetingSettings(template, env) },
+    { onInput: (clicks, rows) => { if (clicks) rows.push({}); } },
+    { inboxList: (entry, sent) => sent.length ? [{ ...entry, unreadMsgCount: 1 }] : [] },
+    { inboxList: (entry, sent) => sent.length ? [{ ...entry, lastMsg: '可否到岗' }] : [] },
+    { inboxList: (entry, sent) => sent.length ? [{ ...entry, encryptJobId: 'other' }] : [] },
+    { inboxList: (entry, sent) => sent.length ? [entry, entry] : [] },
+    { inboxList: () => [] },
+    { probe: sent => sent.length ? 'on' : 'off' },
+  ]) {
+    const f = sequenceFixture(t, scenario);
+    const result = await f.run();
+    assert.equal(result.results[0].status, 'pending', result.abortReason);
+    assert.equal(result.results[0].confirmedCount, 1);
+    assert.match(result.abortReason, /1\/3/);
+    assert.equal(f.sent.length, 1);
+    assert.match(loadTracker(f.env).jobs[job.id].note, /1\/3/);
+    assert.deepEqual(loadTracker(f.env).jobs[job.id].greetingProgress, { confirmed: 1, total: 3 });
+    await f.run();
+    assert.equal(f.sent.length, 1);
+  }
+});
+
+test('已有会话不点击，第二条回执不明时不补发，逐条标记不保留消息明文', async t => {
+  const previous = sequenceFixture(t, { inboxList: entry => [{ ...entry, lastMsg: '旧会话' }] });
+  assert.equal((await previous.run()).results[0].status, 'stopped');
+  assert.equal(previous.clicked(), false);
+  const f = sequenceFixture(t, { receipt: n => n === 2 ? '发送中' : '已读' });
+  const result = await f.run();
+  assert.equal(result.results[0].confirmedCount, 1);
+  assert.equal(f.sent.length, 2);
+  assert.equal(getDailyUsage(f.env).greets, 1);
+  assert.throws(() => reserveGreetingPart(f.item, '  ' + f.sent[1], f.env), /重复/);
+  const dir = join(f.env.BOSS_JOB_HOME, 'first-contacts');
+  for (const file of readdirSync(dir)) {
+    assert.match(file, /^[0-9a-f]{64}$/);
+    assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /您好|团队/);
+  }
+  await f.run();
+  assert.equal(f.sent.length, 2);
 });

@@ -258,9 +258,13 @@ function toggleFavorite(j) {
   display();
   if (!$('dialog').open) toast(old ? '已取消收藏' : '已加入我的收藏');
 }
+function progressText(j) {
+  const p = j.greetingProgress;
+  return p ? '已确认 ' + p.confirmed + '/' + p.total + ' 条' : '';
+}
 function chips(j) {
   if (state.view === 'tracker') return '<span class="chip ' + (j.status === 'pending' ? 'negative' : 'social') + '">' +
-    esc(statuses[j.status]) + '</span>';
+    esc(statuses[j.status]) + '</span>' + (j.greetingProgress ? '<span class="message-count">' + esc(progressText(j)) + '</span>' : '');
   if (!j.types?.length) return '<span class="chip">未标明</span>';
   return j.types.map(t => '<span class="chip ' + (t === '社招' ? 'social' : t === '实习' ? 'intern' : 'campus') + '">' + esc(t) + '</span>').join('');
 }
@@ -376,8 +380,9 @@ function exportRows() {
 function jobUrl(job) { return 'https://www.zhipin.com/job_detail/' + encodeURIComponent(job.id) + '.html'; }
 function detail(j) {
   const star = starred(j);
-  const lead = j.excluded ? '筛除原因' : j.analyzed ? '岗位匹配依据' : '筛选说明';
-  const explanation = j.excluded || j.reason || (j.kind ? '仅根据搜索结果和职位卡片初筛，未使用 AI 判断。' : '本地投递记录');
+  const lead = j.greetingProgress ? '组合发送' : j.excluded ? '筛除原因' : j.analyzed ? '岗位匹配依据' : '筛选说明';
+  const explanation = j.greetingProgress ? progressText(j) + (j.status === 'pending' ? '，请核实会话，不要重复发送。' : '。') :
+    j.excluded || j.reason || (j.kind ? '仅根据搜索结果和职位卡片初筛，未使用 AI 判断。' : '本地投递记录');
   const canFetch = !j.jd && j.kind === 'search' && state.sources.some(s => s.id === j.source);
   modal('岗位详情',
     '<div class="job-main">' + emblem(j) + '<div class="job-copy"><h2 class="job-name">' + esc(j.title) + '</h2><div class="company">' + esc(j.company) + '</div></div></div>' +
@@ -536,7 +541,7 @@ function wire() {
     '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
     '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合查一页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
     '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
-    '<h3>招呼语设置</h3><p>可选平台默认、模板随机或 AI 智能。预览不会联系招聘者。仅在主动选择 DeepSeek 并生成预览或授权投递后，才会把简历和 JD 摘要发送给 DeepSeek。</p>' +
+    '<h3>招呼语设置</h3><p>可选平台默认、模板随机、组合发送或 AI 智能。组合发送可勾选 2～3 条模板，调整顺序和最短间隔。预览不会联系招聘者。仅在主动选择 DeepSeek 并生成预览或授权投递后，才会把简历和 JD 摘要发送给 DeepSeek。</p>' +
     '<h3>数据保存位置</h3><p>偏好、简历和历史记录保存在项目本机数据目录。收藏仅保存在当前浏览器和端口。沟通额度来自项目的本地计数。</p>'));
   click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
   wireTags('directions');

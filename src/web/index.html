@@ -148,6 +148,9 @@
           <label><input type="radio" name="greetMode" value="template">
             <i data-icon="shuffle" data-size="22"></i><strong>模板随机</strong>
             <span>每个岗位随机选一条</span></label>
+          <label><input type="radio" name="greetMode" value="sequence">
+            <i data-icon="sequence" data-size="22"></i><strong>组合发送</strong>
+            <span>按顺序发送 2～3 条消息</span></label>
           <label><input type="radio" name="greetMode" value="ai">
             <i data-icon="spark" data-size="22"></i><strong>AI 智能</strong>
             <span>按简历和岗位定制开场白</span></label>
@@ -169,6 +172,14 @@
             <section class="panel greet-box" id="greetTemplates" hidden>
               <div class="greet-head"><h2><span id="templateTitle">招呼语模板</span><small id="templateCount"></small></h2>
                 <button class="greet-link" id="addTemplate"><i data-icon="plus" data-size="16"></i>添加模板</button>
+              </div>
+              <div id="sequenceOptions" hidden>
+                <div class="sequence-controls">
+                  <strong id="sequenceCount" role="status"></strong>
+                  <label>最短间隔 <input type="number" min="3" max="60" step="1" id="sequenceInterval" required aria-label="最短间隔（秒）"> 秒</label>
+                </div>
+                <p>按勾选顺序发送，可用箭头调整。间隔可设为 3～60 秒。</p>
+                <button class="greet-link" id="sequenceExample">添加并选用两条组合示例</button>
               </div>
               <div class="greet-vars"><span>插入变量</span><button data-var="岗位">{岗位}</button><button data-var="公司">{公司}</button><button data-var="城市">{城市}</button></div>
               <div id="templateRows"></div>
@@ -193,6 +204,7 @@
             <section class="panel greet-box guard-box">
               <div class="greet-head"><h3><i data-icon="shield" data-size="18"></i>防重复发送</h3></div>
               <p>同一岗位只尝试一次。能识别招聘者时，其他岗位也会去重。已沟通或结果待核实的记录不会补发。</p>
+              <p id="sequenceGuard" hidden>组合发送会逐条核对回执。对方回复、会话变化或结果不明确时，停止后续消息，不会自动补发。</p>
               <p>保存仅更新本机设置。下一次授权投递时生效，不会修改 BOSS 账号开关。</p>
             </section>
           </div>

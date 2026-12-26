@@ -109,6 +109,7 @@ export function planApply({
       score: Number.isFinite(score) ? score : null,
       ...(policy ? { matchedDirections: ev.matchedDirections, jobTypes: ev.jobTypes || [], reason: ev.reason } : {}),
       greeting: draft.text, greetingSource: draft.source, greetingVersion: settingsVersion(settings),
+      ...(draft.messages ? { greetingMessages: draft.messages, intervalSeconds: draft.intervalSeconds } : {}),
       ...(remote ? { greetingNote: '实投时生成 AI 招呼，预演展示备用模板' } : {}),
     });
   }
@@ -186,7 +187,7 @@ async function executeApproved({
           verify();
           if (reserved) throw new Error('请勿重复沟通');
           const ts = time();
-          reserveContact(job, env, ts);
+          reserveContact(job, env, ts, settings.mode === 'sequence' ? settings.sequence.length : undefined);
           reserved = true;
           recordGreetUsage(1, env, ts, { warn });
         },
@@ -196,16 +197,20 @@ async function executeApproved({
       const customGreetingSent = !old && !!draft.text;
       const status = old ? 'already_greeted' : customGreetingSent ? 'greeted_custom' : 'greeted_default';
       markJobStatus([id], 'applied', { env, job, now: time(), warn,
+        ...(!old && draft.messages ? { greetingProgress: { confirmed: draft.messages.length, total: draft.messages.length } } : {}),
         note: old ? '此前已经沟通' :
+        draft.messages ? '组合发送已确认 ' + draft.messages.length + ' 条' :
         customGreetingSent ? '已发送自定义招呼' : '已通过平台发起沟通' });
       if (!old) greetedCount++;
       results.push({ id, title, company, status, customGreetingSent,
+        ...(!old && draft.messages ? { confirmedCount: draft.messages.length } : {}),
         ...(!old ? { greetingSource: draft.source, reason: draft.note } : {}) });
       onProgress({ index: results.length, total: candidates.length, id, status });
     } catch (err) {
       abortReason = err.message;
       warnings.push(abortReason);
-      results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason });
+      results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason,
+        ...(err.confirmedCount != null ? { confirmedCount: err.confirmedCount } : {}) });
       break;
     }
   }

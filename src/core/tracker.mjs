@@ -37,7 +37,7 @@ export function alreadyAttempted(job, tracker, env) {
     keys.has(previous?.recruiterKey) && ['pending', 'applied', 'interview'].includes(previous.status));
 }
 
-export function reserveContact(job, env, now) {
+export function reserveContact(job, env, now, messageCount) {
   const warn = message => { throw new Error(message); };
   const tracker = loadTracker(env, { warn });
   const previous = tracker.jobs[job.id];
@@ -47,7 +47,25 @@ export function reserveContact(job, env, now) {
   const paths = contactFiles(job, tracker, env);
   mkdirSync(dirname(paths[0]), { recursive: true });
   for (const path of paths) writeFileSync(path, isoNow(now), { flag: 'wx', mode: 0o600 });
-  markJobStatus([job.id], 'pending', { env, now, warn, job, note: '首次沟通结果待核实，勿重复联系' });
+  markJobStatus([job.id], 'pending', { env, now, warn, job, note: '首次沟通结果待核实，勿重复联系',
+    ...(messageCount ? { greetingProgress: { confirmed: 0, total: messageCount } } : {}) });
+}
+
+// A sequence belongs to an already reserved first contact. Even after a crash,
+// an attempted part must never be replayed. Do not persist the message body.
+export function reserveGreetingPart(job, text, env) {
+  const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
+  const [marker] = contactFiles(job, tracker, env);
+  if (tracker.jobs[job.id]?.status !== 'pending' || !existsSync(marker)) {
+    throw new Error('本次首次沟通记录已变化，停止组合发送');
+  }
+  const key = digest('part:' + job.id + ':' + text.normalize('NFKC').replace(/\s/g, ''));
+  try {
+    writeFileSync(join(dirname(marker), key), isoNow(), { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if (err.code === 'EEXIST') throw new Error('这条消息已经尝试发送，禁止重复发送');
+    throw err;
+  }
 }
 
 export const VALID_STATUSES = ['seen', 'applied', 'ignored', 'interview', 'pending'];
@@ -122,6 +140,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
       url: job.url || prev?.url || detailUrl(id),
       note: prev?.note || '',
       recruiterKey: prev?.recruiterKey || recruiterKey(job) || undefined,
+      ...(prev?.greetingProgress ? { greetingProgress: prev.greetingProgress } : {}),
       firstSeenAt: prev?.firstSeenAt || ts,
       lastSeenAt: ts,
       updatedAt: prev?.updatedAt || ts,
@@ -144,7 +163,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
 }
 
 /** Update status for one or more job IDs, including uncertain first contacts. */
-export function markJobStatus(ids = [], status, { note, job, env = process.env, now = Date.now(), warn = () => {} } = {}) {
+export function markJobStatus(ids = [], status, { note, job, greetingProgress, env = process.env, now = Date.now(), warn = () => {} } = {}) {
   if (!VALID_STATUSES.includes(status)) {
     throw new Error(`无效状态：${status}（可选：${VALID_STATUSES.join(' / ')}）`);
   }
@@ -173,6 +192,7 @@ export function markJobStatus(ids = [], status, { note, job, env = process.env, 
         recruiterKey: prev.recruiterKey || recruiterKey(job) || undefined,
       } : {}),
       status,
+      ...(greetingProgress ? { greetingProgress } : {}),
       note: note !== undefined ? String(note) : (prev.note || ''),
       updatedAt: ts,
     };

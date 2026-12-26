@@ -71,6 +71,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     const next = done ? null : Object.fromEntries(matchingFields.filter(k => Object.hasOwn(job, k)).map(k => [k, job[k]]));
     const result = {
       greetingMode: run.settings.mode,
+      ...(run.settings.mode === 'sequence' ? { messageCount: run.settings.sequence.length, intervalSeconds: run.settings.intervalSeconds } : {}),
       needsGreeting: !done && run.settings.mode === 'ai' && run.settings.provider === 'agent',
       runId: run.id, dryRun: run.dryRun, minScore: run.minScore, limit: run.limit,
       ...(run.matching ? { matching: run.matching } : {}),
@@ -173,6 +174,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
         entry.greetingSource = draft.source;
         if (draft.note) entry.greetingNote = draft.note;
         entry.greeting = draft.text;
+        if (draft.messages) Object.assign(entry, { greetingMessages: draft.messages, intervalSeconds: draft.intervalSeconds });
         entry.status = 'would_contact';
         run.used++;
       } else if (!reason) {
@@ -188,7 +190,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
             reserve: () => {
               verifyScope();
               if (reserved || run.used >= run.limit) fail('本次授权额度不足');
-              reserveContact(job, env, now());
+              reserveContact(job, env, now(), run.settings.mode === 'sequence' ? run.settings.sequence.length : undefined);
               reserved = true;
               run.used++;
               recordGreetUsage(1, env, now(), { warn: fail });
@@ -200,10 +202,13 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
           }
           if (status === 'contacted') {
             entry.greetingSource = draft.source;
+            if (draft.messages) entry.confirmedCount = draft.messages.length;
             if (draft.note) entry.greetingNote = draft.note;
           }
           markJobStatus([job.id], 'applied', { env, job, now: now(), warn: fail,
-            note: status === 'contacted' ? (draft.text ? '已发送自定义招呼' : '原岗位已显示沟通状态') : '此前已沟通过' });
+            ...(entry.confirmedCount ? { greetingProgress: { confirmed: entry.confirmedCount, total: entry.confirmedCount } } : {}),
+            note: entry.confirmedCount ? '组合发送已确认 ' + entry.confirmedCount + ' 条' :
+              status === 'contacted' ? (draft.text ? '已发送自定义招呼' : '原岗位已显示沟通状态') : '此前已沟通过' });
           return status;
         });
       }
@@ -211,7 +216,8 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
       run.index++;
       return advance();
     } catch (error) {
-      run.results.push({ id: job.id, status: reserved ? 'pending' : 'stopped', reason: error.message });
+      run.results.push({ id: job.id, status: reserved ? 'pending' : 'stopped', reason: error.message,
+        ...(error.confirmedCount != null ? { confirmedCount: error.confirmedCount } : {}) });
       run.index++;
       return summary(error.message);
     } finally {

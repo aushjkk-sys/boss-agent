@@ -145,6 +145,8 @@ input[type=checkbox]:not(:checked):hover { border-color:var(--teal) }
 .type-cell { width:auto }
 th.type-cell { white-space:nowrap }
 .type-cell .chip { padding-inline:7px }
+.message-count { font-size:12px; color:var(--muted); white-space:nowrap }
+.type-cell .message-count { display:block; margin-top:2px }
 .action-cell { width:117px }
 .job-main { gap:13px; min-width:0 }
 .emblem { display:grid; place-items:center; border-radius:11px; width:41px; height:41px; flex-shrink:0; color:var(--emblem); background:var(--tile) }

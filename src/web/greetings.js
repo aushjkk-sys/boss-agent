@@ -3,32 +3,49 @@ import { icon } from './icons.js';
 const $ = id => document.getElementById(id);
 const labels = { platform:'BOSS 平台', template:'随机模板', fallback:'备用模板', ai:'AI 文案' };
 const modes = [...document.querySelectorAll('input[name="greetMode"]')];
+const pair = ['您好，我想应聘贵公司的{岗位}。', '想请教一下，新同事入职后会先参与哪些项目？'];
 
 export function createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog }) {
   let saved, draft, version, defaults, examples = [], remoteAvailable = false;
   let probe = { status:'unknown' }, activeRow = 0, timer, sequence = 0, loading = 0, saving = false;
   let copyText = '';
+  const combined = () => draft.mode === 'sequence';
+  const selectionValid = () => draft.sequence?.length >= 2 && draft.sequence.length <= 3 &&
+    Number.isInteger(draft.intervalSeconds) && draft.intervalSeconds >= 3 && draft.intervalSeconds <= 60;
   function settings() {
     const data = structuredClone(draft);
+    if (!combined() && !selectionValid()) {
+      delete data.sequence;
+      delete data.intervalSeconds;
+    }
     return data;
   }
   const dirty = () => saved && JSON.stringify(saved) !== JSON.stringify(settings());
   const rows = () => [...$('templateRows').querySelectorAll('textarea')];
   const remote = () => draft.mode === 'ai' && draft.provider === 'deepseek';
   function buttons() {
-    $('saveGreeting').disabled = saving || !dirty();
+    $('saveGreeting').disabled = saving || !dirty() || (combined() && !selectionValid());
     $('revertGreeting').disabled = saving || !dirty();
     $('addTemplate').disabled = draft.templates.length >= 20;
     $('templateCount').textContent = draft.templates.length + ' / 20';
+    if (combined()) $('sequenceCount').textContent = '已选 ' + draft.sequence.length + ' / 3 条';
   }
-  function message(text, source, note = '', canCopy = false) {
+  function message(text, source, note = '', canCopy = false, interval) {
+    const parts = Array.isArray(text) ? text : [text];
     const holder = $('greetText');
     holder.replaceChildren();
-    copyText = text;
-    const bubble = document.createElement('div');
-    bubble.className = 'greet-bubble';
-    bubble.textContent = text;
-    holder.append(bubble);
+    copyText = parts.join('\n');
+    parts.forEach((part, i) => {
+      if (i) {
+        const gap = document.createElement('small');
+        gap.textContent = '至少间隔 ' + interval + ' 秒';
+        holder.append(gap);
+      }
+      const bubble = document.createElement('div');
+      bubble.className = 'greet-bubble';
+      bubble.textContent = part;
+      holder.append(bubble);
+    });
     $('greetSource').textContent = source;
     $('previewNote').textContent = note;
     $('copyGreeting').hidden = !canCopy;
@@ -54,12 +71,21 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     clearTimeout(timer);
     const seq = ++sequence;
     if (draft.mode === 'platform') { platformInfo(); return; }
+    if (combined() && !selectionValid()) {
+      const count = draft.sequence.length;
+      return message(count < 2 ? (count ? '再选一条模板即可预览组合。' : '勾选 2～3 条模板，预览分条发送的效果。') :
+        '请设置 3～60 秒的整数间隔。', '组合发送 · 已选 ' + count + ' 条', '对方回复后将停止发送剩余消息。');
+    }
     const item = examples[Number($('greetExample').value)];
     $('generateGreeting').disabled = generate || !remoteAvailable || !item?.hasJd;
     if (generate) message('正在根据简历和职位描述撰写…', 'AI 生成中');
     try {
       const data = await api('greetings/preview', { settings:settings(), id:item?.id, source:item?.source, generate });
       if (seq !== sequence) return;
+      if (data.source === 'sequence') {
+        return message(data.messages, '组合发送 · ' + data.messages.length + ' 条',
+          '逐条确认后再发送下一条。对方回复或回执不明时，停止发送。', true, data.intervalSeconds);
+      }
       const note = remote() && !generate && !item?.hasJd ? '请先在岗位详情读取完整 JD，再生成预览。' :
         data.note || (data.source === 'ai' && !remote() ? '来自所选岗位的本地 AI 报告，仅用于预览。' :
           data.source === 'template' ? '同一岗位和模板列表会选中同一条。' : '');
@@ -78,8 +104,48 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     $('copyGreeting').hidden = true;
     timer = setTimeout(() => preview(), 220);
   }
+  function selectRow(el, index) {
+    const order = draft.sequence;
+    const position = order.indexOf(index);
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = position >= 0;
+    box.disabled = !box.checked && order.length >= 3;
+    box.setAttribute('aria-label', '选择模板 ' + (index + 1));
+    el.querySelector('.template-index').replaceWith(box);
+    box.addEventListener('change', () => {
+      if (box.checked && order.length < 3) order.push(index);
+      else if (!box.checked && position >= 0) order.splice(position, 1);
+      renderRows();
+      $('templateRows').children[index].querySelector('input').focus({ preventScroll:true });
+      changed(true);
+    });
+    if (position < 0) return;
+    el.classList.add('selected');
+    const controls = document.createElement('div');
+    controls.className = 'sequence-order';
+    controls.textContent = '第 ' + (position + 1) + ' 条';
+    for (const offset of [-1, 1]) {
+      const to = position + offset;
+      const action = document.createElement('button');
+      action.className = 'icon-btn';
+      action.disabled = to < 0 || to >= order.length;
+      action.title = '第 ' + (position + 1) + ' 条' + (offset < 0 ? '上移' : '下移');
+      action.setAttribute('aria-label', action.title);
+      action.innerHTML = icon(offset < 0 ? 'up' : 'down', 16);
+      action.addEventListener('click', () => {
+        [order[position], order[to]] = [order[to], order[position]];
+        renderRows();
+        $('templateRows').children[index].querySelector('.sequence-order button:enabled').focus({ preventScroll:true });
+        changed(true);
+      });
+      controls.append(action);
+    }
+    el.append(controls);
+  }
   function renderRows() {
     const holder = $('templateRows');
+    holder.classList.toggle('multi', combined());
     holder.replaceChildren();
     draft.templates.forEach((text, index) => {
       const el = document.createElement('div');
@@ -96,11 +162,13 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
       remove.addEventListener('click', () => {
         if (draft.templates.length < 2) return;
         draft.templates.splice(index, 1);
+        if (draft.sequence) draft.sequence = draft.sequence.filter(i => i !== index).map(i => i > index ? i - 1 : i);
         activeRow = Math.min(index, draft.templates.length - 1);
         renderRows();
         rows()[activeRow].focus();
         changed(true);
       });
+      if (combined()) selectRow(el, index);
       holder.append(el);
     });
     buttons();
@@ -111,6 +179,12 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     $('greetProvider').value = draft.provider;
     $('greetAI').hidden = draft.mode !== 'ai';
     $('greetTemplates').hidden = $('greetSelect').hidden = platform;
+    $('sequenceOptions').hidden = $('sequenceGuard').hidden = !combined();
+    if (combined()) {
+      draft.sequence ??= [];
+      draft.intervalSeconds ??= 5;
+      $('sequenceInterval').value = draft.intervalSeconds || '';
+    }
     $('templateTitle').textContent = draft.mode === 'ai' ? '备用模板' : '招呼语模板';
     $('generateGreeting').hidden = !remote();
     $('providerNote').textContent = remote() ?
@@ -159,6 +233,24 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
   listen($('greetProvider'),'change', () => { draft.provider = $('greetProvider').value; return render(); });
   listen($('greetExample'),'change', () => preview());
   click('generateGreeting', () => preview(true));
+  listen($('sequenceInterval'), 'input', () => {
+    draft.intervalSeconds = Number($('sequenceInterval').value);
+    changed();
+  });
+  click('sequenceExample', () => {
+    const list = [...draft.templates];
+    const key = s => s.normalize('NFKC').replace(/\s/g, '');
+    const order = pair.map(part => {
+      const previous = list.findIndex(s => key(s) === key(part));
+      return previous >= 0 ? previous : list.push(part) - 1;
+    });
+    if (list.length > 20) return toast('模板库空间不足，请先删除不用的模板');
+    draft.templates = list;
+    draft.sequence = order;
+    renderRows();
+    changed(true);
+    $('templateRows').children[order[0]].scrollIntoView({ block:'nearest' });
+  });
   click('addTemplate', () => {
     if (draft.templates.length >= 20) return;
     activeRow = draft.templates.push('') - 1;
@@ -183,6 +275,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     click('confirmReset', () => {
       closeDialog();
       draft.templates = [...defaults.templates];
+      if (draft.sequence) draft.sequence = [];
       activeRow = 0;
       renderRows();
       return changed(true);
@@ -215,7 +308,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     await open();
   });
   click('saveGreeting', async () => {
-    if (saving || !dirty()) return;
+    if (saving || !dirty() || (combined() && !selectionValid())) return;
     saving = true;
     buttons();
     const pending = settings();

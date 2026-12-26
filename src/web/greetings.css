@@ -1,5 +1,5 @@
 #greetings { --g-gap:20px; font-size:14px }
-#greetModes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0 0 var(--g-gap); padding:0; border:0; gap:14px; min-width:0 }
+#greetModes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:0 0 var(--g-gap); padding:0; border:0; gap:14px; min-width:0 }
 #greetModes legend { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 #greetModes label { display:grid; position:relative; align-content:center; grid-template-columns:42px 1fr; gap:4px 12px; min-height:108px; padding:16px; border-radius:13px; background:white; border:1px solid var(--border); cursor:pointer; transition:background-color .15s,border-color .15s }
 #greetModes label:hover { border-color:#99cfc7 }
@@ -39,11 +39,27 @@
 .template-row textarea { resize:vertical; flex:1; min-width:0; outline:0; padding:0; margin:0; border:0; border-radius:0; min-height:50px; font-size:14px; line-height:1.75 }
 .template-row .icon-btn { flex-shrink:0; width:27px; height:27px }
 .template-row .icon-btn:hover:not(:disabled) { color:#bd4d3e; background:#fff1ef }
+#sequenceOptions { padding:13px 15px; margin-bottom:15px; border-radius:9px; background:#f3f8f9 }
+.sequence-controls,.sequence-controls label,.sequence-order { display:flex; align-items:center; gap:7px }
+.sequence-controls { justify-content:space-between; flex-wrap:wrap; margin-bottom:6px }
+.sequence-controls strong { color:var(--teal-deep); font-weight:600 }
+#sequenceInterval { width:66px; padding:5px 7px; background:white; border-radius:6px; border:1px solid #cddde3; font:inherit }
+#sequenceInterval:invalid { border-color:#c46555 }
+#sequenceOptions p,#sequenceExample { font-size:13px }
+#sequenceExample { color:var(--teal-deep); margin-top:6px }
+#sequenceExample:hover { text-decoration:underline }
+.multi .template-row { display:grid; grid-template-columns:18px minmax(0,1fr) 27px; row-gap:4px }
+.multi .template-row.selected { border-color:#7bcdbd }
+.multi input[type=checkbox] { width:17px; height:17px; padding:0; margin:4px 0 0; accent-color:var(--teal); cursor:pointer }
+.sequence-order { grid-column:2/4; color:var(--teal-deep); font-size:13px; gap:5px }
+.sequence-order button { border:1px solid var(--border); border-radius:6px }
+.sequence-order .icon-btn:hover:not(:disabled) { background:#e1f5ef; color:var(--teal-deep) }
 .greet-bottom { margin:15px 0 0 }
 .greet-bottom p,.greet-bottom button,.greet-meta,.greet-box #previewNote { font-size:13px; color:var(--muted) }
 .greet-chat { margin-top:17px; padding:22px 16px; background:#f4f7fa; border-radius:10px; align-items:flex-start; justify-content:flex-end; min-height:126px }
 .greet-chat .avatar { margin:0; flex-shrink:0; display:grid; place-items:center; background:#d3ede7; color:#128677 }
 #greetText { display:flex; min-width:0; flex-direction:column; align-items:flex-end; gap:10px }
+#greetText small { color:var(--muted); font-size:12px; align-self:center }
 .greet-bubble { background:#d7f5eb; color:#20443d; overflow-wrap:anywhere; padding:12px 14px; border-radius:11px 2px 11px 11px; line-height:1.8; font-size:14px; max-width:100% }
 .greet-meta { margin:12px 0 0 }
 #previewNote:not(:empty),.guard-box p+p,#generateGreeting { margin-top:10px }

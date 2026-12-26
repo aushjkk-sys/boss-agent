@@ -56,6 +56,28 @@ test('自动任务默认预演，字符串确认或后续 confirm 不能升级�
   assert.deepEqual(loadTracker(f.env).jobs, {});
 });
 
+test('逐岗组合预演与执行使用同一顺序，忽略额外 AI 文案并按岗位计数', async () => {
+  const received = [];
+  const f = fixture([posting('a')], { contact: async (_, opts) => {
+    opts.reserve();
+    received.push(opts.sequence);
+    return 'contacted';
+  } });
+  saveGreetingSettings({ mode: 'sequence', templates: ['方便沟通吗？', '您好，想应聘{岗位}。'],
+    sequence: [1, 0], intervalSeconds: 9 }, f.env);
+  const s = await f.start({ confirm: false });
+  assert.equal(s.needsGreeting, false);
+  assert.equal(s.messageCount, 2);
+  const preview = await f.step(s, { greeting: '忽略此条' });
+  assert.deepEqual(preview.last.greetingMessages, ['您好，想应聘后端开发。', '方便沟通吗？']);
+  assert.equal(received.length, 0);
+  const real = await f.step(await f.start(), { greeting: '忽略此条' });
+  assert.deepEqual(received, [{ messages: preview.last.greetingMessages, intervalSeconds: 9 }]);
+  assert.equal(real.last.confirmedCount, 2);
+  assert.equal(real.used, 1);
+  assert.equal(getDailyUsage(f.env, f.now()).greets, 1);
+});
+
 test('逐岗任务按本机模式决定唯一的首条文案，Agent 不提供时使用模板', async () => {
   const ai = '您好，我有相关接口开发经历，请问这个岗位的主要业务是什么？';
   for (const [mode, greeting, expected] of [

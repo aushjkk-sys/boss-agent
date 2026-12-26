@@ -23,10 +23,30 @@ const file = env => join(dataDir(env), 'greetings.json');
 export const settingsVersion = settings => createHash('sha256').update(JSON.stringify(settings)).digest('hex');
 
 export class GreetingError extends Error {}
+export const DEFAULT_INTERVAL_SECONDS = 5;
 const comparable = text => text.normalize('NFKC').replace(/\s/g, '');
 
+function checkSequence(items, intervalSeconds) {
+  if (!Array.isArray(items) || items.length < 2 || items.length > 3 || new Set(items).size !== items.length) {
+    throw new GreetingError('组合发送需选择 2 至 3 条不同的模板');
+  }
+  if (!Number.isInteger(intervalSeconds) || intervalSeconds < 3 || intervalSeconds > 60) {
+    throw new GreetingError('发送间隔应为 3 至 60 秒的整数');
+  }
+}
+
+export function validateSequence(messages, intervalSeconds) {
+  checkSequence(messages, intervalSeconds);
+  if (messages.some(s => !cleanDraft(s) || cleanDraft(s) !== s) || unsafe(messages.join('').normalize('NFKC'))) {
+    throw new GreetingError('组合文案无效，请核对长度、联系方式或链接');
+  }
+  if (new Set(messages.map(comparable)).size !== messages.length) {
+    throw new GreetingError('替换岗位信息后组合文案重复，请修改模板');
+  }
+}
+
 export function validateGreetingSettings(input) {
-  if (!['platform', 'template', 'ai'].includes(input?.mode)) throw new GreetingError('请选择一种招呼语模式');
+  if (!['platform', 'template', 'sequence', 'ai'].includes(input?.mode)) throw new GreetingError('请选择一种招呼语模式');
   const provider = input.provider ?? 'agent';
   if (!['agent', 'deepseek'].includes(provider)) throw new GreetingError('请选择可用的 AI 来源');
   const list = input.templates;
@@ -40,6 +60,15 @@ export function validateGreetingSettings(input) {
     throw new GreetingError('模板内容重复，请修改或删除重复项');
   }
   const settings = { mode: input.mode, provider, templates };
+  if (input.mode === 'sequence' || Object.hasOwn(input, 'sequence')) {
+    const interval = input.intervalSeconds === undefined ? DEFAULT_INTERVAL_SECONDS : input.intervalSeconds;
+    checkSequence(input.sequence, interval);
+    if ([...input.sequence].some(i => !Number.isInteger(i) || i < 0 || i >= templates.length)) {
+      throw new GreetingError('所选模板已失效，请重新勾选');
+    }
+    settings.sequence = [...input.sequence];
+    settings.intervalSeconds = interval;
+  }
   return settings;
 }
 
@@ -75,6 +104,12 @@ export function chooseGreeting(settings, job, draft = '') {
   if (settings.mode === 'ai' && cleanDraft(draft)) return { source: 'ai', text: cleanDraft(draft) };
   const render = t => cleanDraft(t.replace(/\{(岗位|公司|城市)\}/g, (_, key) =>
     normalized(job[fields[key]]) || ({ 岗位: '这个岗位', 公司: '贵公司', 城市: '当地' })[key]));
+  if (settings.mode === 'sequence') {
+    const { templates, sequence, intervalSeconds } = validateGreetingSettings(settings);
+    const messages = sequence.map(i => render(templates[i]));
+    validateSequence(messages, intervalSeconds);
+    return { source: 'sequence', text: messages[0], messages, intervalSeconds };
+  }
   const candidates = settings.templates.map(render).filter(Boolean);
   if (!candidates.length) throw new GreetingError('替换岗位信息后没有可用模板，请缩短内容或去掉联系方式');
   const seed = createHash('sha256').update(String(job.id || job.title)).digest().readUInt32BE();

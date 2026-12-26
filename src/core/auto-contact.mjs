@@ -1,7 +1,7 @@
 import { defaultInspectDetail, buildDetailUrl, sameJob } from './contact-page.mjs';
-import { requireManualGreeting, sendInitialGreeting } from './greeting-guard.mjs';
-import { cleanDraft, prepareGreeting } from './greetings.mjs';
-import { contactRecruiterKey } from './tracker.mjs';
+import { checkGreetingInbox, requireManualGreeting, sendInitialGreeting } from './greeting-guard.mjs';
+import { cleanDraft, prepareGreeting, validateSequence } from './greetings.mjs';
+import { contactRecruiterKey, markJobStatus, reserveGreetingPart } from './tracker.mjs';
 import { loginCookieValue, readCookies } from './auth.mjs';
 import { readRuntime } from './runtime.mjs';
 import { createHash } from 'node:crypto';
@@ -70,6 +70,9 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
   };
   const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
   const message = remote ? { resolveGreeting: resolve } : { greeting: await resolve() };
+  if (greeting?.source === 'sequence') {
+    message.sequence = { messages: greeting.messages, intervalSeconds: greeting.intervalSeconds };
+  }
   const status = await contact(job, { ...options, ...message });
   if (status === 'contacted' && !greeting) throw new Error('无法核实招呼语来源，请核实沟通结果');
   return { status, greeting };
@@ -78,7 +81,11 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
 // Both batch and incremental runs use this single, guarded initial-contact path.
 export async function contactJob(job, { env, reserve, identity, connect = openSession, getIdentity = sessionIdentity,
   inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep, greeting = '', resolveGreeting, probe, session: existing,
-  verifySettings = () => {} } = {}) {
+  sequence, verifySettings = () => {} } = {}) {
+  if (sequence) {
+    validateSequence(sequence.messages, sequence.intervalSeconds);
+    if (resolveGreeting || greeting !== sequence.messages[0]) throw new Error('组合发送的首条文案不一致');
+  }
   const chromePath = findChrome({ env });
   if (!existing && !chromePath && connect === openSession) throw new Error('未找到 Chrome 或 Edge');
   const session = existing || await connect({ chromePath, env });
@@ -94,10 +101,14 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (isContacted(state)) return 'already_greeted';
     if (state.label !== '立即沟通') throw new Error('沟通按钮状态异常');
     const recipientKey = greeting || resolveGreeting ? contactRecruiterKey(job, env) : '';
+    if (sequence && (!recipientKey || !job.bossName || !job.company)) {
+      throw new Error('组合发送需要明确的招聘者和公司，请重新搜索并读取岗位详情');
+    }
     const partial = !!existing && !job.jd;
     const ready = await evaluate(cdp, guardedClick(job, false, partial), { timeoutMs: 8000 });
     if (ready?.status !== 'ready') throw new Error('岗位内容或按钮已变化，请核实');
     if (greeting || resolveGreeting) await requireManualGreeting(env, probe);
+    if (sequence) await checkGreetingInbox(cdp, job, recipientKey, evaluate);
     if (resolveGreeting) {
       if (await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
       verifySettings();
@@ -120,10 +131,24 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
           (isContacted(after) && !recipientKey)) {
         throw new Error('已进入沟通或页面已变化，未追加招呼，请核实');
       }
-      await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, evaluate, wait,
+      await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait,
+        beforeMessage: text => {
+          verifySettings();
+          reserveGreetingPart(job, text, env);
+        },
+        onConfirmed: (count, total) => markJobStatus([job.id], 'pending', {
+          env, job, greetingProgress: { confirmed: count, total },
+          note: '组合发送已确认 ' + count + '/' + total + ' 条，勿重复联系',
+          warn: message => { throw new Error(message); },
+        }),
         verify: async inline => {
           if (isContacted(after) && !inline) throw new Error('已经进入沟通，未追加招呼，请核实');
           if (inline) await requireManualGreeting(env, probe);
+          if (sequence) {
+            const state = await inspect(cdp, 3000);
+            checkRisk(state);
+            if (!state?.found || !sameJob(state.href, url) || !isContacted(state)) throw new Error('原岗位沟通状态已变化');
+          }
           if (await getIdentity(env, session.port) !== identity) throw new Error('发送前账号已变化');
           verifySettings();
         },

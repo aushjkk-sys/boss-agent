@@ -1,7 +1,7 @@
 import { programKeywords } from './task-keywords.js';
 
 const $ = id => document.getElementById(id);
-const chapters = ['start','modes','results','faq'];
+const chapters = ['start','modes','results','faq','logs'];
 
 export function guideSection(hash) {
   if (hash === '#guide') return 'start';

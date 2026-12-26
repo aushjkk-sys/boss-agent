@@ -52,6 +52,34 @@
 #guide tbody th { color:var(--ink) }
 #guide-results tbody td:nth-child(3) { font-weight:600; color:var(--teal-deep) }
 .guide-questions h2 { margin-bottom:14px }
+.diag-folder,.diag-tabs,.diag-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.diag-folder { background:#f3f8f8; border-radius:9px; margin-top:16px; padding:12px 16px }
+.diag-folder code { flex:1 1 260px; min-width:0; user-select:all; color:#234850 }
+.diag-folder button { gap:6px }
+.diag-tabs { gap:2px; padding:3px; background:#f0f4f7; border-radius:8px }
+.diag-tabs button { padding:5px 12px; font-size:13px; color:var(--muted); border-radius:6px }
+.diag-tabs button[aria-pressed=true] { background:white; color:var(--teal-deep); box-shadow:0 1px 4px #243e541a; font-weight:600 }
+.diag-content { display:grid; grid-template-columns:minmax(205px,29%) minmax(0,1fr); margin:18px 0; border:1px solid var(--line); border-radius:10px; overflow:hidden }
+#diagList { padding:9px; max-height:355px; overflow-y:auto; background:#f8fafb; border-right:1px solid var(--line); color:var(--muted) }
+#diagList button { align-items:flex-start; flex-direction:column; width:100%; padding:10px 12px; gap:3px; text-align:left; border-radius:7px; color:var(--ink) }
+#diagList button:hover { background:#e9f1f3 }
+#diagList button[aria-pressed=true] { color:var(--teal-deep); background:#dcf5ef }
+#diagList span { font-weight:600 }
+#diagList small { color:#627587; font-variant-numeric:tabular-nums }
+.diag-report { min-width:0; padding:20px; align-self:start }
+.diag-report strong { font-size:16px }
+#diagContext { font-size:13px; color:#587084; white-space:pre-wrap }
+.diag-actions { margin:17px 0 8px }
+.diag-warning { color:#914709 }
+#diagRaw summary { color:var(--teal-deep); font-size:13px; cursor:pointer }
+#diagText,#diagFallback { font:12px/1.65 Consolas,monospace; background:#f3f6f8; padding:12px; margin-top:12px; white-space:pre-wrap; overflow:auto; max-height:320px; border-radius:8px; width:100% }
+#diagFallback { height:140px }
+@media(max-width:760px) {
+  .diag-content { grid-template-columns:minmax(0,1fr) }
+  #diagList { border:0; border-bottom:1px solid var(--line); max-height:175px }
+  .diag-report { padding:14px }
+  .diag-actions .btn { flex:1 1 auto }
+}
 .guide-questions details { border-top:1px solid var(--line) }
 .guide-questions details p { margin:0 0 17px 24px; max-width:74em }
 .guide-questions summary { padding:15px 0; cursor:pointer; font-size:15px; font-weight:500 }

@@ -6,6 +6,7 @@ import { createTaskPanel } from './tasks.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
 import { activityPicker } from './activity.js';
 import { createImagePanel } from './resume-image.js';
+import { createDiagnostics } from './diagnostics.js';
 
 const $ = id => document.getElementById(id);
 const activity = activityPicker('activeStatus','activeDays');
@@ -15,7 +16,7 @@ const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim(
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const date = time => new Date(time).toLocaleDateString('zh-CN');
 const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明' };
-let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel;
+let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagnostics;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
@@ -36,7 +37,10 @@ async function api(route, data = {}) {
     method:'POST', headers:{ 'Content-Type':'application/json', 'X-Boss-Local':'1' }, body:JSON.stringify(data),
   });
   const payload = await res.json();
-  if (!res.ok) throw new Error(payload.error || '操作失败');
+  if (!res.ok) {
+    const trace = res.headers.get('X-Boss-Trace');
+    throw new Error((payload.error || '操作失败') + (trace ? '（排查编号 ' + trace.slice(0,8) + '）' : ''));
+  }
   return payload;
 }
 let toastTimer;
@@ -480,6 +484,7 @@ async function navigate(view, batchId) {
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
+  if (view === 'guide' && batchId === 'logs') await diagnostics.open();
   if (view === 'greetings') await greetingPanel.open(batchId);
   if (view === 'followups') await followupPanel.open();
   if (view === 'tasks') await taskPanel.open();
@@ -573,6 +578,7 @@ function wire() {
   click('close', closeDialog);
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
   wireGuide({ navigate, listen, split });
+  diagnostics = createDiagnostics({api,toast,click,listen});
   click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
   wireTags('directions');
   wireTags('cities');

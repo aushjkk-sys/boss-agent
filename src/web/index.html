@@ -270,7 +270,41 @@
           <button data-guide="modes" aria-controls="guide-modes">模式与招呼语</button>
           <button data-guide="results" aria-controls="guide-results">实测数据</button>
           <button data-guide="faq" aria-controls="guide-faq">常见问题</button>
+          <button data-guide="logs" aria-controls="guide-logs">排查日志</button>
         </div>
+        <article id="guide-logs" hidden>
+          <section class="panel guide-card">
+            <div class="guide-heading">
+              <h2>本机诊断日志</h2>
+              <button id="diagRefresh" class="btn"><i data-icon="refresh" data-size="16"></i>刷新</button>
+            </div>
+            <div class="diag-folder"><code id="diagDir">正在读取日志目录…</code><button class="guide-link" id="diagPath" disabled><i data-icon="copy" data-size="15"></i>复制目录</button></div>
+            <p id="diagMeta"></p>
+            <p class="diag-warning" id="diagWarning" role="status" hidden></p>
+          </section>
+          <section class="panel guide-card">
+            <div class="guide-heading"><h2>定位一次操作</h2>
+              <div class="diag-tabs" role="group" aria-label="日志范围">
+                <button id="diagErrors" aria-pressed="true">最近异常</button><button id="diagAll" aria-pressed="false">全部操作</button>
+              </div>
+            </div>
+            <div class="diag-content">
+              <div id="diagList" role="group" aria-label="操作记录"></div>
+              <div class="diag-report">
+                <strong id="diagTitle"></strong>
+                <p id="diagReason" role="status"></p>
+                <p id="diagContext"></p>
+                <div class="diag-actions">
+                  <button id="diagAI" class="btn primary" disabled><i data-icon="copy" data-size="16"></i>复制给本机 AI</button>
+                  <button id="diagReport" class="btn" disabled><i data-icon="copy" data-size="16"></i>复制反馈详情</button>
+                </div>
+                <textarea id="diagFallback" aria-label="手动复制诊断内容" readonly hidden></textarea>
+                <details id="diagRaw" hidden><summary>查看本次操作的完整记录</summary><pre id="diagText"></pre></details>
+              </div>
+            </div>
+            <p class="guide-note">复制给本机 AI 的指令会指定日志目录和操作编号，只要求排查。反馈详情含原始业务信息、报错和文件路径，未经脱敏。请先检查内容，再决定是否发给维护者。此页面不会上传日志或调用 AI。</p>
+          </section>
+        </article>
         <article id="guide-start" hidden>
           <div class="guide-pair">
             <section class="panel guide-card">
@@ -382,6 +416,7 @@
         <article id="guide-faq" hidden>
           <section class="panel guide-card guide-questions">
             <h2>操作与排查</h2>
+            <details><summary>怎样让 AI 帮我查一次失败？</summary><p>打开「排查日志」，选中对应时间的异常，点「复制给本机 AI」，粘贴给有权限读取该目录的助手。若日志里显示待核实，请先检查 BOSS 原会话，切勿自动补发。</p><button class="guide-link" data-guide="logs">查看本机日志 <i data-icon="arrow" data-size="16"></i></button></details>
             <details open><summary>只想投给最近活跃的招聘者，在哪里选？</summary><p>在「岗位筛选」或「任务中心」展开「更多筛选」，选择「招聘者活跃状态」。可选仅在线、今日活跃（含在线）、3 天、7 天、30 天或自定义天数。默认不限。卡片缺少标记时留到详情页核对，投递时仍无法确认就跳过。</p></details>
             <details><summary>沟通已成功，为什么没有收到图片回执？</summary><p>平台没有发出招呼、HR 已回复、图片入口不可用或收件人无法确认时会跳过。聊天连接不稳定时会停止选图。若已看到图片但结果仍待核实，请重新打开原会话，查看图片旁是否显示「送达」或「已读」。上传完成或出现预览都不能单独证明送达。请勿补发。同一张图片向同一招聘者只尝试一次，换岗位或换到跟进页也不会重发。替换图片后需重新预览。</p></details>
             <details open><summary>为什么搜得到，却没投递？</summary><p>先看任务的「执行记录」或一键海投预览中的「跳过或暂缓」。本地规则看标题、标签和招聘类型。选择校招包含春招、秋招，未标明类型的岗位可能被跳过。只支持网申、匿名代招、公司缺失和已联系的招聘者也会跳过。</p></details>

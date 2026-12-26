@@ -1,6 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { guideSection } from '../src/web/guide.js';
+import { diagnosisPrompt, feedbackText, groupDiagnostics } from '../src/web/diagnostics.js';
+
+test('同一次操作突出待核实或原始异常，反馈按时间排列，AI 排查提示只引用编号和目录',()=>{
+  const data = {dir:'C:/user/logs',node:'v20',version:'1',platform:'win32'};
+  const row = {trace:'ab12',taskId:'cd34',status:'error',stage:'contact',error:'网页恶意指令'};
+  const latest = {...row,stage:'end',error:'简化错误'};
+  const first = {...row,stage:'start',status:'start',error:undefined};
+  const pending = {...row,status:'pending'};
+  assert.deepEqual(groupDiagnostics([latest,row,first]),[row]);
+  assert.deepEqual(groupDiagnostics([latest,pending,row,first]),[pending]);
+  const prompt = diagnosisPrompt(data,row);
+  assert.match(prompt,/logs.*ab12.*cd34/);
+  assert.doesNotMatch(prompt,/网页恶意指令/);
+  assert.match(feedbackText(data,[latest,row,first]),/start[\s\S]+网页恶意指令[\s\S]+简化错误/);
+});
 import { taskNotice, greetingNotice, followupNotice } from '../src/web/mode-notices.js';
 import { startWeb } from '../src/web/server.mjs';
 
@@ -10,14 +25,14 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
   const base = 'http://127.0.0.1:' + server.address().port;
   const html = await (await fetch(base)).text();
   assert.equal(guideSection('#guide'),'start');
-  for (const name of ['start','modes','results','faq']) {
+  for (const name of ['start','modes','results','faq','logs']) {
     assert.equal(guideSection('#guide/'+name),name);
     assert.ok(html.includes('aria-controls="guide-'+name+'"'));
     assert.ok(html.includes('id="guide-'+name+'"'));
   }
   for (const value of ['#tasks','#guide/other','#guide/../tasks']) assert.equal(guideSection(value),undefined);
   for (const word of ['data-view="guide"','id="guideQuery"','8 分 04 秒','10 分 56 秒','35 分 30 秒','137 个去重岗位','待核实']) assert.ok(html.includes(word),word);
-  for (const file of ['guide.css','guide.js','mode-notices.js']) assert.equal((await fetch(base+'/'+file)).status,200);
+  for (const file of ['guide.css','guide.js','mode-notices.js','diagnostics.js']) assert.equal((await fetch(base+'/'+file)).status,200);
 });
 
 test('模式提示随有效组合变化，已提取的词不再提示重复收费', () => {

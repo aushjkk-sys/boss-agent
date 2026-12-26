@@ -16,7 +16,7 @@ cd boss-agent
 npm run web
 ```
 
-Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0.0.1:3721/#tasks). Sign in with the dedicated browser, check your online profile, and preview a single job with local rules and a platform greeting. Confirming the plan contacts real recruiters. The dashboard can run without an AI host.
+Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0.0.1:3721/#tasks). Sign in with the dedicated browser and check your online profile. For bulk applications, we recommend **AI 只提关键词** (AI keyword extraction only). Click **用 DeepSeek 提取一次** and check the suggested roles and hiring types. Without a `DEEPSEEK_API_KEY`, choose **不用 AI**. Preview one job with a platform greeting before scaling up. Confirming the plan contacts real recruiters. The dashboard can run without an AI host.
 
 ## Features inherited from boss-job-agent v0.8.1
 
@@ -58,20 +58,27 @@ Plans bind to the approved image digest. Replacing or deleting the file invalida
 
 ### Choosing an AI mode
 
-Start with local rules for clear titles. Choose **AI 只提关键词** to suggest equivalent titles once. Only the search terms go to DeepSeek when you request extraction. Edit the suggestions before running. The original BOSS query stays intact. Reusing the result or paging through jobs does not repeat extraction.
+**AI 只提关键词** is the recommended mode for bulk applications. DeepSeek receives only your search terms when you click the extraction button. Check for missing aliases or an unintended specialization before the dashboard filters listings locally. Paging through jobs or reusing the result does not repeat extraction. Add separate search terms to expand the original BOSS query.
+
+With **不用 AI**, fixed rules identify hiring types and use the remaining text as the role. For example, `agent实习` yields the role `agent` and the hiring type `实习` (internship). Add `智能体` manually to match that Chinese term as well.
 
 Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.
 
-### Local vs. AI keyword extraction for Agent internships on December 27, 2026
+### Agent internships on December 27, 2026
 
-The same account ran two nationwide tasks. Each took one dashboard launch to complete 30 of 30 first contacts. Neither required a restart or had duplicate skips or unconfirmed sends. Task time includes search, page checks, waiting and contact. AI extraction took place before launch and is timed separately.
+**Single-input dashboard check.** With only `agent实习` entered, local extraction and DeepSeek each returned the role `agent` and the hiring type `实习` on one attempt each. Neither added `智能体`. The AI extraction endpoint took 391 ms. No result was edited and no application task was launched.
+
+**Separate prompt check.** We ran `deepseek-flash` three times per prompt with the same input, `agent实习`. Both the original prompt and a variant requiring common Chinese and English equivalents returned exactly `agent` and `智能体` together once in three attempts. The other two original responses added a development specialization. The other two variant responses returned only `agent`. This small sample does not establish an improvement. These six checks were separate from the dashboard check and live tasks. The production prompt was unchanged.
+
+**Manually expanded inputs in the original live runs.** The tester entered both `Agent 实习` and `智能体 实习` up front. The presence of `智能体` in both results provides no evidence of automatic translation. The same account ran two nationwide tasks. Each took one dashboard launch to complete 30 of 30 first contacts. Neither required a restart or had duplicate skips or unconfirmed sends. Task time includes search, page checks, waiting and contact. AI extraction took place before launch and is timed separately.
 
 | Mode | AI extraction | Task time | Contacts on pages 1 + 2 | Filtered out | Left in queue |
 | --- | --- | --- | --- | --- | --- |
 | AI off | None | 7 min 37 s | 27 + 3 | 8 | 22 |
 | AI keywords only | 1 call, 564 ms | 7 min 51 s | 25 + 5 | 11 | 19 |
 
-- Both runs used `Agent 实习` and `智能体 实习`. Local extraction and DeepSeek returned identical directions (`Agent` and `智能体`) and the internship type. The second run used the model output unchanged. Both runs filtered locally, applied no salary, experience or recruiter activity limits and sent no extra templates, images or attachments.
+- Both runs filtered locally for the roles `Agent` and `智能体` and the internship type. The second run used the model output unchanged. Both runs applied no salary, experience or recruiter activity limits and sent no extra templates, images or attachments.
+- Only the first query, `Agent 实习`, ran on BOSS. All 60 contacted titles contained both “Agent” (case-insensitive) and “实习” and passed a title-only recheck with just those terms. Changing the search query could change the search results.
 - Both tasks reached their target on page two of the first query. The two sets of 60 listings shared only 15 job IDs. The first run excluded four role mismatches, two missing or mismatched internship labels and two missing company details. The second excluded two, seven and two respectively. Job and recruiter IDs matched 60 distinct conversations, each showing the default BOSS greeting at verification time.
 - A post-run review of all 30 job descriptions in the second batch found 26 clear matches (86.7%) across Agent development, product, applications, evaluation and infrastructure. Three had partial relevance. One quantitative finance role used an Agent only as a coding aid. The first batch had only a title review. The different samples preclude an accuracy ranking or attributing the time difference to AI. No platform warnings appeared. Future runs may still trigger verification.
 

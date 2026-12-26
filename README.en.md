@@ -36,6 +36,8 @@ Save one PNG or JPEG in **我的简历** (5 MB, 24 megapixels, up to 16,000 pixe
 
 For a task or one-click application, opt in to send one picture after a verified new outgoing greeting. If there is no greeting, the recruiter has replied, or the picture control is unavailable, the image is skipped. In **HR 跟进**, append a picture after the text or choose image only without AI. Each image counts as a message. Check the preview and recipients before confirming.
 
+The dedicated Chrome window briefly opens a chat tab. Let the connection settle and leave the conversation and draft untouched while the app selects the approved file through the chat toolbar. A preview or completed upload alone cannot confirm delivery. The app checks the delivery indicator, then matches the message ID, timestamp, sender, recipient and image type against the inbox and server history.
+
 Plans bind to the approved image digest. Replacing or deleting the file invalidates those plans. In one data directory, all three paths share a single attempt per recruiter and image. An uncertain image receipt stops delivery for manual review. A confirmed first contact still counts as successful.
 
 ### Choosing an AI mode

@@ -139,7 +139,10 @@
             <div class="select-box"><select id="mode"><option value="floor">按岗位起薪</option><option value="overlap">区间有交集</option></select><i data-icon="down" data-size="16"></i></div>
           </div>
           <div class="field"><label for="maxRequiredMonths">岗位要求的经验上限（月）</label><input type="number" id="maxRequiredMonths" placeholder="不限" min="0" step="1"></div>
-          <div class="field"><label for="activeDays">招聘者活跃天数</label><input type="number" id="activeDays" placeholder="不限" min="1" step="1"></div>
+          <div class="field"><label for="activeStatus">招聘者活跃状态</label>
+            <div class="select-box"><select id="activeStatus"></select><i data-icon="down" data-size="15"></i></div>
+            <input type="number" id="activeDays" aria-label="自定义招聘者活跃天数" placeholder="最近几天内活跃" min="1" step="1" hidden>
+          </div>
           <div class="field"><label for="keywords">搜索词（可替代岗位方向搜索）</label><input id="keywords" placeholder="多个词用逗号分隔"></div>
           <div class="field"><label for="excludeTitles">排除岗位标题</label><input id="excludeTitles" placeholder="多个词用逗号分隔"></div>
           <div class="field"><label for="excludeJdKeywords">排除职位描述关键词</label><input id="excludeJdKeywords" placeholder="海投前会核对最新描述"></div>
@@ -219,7 +222,10 @@
                 <div class="tc-fields">
                   <div class="field"><label for="taskSalary">薪资匹配方式</label><div class="select-box"><select id="taskSalary"><option value="floor">按岗位起薪</option><option value="overlap">区间有交集</option></select><i data-icon="down" data-size="16"></i></div></div>
                   <div class="field"><label for="taskMonths">岗位要求经验上限（月）</label><input id="taskMonths" type="number" min="0" placeholder="不限"></div>
-                  <div class="field"><label for="taskDays">招聘者最近活跃（天）</label><input id="taskDays" type="number" min="1" placeholder="不限"></div>
+                  <div class="field"><label for="taskActivity">招聘者活跃状态</label>
+                    <div class="select-box"><select id="taskActivity"></select><i data-icon="down" data-size="15"></i></div>
+                    <input id="taskDays" type="number" aria-label="任务自定义活跃天数" min="1" step="1" placeholder="最近几天内活跃" hidden>
+                  </div>
                   <div class="field"><label for="taskTitles">排除岗位标题</label><input id="taskTitles" placeholder="多个词用逗号分隔"></div>
                   <div class="field"><label for="taskJd">排除 JD 关键词</label><input id="taskJd" placeholder="多个词用逗号分隔"></div>
                   <div class="field"><label for="taskCategories">排除类目</label><input id="taskCategories" placeholder="多个词用逗号分隔"></div>

@@ -4,8 +4,10 @@ import { createFollowupPanel } from './followups.js';
 import { createApplicationPanel } from './applications.js';
 import { createTaskPanel } from './tasks.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
+import { activityPicker } from './activity.js';
 
 const $ = id => document.getElementById(id);
+const activity = activityPicker('activeStatus','activeDays');
 const all = selector => [...document.querySelectorAll(selector)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
@@ -124,13 +126,14 @@ function populate(p) {
   drawTypes();
   for (const field of ['floor','ceiling']) $(field).value = p.salary?.[field] == null ? '' : p.salary[field] / 1000;
   $('mode').value = p.salary?.mode || 'floor';
-  for (const field of ['maxRequiredMonths','activeDays']) $(field).value = p[field] ?? '';
+  $('maxRequiredMonths').value = p.maxRequiredMonths ?? '';
+  activity.fill(p);
   for (const field of advancedWords) $(field).value = (p[field] || []).join('，');
   updateAdvanced();
 }
 function updateAdvanced() {
   $('salaryNote').textContent = $('mode').value === 'floor' ? '起薪须达到最低值，且低于最高值。面议岗位保留。' : '岗位薪资与期望区间有交集即保留，含端点。面议岗位保留。';
-  state.advanced = $('mode').value !== 'floor' || [...advancedWords,'activeDays','maxRequiredMonths'].some(id => $(id).value.trim());
+  state.advanced = $('mode').value !== 'floor' || [...advancedWords,'activeStatus','maxRequiredMonths'].some(id => $(id).value.trim());
   $('advancedButton').classList.toggle('active', state.advanced);
 }
 function number(id, factor = 1) {
@@ -140,8 +143,9 @@ function number(id, factor = 1) {
   return factor === 1 ? Number(field.value) : Math.round(Number(field.value) * factor);
 }
 function prefs() {
+  if (!$('activeDays').disabled && !$('activeDays').validity.valid) throw new Error('招聘者活跃天数应为正整数');
   const p = { ...state.tags, jobTypes:state.jobTypes, salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
-    maxRequiredMonths:number('maxRequiredMonths'), activeDays:number('activeDays') };
+    maxRequiredMonths:number('maxRequiredMonths'), ...activity.read() };
   for (const key of advancedWords) p[key] = split($(key).value);
   return p;
 }
@@ -576,7 +580,7 @@ function wire() {
     drawTypes();
     schedulePreview();
   });
-  for (const field of ['floor','ceiling','mode','activeDays','maxRequiredMonths',...advancedWords]) $(field).addEventListener('input',schedulePreview);
+  for (const field of ['floor','ceiling','mode','activeStatus','activeDays','maxRequiredMonths',...advancedWords]) $(field).addEventListener('input',schedulePreview);
   click('advancedButton', () => setAdvanced(!state.expanded));
   click('reset', () => { populate({}); $('searchPages').value = '1'; $('onlyNew').checked = false; alertUser(); schedulePreview(); });
   click('save', async () => {

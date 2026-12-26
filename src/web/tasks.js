@@ -1,6 +1,7 @@
 import { icon } from './icons.js';
 import { aiPreset, presetOptions, programKeywords } from './task-keywords.js';
 import { greetingNotice, taskNotice } from './mode-notices.js';
+import { activityPicker, activityLabel } from './activity.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成 · DeepSeek' };
@@ -36,6 +37,7 @@ export function taskProgress(task) {
 export function createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
   state, prefs, updateUsage, split, fmt }) {
   const call = (action, data) => api('tasks/' + action, data);
+  const activity = activityPicker('taskActivity','taskDays');
   let initialized = false, viewing = false, selected = '', editing = true, first = true;
   let types = [], timer, generation = 0, busy = false, data;
   let manualTypes = false, extracted = null, extracting = false, revision = 0, suggestedTypes = [];
@@ -141,7 +143,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     set('taskFloor',p.salary?.floor == null ? '' : p.salary.floor/1000);
     set('taskCeiling',p.salary?.ceiling == null ? '' : p.salary.ceiling/1000);
     set('taskMonths',p.maxRequiredMonths);
-    set('taskDays',p.activeDays || '');
+    activity.fill(p);
     set('taskMode',config.mode || 'platform');
     lastLocalGreeting = config.mode === 'ai' ? 'template' : $('taskMode').value;
     set('taskPages',config.pages);
@@ -160,7 +162,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const cities = split($('taskCities').value), terms = split($('taskKeywords').value);
     const auto = [cities[0],terms[0]].filter(Boolean).join(' · ');
     $('taskName').placeholder = auto ? auto + ' 海投' : '根据城市和关键词自动命名';
-    const p = { cities, keywords:terms, jobTypes:types, maxRequiredMonths:number('taskMonths'), activeDays:number('taskDays'),
+    const p = { cities, keywords:terms, jobTypes:types, maxRequiredMonths:number('taskMonths'), ...activity.read(),
       salary:{ mode:$('taskSalary').value, floor:number('taskFloor',1000), ceiling:number('taskCeiling',1000) } };
     for (const [id,key] of Object.entries(extras)) p[key] = split($(id).value);
     p.directions = split($('taskDirections').value);
@@ -190,7 +192,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('投递数量',config.limit ? '最多 ' + config.limit + ' 个' : '不限') +
       value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'DeepSeek + 本地条件' : '本地规则') +
       (p.maxRequiredMonths != null ? value('经验上限',p.maxRequiredMonths + ' 个月') : '') +
-      (p.activeDays != null ? value('活跃时间',p.activeDays + ' 天内') : '') +
+      (p.activeStatus || p.activeDays ? value('招聘者',activityLabel(p)) : '') +
       [['excludeTitles','排除标题'],['excludeJdKeywords','排除 JD'],['excludeCategories','排除类目'],['avoid','避开词']]
         .map(([k,title]) => p[k]?.length ? value(title,keywords(p[k])) : '').join('') + '</dl>';
   }
@@ -203,7 +205,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '<div class="tc-footnote">' + icon('shield',17) +
       '<span>后台自动翻页，按岗位和招聘者去重。投递间隔 8～15 秒，遇到平台限制自动停止。</span></div>');
     if (!editing) return;
-    const enabled = [...Object.keys(extras),'taskMonths','taskDays'].filter(id => $(id).value.trim()).length +
+    const enabled = [...Object.keys(extras),'taskMonths','taskActivity'].filter(id => $(id).value.trim()).length +
       Number($('taskSalary').value === 'overlap');
     $('taskExtraCount').textContent = enabled ? '已启用 ' + enabled + ' 项' : '';
     const defaults = data.defaults;

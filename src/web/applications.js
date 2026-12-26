@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { activityLabel } from './activity.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 智能' };
@@ -55,6 +56,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       (state.selected.size ? '已勾选 ' : '全部符合条件的 ') + ids.length + ' 个岗位</strong>' +
       '<span id="applyQuota">正在核对投递记录…</span></div><label>本次最多 <input id="applyLimit" aria-label="本次投递上限" ' +
       'type="number" min="1" max="' + ids.length + '" step="1" placeholder="全部"> 个</label></div>' +
+      (data.prefs.activeStatus || data.prefs.activeDays ? '<p>招聘者须满足「' + esc(activityLabel(data.prefs)) + '」，投递时以最新详情为准，无法核实时跳过。</p>' : '') +
       '<div id="applyPreview" aria-live="polite"></div></section>',
       '<div id="applyHint" role="status"></div><button class="btn" id="applyCancel">取消</button>' +
       '<button class="btn primary" id="applyConfirm" disabled>核对名单中…</button>');

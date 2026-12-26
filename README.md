@@ -3,33 +3,82 @@
 > **项目来源**　本仓库 [cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent) 基于原作者 **大肥鱼（[gro83j](https://github.com/gro83j)）** 的开源项目 [boss-job-agent](https://github.com/gro83j/boss-job-agent) 进行二次开发。
 >
 > 初始版本为上游 [v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1)（提交 [`b621a04`](https://github.com/gro83j/boss-job-agent/commit/b621a04bf141a1d2fe64590a455ac0e9c832654a)）。本仓库保留原始提交历史、版权声明和 [MIT 许可证](LICENSE)。
->
-> 下方徽章及 `npx dsh-boss-job` 命令指向上游项目。要运行本仓库的代码，请在仓库根目录执行 `node src/cli.mjs --help`。
 
-[![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-boss-job.svg)](https://www.npmjs.com/package/dsh-boss-job)
-[![license](https://img.shields.io/npm/l/dsh-boss-job.svg)](LICENSE)
-[![M8ven Live](https://m8ven.ai/badge/mcp/gro83j-dsh-boss-job-k7gna2)](https://m8ven.ai/mcp/gro83j/dsh-boss-job)
+[English README](README.en.md) · [上游更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-> [English README](README.en.md) · [更新日志 CHANGELOG](CHANGELOG.md) · npm 包与 DSH 插件名保留为 `dsh-boss-job`（无缝兼容已安装用户与 DSH 插件市场）
+这个版本可以直接在浏览器中筛岗、投递和跟进 HR。需要接入自己的 Agent 时，也可以用仓库中的 Skill、CLI 和 MCP 服务。**使用本仓库的 Web 管理台，请运行仓库源码。** `npx dsh-boss-job` 获取的是上游发布的 npm 包。
 
-面向中国求职者的 Boss 直聘全流程开源 AI Agent——原生支持 **Claude Code / Cursor / Codex / DSH**，也可独立作为 CLI 使用。
+## 快速开始
 
-![boss-job-agent 架构与五阶段工作流](assets/workflow.svg)
-
-- **求职迷茫先摸底**：内置中国职场常识与避坑知识库，先做 4 类人群处境诊断与渠道校验，再直接抓 Boss 实时岗位出《真实行情对比表》（薪资中位数、经验学历门槛、HR 活跃占比、外包/销售风险信号）。
-- **筛岗 + 简历对齐 + 交互式网页报告**：偏好访谈 + 本地 `resume.md` / `qa.json` → 真实 Chrome/Edge 每日增量采集 → 硬筛 + 简历感知打分 + 定制开场白 → 输出双击可打开的单文件 `report.html`。
-- **可控自动打招呼 + AI 辅助跟 HR 沟通（默认预演，显式开启）**：支持按评分阈值或确认清单批量打招呼，以及读取 Boss 聊天收件箱由 AI 辅助回复；批量投递随机间隔 8～15 秒，保留**防重复投递、验证码熔断，以及面试/谈薪/隐私强制人工接管**。
-
-## 本地 Web 管理台
-
-在本仓库根目录使用 Node.js 20 或更新版本运行以下命令，无需安装额外依赖。
+安装 Node.js 20 或更新版本，准备 Chrome 或 Edge。使用已有仓库时可跳过前两行。运行时无需安装第三方依赖。
 
 ```sh
+git clone https://gitee.com/cccrobin/boss-agent.git
+cd boss-agent
 npm run web
 ```
 
-打开 [本地管理台](http://127.0.0.1:3721/)。服务只监听本机回环地址。切换端口可运行 `node src/cli.mjs web --port 3722`，按 Ctrl+C 停止。
+打开 [本地管理台](http://127.0.0.1:3721/) 或 [使用说明](http://127.0.0.1:3721/#guide)。服务只监听本机。换端口可运行 `node src/cli.mjs web --port 3722`，按 Ctrl+C 停止服务。
+
+1. 点击右上角「登录 BOSS」，在专用浏览器扫码，回到管理台刷新连接。先核对 BOSS 在线简历。本地「我的简历」单独保存，不会同步到 BOSS。
+2. 想先看名单，进「岗位筛选」搜索，再点「一键海投」预览。想连续搜索并自动翻页，进「任务中心」。
+3. 初次建议用「不用 AI」和「平台默认」，先检查 BOSS 的自动招呼设置。城市填「全国」，搜索词填「Java 校招」，确认方向为 Java、招聘类型为校招。其他条件按需填写，先把本次投递数量设为 1。
+4. 「核对并启动」只显示计划。**点击「确认启动海投」后会联系真实招聘者**，不会发送简历附件。查看「投递记录」并核实原会话后，再决定是否扩大范围。
+
+## 原版已有功能
+
+以下以大肥鱼的 [boss-job-agent v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) 为准。原版使用专用 Chrome 或 Edge，通过 Node.js 控制浏览器。下图展示原版工作流程。
+
+![boss-job-agent 架构与五阶段工作流](assets/workflow.svg)
+
+- **求职诊断与行情**　内置求职知识库，可根据岗位样本统计薪资、经验、学历、活跃度和风险信号。
+- **采集与筛选**　支持多城市、多关键词、城市解析、偏好、薪资与排除条件、增量去重、读取职位描述（JD）。
+- **简历与报告**　本地简历和问答底稿可供宿主 Agent 匹配评分、撰写开场白。可导出 Markdown、JSON 和能离线筛选、标记状态的单文件 HTML 报告。
+- **批量沟通和聊天辅助**　原版已有 `apply`、`boss_apply_plan` 和 `boss_apply_run`，支持先预演再确认、去重、随机等待 8～15 秒、每日额度和平台限制检查。可读收件箱和聊天记录、辅助回复，面试、薪资等敏感话题需本人处理。
+- **使用入口**　原版提供 CLI、Skill 和 16 个 MCP 工具，支持 Claude Code、Cursor、Codex、DSH 等宿主。原版安装和使用方式见 [v0.8.1 文档](https://github.com/gro83j/boss-job-agent/blob/v0.8.1/README.md)。
+
+## 本仓库二次开发
+
+下面的功能或行为调整来自 [cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent)。上游基线为 `b621a04`，可在本仓库用 `git diff v0.8.1 -- src` 核对。
+
+| 功能 | 本仓库的新增或调整 |
+| --- | --- |
+| Web 管理台 | 增加岗位筛选、收藏、搜索历史、投递记录、简历和偏好编辑，以及带本地关键词演示的使用说明页。 |
+| 海投规则 | 增加按方向、招聘类型和明确限制筛选的海投模式，支持只读回测、按起薪或薪资区间交集匹配。 |
+| Web 投递 | 一键海投按名单执行。任务中心支持后台搜索、翻页、去重、暂停、继续和复用条件。 |
+| 分环节 AI | 关键词可由程序、AI 或本人提供。逐岗读 JD 和生成招呼语分别控制，切换模式会提示外发数据、可能费用及 BOSS 开关。 |
+| 首次招呼与跟进 | 可保存随机、组合和 AI 方案，核对收件人和回执。新增已有会话批量跟进、从未回复筛选和发送前复核。 |
+| 频率和去重 | 移除原版的本地每日投递与消息额度，保留每日统计、平台限制和原有投递间隔。加强同一招聘者跨岗位去重，回执不明时不补发。 |
+| Agent 逐岗决策 | 在原有 16 个 MCP 工具上新增 `boss_auto_start`、`boss_auto_decide`、`boss_auto_stop`，共 19 个。 |
+
+### 推荐用法与实测经验
+
+- **岗位名称明确**　先用本地规则。想海投就只填方向、类型和必要条件，避免无意间开启额外限制。
+- **一个岗位有多种叫法**　用「AI 只提关键词」，核对别称后按本地规则投递。手动填写也可以。提取结果只用于匹配，需要扩展 BOSS 搜索时另加搜索词。
+- **校招或职责写在正文**　用「AI 逐岗读 JD」。想进一步定制开场白，再选 AI 招呼语并准备本地简历。切换选项不会联系招聘者或调用模型。
+- **需要自定义招呼**　建议先用一条短模板。模板会将 `{岗位}` 替换成 BOSS 完整职位标题，包括括号、届别等文字。标题太长时可以直接写「这个岗位」。模板替换和筛选关键词提取互相独立。
+
+**2026 年 12 月 26 日实投记录**　每组核实了 30 次首次沟通。运行用时按各段任务的实际运行时间相加，含中断总用时按首次启动到最后结束计算。数据来自当时的本机任务和会话核对记录，按秒取整。
+
+| 范围与方式 | 招呼语 | 运行用时 | 含中断总用时 | 中断次数 |
+| --- | --- | --- | --- | --- |
+| 杭州 Java 后端 · 本地规则 | 平台默认 | 8 分 04 秒 | 8 分 04 秒 | 0 次 |
+| 全国 Java 校招 · 本地规则 | 随机模板 | 10 分 56 秒 | 14 分 29 秒 | 3 次 |
+| 全国 Java 校招 · AI 逐岗读 JD | 随机模板 | 35 分 30 秒 | 45 分 04 秒 | 4 次 |
+
+两组全国校招实际命中「Java 校招」「Java 应届生」的岗位分布和执行顺序不同，AI 组共调用 139 次 JD 判断。实投耗时包含搜索、页面核验、筛选、等待和沟通。30 次沟通只代表已核实的操作结果，不代表岗位全部符合，也无法推断 HR 回复率。
+
+**相同 137 岗只读回放**　保留 AI 组当时对 137 个去重岗位的判断，用当时的本地规则回放同一批资料。按「实际做 Java 开发且有全职校招机会」复核。回放没有再次联系 HR。
+
+| 筛选方式 | 选中 | 确认符合 | 不符合 | 待核实 | 确认符合占比 |
+| --- | --- | --- | --- | --- | --- |
+| 本地规则回放 | 26 | 25 | 1 | 0 | 25 / 26 · 96.2% |
+| AI 当时的判断 | 30 | 28 | 0 | 2 | 28 / 30 · 93.3% |
+
+占比为确认符合数除以选中数，待核实计入分母。AI 多找到了 3 个正文中写明接受应届生的岗位。本地规则误选了一个接受 Java 转岗的 PHP 岗。样本只覆盖 AI 组读过的岗位，不能代表全站准确率。另一次「Java 秋招」只读搜索返回 274 条，规则仅选中 2 个去重岗位，样本太少，未纳入上表。详见管理台的 [实测数据](http://127.0.0.1:3721/#guide/results)。
+
+### Web 管理台基础操作
+
 
 - **岗位筛选**　输入岗位方向和城市后按回车，可添加多个。招聘类型多选时，符合任意一项即可。修改条件会立即重筛当前批次，只有点击「保存偏好」才会写入 `preferences.json`。
 - **月薪范围**　以 K 为单位，12 表示每月 12,000 元。默认按起薪筛选，含最低值、不含最高值。在「更多筛选」切换到「区间有交集」后，10–15K 也能匹配最低 12K，交集含端点。面议保留。
@@ -40,16 +89,27 @@ npm run web
 ### 任务中心 · 后台海投
 
 1. 在专用浏览器登录 BOSS，打开 [任务中心](http://127.0.0.1:3721/#tasks)。填写工作城市和搜索关键词，多个值用逗号分隔。也可以点击「带入筛选条件」，然后单独修改任务。比如城市填「杭州，上海」，关键词填「Java 后端，Java 开发」，会按顺序搜索 4 组。
-2. 按需选择招聘类型、月薪和招呼语。「更多筛选」可以单独设置岗位方向、起薪或区间交集、经验上限、活跃时间及排除词。默认使用本地规则，根据标题、标签和经验字段判断方向与招聘类型。没有选择招聘类型时接受所有类型，选择校招时也接受春招和秋招。投递前重新读取 JD 并核对岗位、公司、招聘者及筛选条件。
+2. 工作城市也可直接填「全国」。在「AI 使用方式」中选择预设，也可分别设置「关键词提取」「AI 阅读 JD 判断方向和招聘类型」「首次招呼语」。本地规则检查标题、标签和经验字段，招聘类型选「校招」时也接受春招和秋招。「更多筛选」可设置工资匹配方式、经验上限、活跃时间及排除词。无论是否用 AI，投递前均会核对当前岗位、公司和招聘者。
 3. 「每组搜索页数」留空会自动翻页，遇到末页、空页或重复页切换到下一组。「本次投递数量」按发起沟通的尝试次数计算，跳过的岗位不计入。留空则运行到全部搜索结束、手动停止或平台叫停。投递间隔随机 8～15 秒，无本地每日上限。
 4. 点击「核对并启动」查看范围和招呼语。**点击「确认启动海投」后，会在已确认的范围内自动搜索并联系真实招聘者，无需逐批确认。** 只发起首次沟通，不发送简历附件。平台默认模式不追加文案。随机模板、组合发送和 AI 招呼语要求 BOSS 自动招呼已关闭。任务中的选择不会覆盖全局招呼语设置。
 5. 关闭管理台网页后，任务仍由本机 Node.js 服务执行。请保持电脑、服务和专用浏览器运行。在任务中心查看统计和最近 100 条记录，或点击「暂停」「继续投递」「停止」。暂停时已开始的沟通可能完成。停止后可以「复用条件」新建任务。
 
 任务进度保存在本机数据目录的 `tasks/`。重启服务后需手动确认继续，登录会话和相关配置必须与原任务一致。任务会跳过已处理的岗位和已联系的招聘者。遇到 BOSS 沟通上限、验证、登录变化或无法核实结果时停止。结果不明的岗位保留「待核实」，程序不会自动补发。同一数据目录同时只运行一个海投任务，其他需要操作专用浏览器的功能请在暂停后使用。
 
-**AI 可选。** 配置服务端环境变量 `DEEPSEEK_API_KEY` 后，可单独启用 AI 判断或 AI 招呼语。AI 判断会将岗位方向、标题、经验字段和去除联系方式后的 JD 片段发送给 DeepSeek，仅判断方向和招聘类型，判断失败会停止。AI 招呼语还会发送本地简历片段，生成失败时使用备用模板。外部调用可能产生费用。使用本地规则和平台默认或模板招呼语无需密钥。
+#### 选择 AI 参与的环节
 
-任务中心和一键海投都会跳过无法核实实际雇主的匿名代招岗位，在执行记录中注明原因，继续处理下一岗。跳过时不会联系招聘者，也不计入投递尝试次数。若岗位、招聘者或具名公司的信息不一致，仍会停止并提示核对。
+| 快捷模式 | 关键词提取 | 岗位判断 | 首次招呼语 |
+| --- | --- | --- | --- |
+| 不用 AI | 程序 | 本地规则 | 平台默认、随机模板或组合 |
+| AI 只提关键词 | 点击后一次 | 本地规则 | 平台默认、随机模板或组合 |
+| AI 逐岗读 JD | 程序 | DeepSeek | 平台默认、随机模板或组合 |
+| 全程 AI | 点击后一次 | DeepSeek | DeepSeek 生成 |
+
+输入「校招外卖员」时，程序会把岗位方向填为「外卖员」，招聘类型填为「校招」。选择「AI 只提关键词」后，点击「用 DeepSeek 提取一次」，可获得「外卖员、配送骑手」等方向建议。两种方式都保留原搜索词，多个岗位方向命中任意一个即可。提取后可直接编辑，手选的招聘类型优先。也可选择「手动填写」跳过提取。更改搜索词后，需重新提取或切换方式。
+
+AI 功能使用服务进程的 `DEEPSEEK_API_KEY`，可能产生费用。每次点击 AI 提取只发送搜索词，不读取简历或 JD。结果随任务保存在本机，预览、翻页、继续和复用不会重新提取。提取失败不自动重试。逐岗判断发送岗位方向、标题、经验和过滤联系方式后的 JD 片段，判断失败会停止。生成招呼语会发送职位标题、JD 和简历片段，生成失败使用备用模板。仅提取关键词且关闭其他 AI 功能时，实际投递不调用模型。
+
+任务中心和一键海投会跳过仅支持网申、匿名代招、详情页缺少公司信息或同一岗位标题变动的记录。跳过原因写入执行记录，不占用投递次数。岗位链接、招聘者、薪资或具名公司核验冲突仍会停止。发送招呼语时统一核对岗位、招聘者和公司信息，公司名称长短不影响投递。首聊弹窗回执延迟时，程序会用约一分钟只读复查，不会再次点击发送。单条消息还可通过同一招聘者和岗位的最新发出消息交叉核实。仍无法确认时停止并保留待核实标记。
 
 ### 一键海投
 
@@ -90,16 +150,7 @@ npm run web
 
 如需独立生成，可在启动进程的环境中配置 `DEEPSEEK_API_KEY`，再在 AI 模式选择 DeepSeek API。可用 `BOSS_JOB_DEEPSEEK_MODEL` 指定模型。只有主动点击「生成预览」或使用该来源授权实投时，才会将简历片段、职位名称和 JD 片段发给外部服务，可能产生费用。常规预演不调用外部模型。请先检查简历中的隐私信息。
 
-## 核心特性
-
-- **多宿主开箱即用**：一套零依赖核心，同时提供 **Skill**、**MCP Server（19 个工具）** 和 **CLI**，支持 Claude Code、Cursor、Codex、DSH 与任意 MCP 客户端。
-- **零第三方依赖 & Chrome/Edge 通吃**：纯 Node.js ESM（≥ 20），不装 Playwright / Puppeteer，不依赖额外大模型 API Key。
-- **中国特色求职诊断 + 行情统计**：内置城市产业带对照、国央企/考公渠道分流、招聘黑话避坑表，配合 `market` / `marketSummary` 用实时数据帮用户拍板。
-- **简历感知打分 + 单文件交互式 HTML 报告**：离线打开 `report.html` 即可筛选、排序、展开 JD、一键复制定制开场白并标记「已投/忽略」；支持 `--only-new` 每日增量去重。
-- **安全可控的自动打招呼（`apply` / `boss_apply_*`）**：默认只读预演，传 `--confirm` / `confirm: true` 才执行；自动跳过本地已投和页面显示「继续沟通」的岗位，投递随机间隔 8～15 秒，遇安全验证或平台上限立刻停止。
-- **带“人工接管闸门”的 AI 陪聊（`chat` / `boss_chat_*`）**：读取收件箱后自动把 HR 消息分成「常规寒暄 / 索要简历 / 需人工接管」三类；**凡涉及约面试、谈薪资、要微信/电话、确认单休外包或不合适，代码层自动拦截发消息，绝不替你乱拍板**。
-
-## 海投筛选
+### 本仓库的海投筛选与只读回测
 
 本地 Skill 默认按海投处理筛岗请求。可以直接说「帮我筛杭州 Java 后端，实习、校招、社招都看，只回测」。仅按方向、指定的招聘类型和明确限制筛选。除非你要求，否则院校、年限、届别、英语、出差、外包和简历分数都不拦截。只指定搜索城市时按列表城市筛选。可以另行限定实际常驻地。
 
@@ -114,22 +165,63 @@ node src/cli.mjs apply --input ./tmp/preview/report.json --limit 30 --json
 
 `eval.json` 以岗位 ID 为键。每项含 `matchedDirections`、`jobTypes`、`shouldApply` 和 `reason`。按需加 `--job-types 实习,校招`。海投中的 `experienceMonths` 只记候选人经历，用户明确限制岗位要求年限时才设置 `maxRequiredMonths`。报告显示全部符合项，预览另列符合数和受本次指定数量影响的暂缓数。回测报告不允许真实执行。
 
-旧清单与未传模式的底层调用沿用原来的精准评分方式。逐岗海投使用同样的授权和安全检查，将下文的最低分与风险否决条件替换为本轮的海投规则。
+旧清单与未传模式的底层调用沿用原来的精准评分方式。逐岗海投使用同样的授权和安全检查，按本轮确认的方向、类型和限制执行。
 
-## 本仓库新增功能 · 逐岗自动沟通
+### 本仓库的 MCP 逐岗自动沟通
 
 让宿主 Agent 对照简历逐条评估完整 JD。你可以先说「用这份 details.json 做预演，4 分起，最多 5 个岗位，只看结果，别联系 HR」。预演不会打开岗位页面、点击按钮或增加投递次数。
 
-1. 将宿主的 MCP 启动命令设为 `node`，唯一参数填本仓库 `src/mcp.mjs` 的绝对路径，加载 [本地 Skill](skills/boss-job/SKILL.md)。下方上游 npm 安装命令不含此改动。AI 判断由宿主提供，单独启动 Node.js 只会等待调用。
+1. 将宿主的 MCP 启动命令设为 `node`，唯一参数填本仓库 `src/mcp.mjs` 的绝对路径，加载 [本地 Skill](skills/boss-job/SKILL.md)。使用仓库内的 MCP 入口，才能调用新增的逐岗工具。AI 判断由宿主提供，单独启动 Node.js 只会等待调用。
 2. 在仓库根目录用 `node src/cli.mjs resume import --file resume.md` 导入你同意用于匹配的简历，核对偏好。用 `boss_detail` 取得含完整 JD 的清单。真实沟通还要先执行 `node src/cli.mjs login` 并扫码登录。
 3. 宿主用 `boss_auto_start` 锁定一份清单、最低分和总上限，默认预演。只有你明确授权本轮直接联系时，宿主才能在开始时传 `confirm: true`。服务端信任宿主传来的授权，无法独立核验你的原话。预演不能中途升级。
 4. 宿主对每条 JD 调用 `boss_auto_decide`。精准模式要求 AI 明确同意、达到分数线、提供理由且风险列表为空。海投沿用本轮方向和招聘类型。通过本地筛选、去重和页面核对后，按清单顺序联系符合条件的岗位。若 `needsGreeting` 为真，宿主可在判断时附带一条 `greeting`。首次沟通使用已保存的招呼语设置，不追加回复或附件。
 
 任务只在同一个 MCP 进程中有效，最长 30 分钟，跨日、达到上限或异常时停止。使用 `boss_auto_stop` 可取消余下任务，已开始的操作可能完成。点击结果不明时会占用一个名额并标为 `pending`，请人工核实，勿重复联系。详见[调用示例与停止条件](skills/boss-job/references/flows/auto-apply.md)。
 
-## 快速安装
+## 命令参考
 
-环境要求：**Node.js ≥ 20** + 本机 **Google Chrome** 或 **Microsoft Edge**。
+下表列出沿用自原版的 CLI 入口，参数与行为按本仓库当前代码说明。通过 `node src/cli.mjs --help` 查看帮助。运行 `node src/cli.mjs web` 可启动本仓库新增的管理台。
+
+| 命令 | 作用 |
+| --- | --- |
+| `doctor` | 自检 Node、Chrome/Edge、端口、数据目录与登录态 |
+| `login [--timeout 5] [--chrome <path>]` | 启动专用浏览器并等待登录（校验 `wt2` cookie 与页面登录态） |
+| `resume [show\|import --file <path>]` | 查看或导入本地简历（`resume.md`）与问答底稿（`qa.json`） |
+| `search --queries "A,B" --cities "城A,城B" [--only-new]` | 多城市 × 多关键词搜索，支持每日增量去重 |
+| `market --input <search.json> [--json]` | 离线统计各方向薪资中位数、经验/学历门槛、在线占比与风险信号 |
+| `filter --input <jobs.json> [--json]` | 按 `preferences.json` 做确定性硬筛 |
+| `detail --input <filtered.json> [--limit 15]` | 批量抓 JD 详情（2.5–4.5s 限速，遇风控自动熔断） |
+| `export --input <details.json> [--evaluation <eval.json>]` | 同时输出 `report.md`、`report.html` 与 `report.json` |
+| `track [--list] [--status applied --ids a,b] [--import <file>]` | 管理本地岗位追踪状态 |
+| `apply --input <report.json> [--limit 10] [--confirm]` | 默认预演待投清单。加 `--confirm` 执行可控打招呼投递 |
+| `chat <inbox\|read\|reply>` | 读取 Boss 收件箱与消息记录，或发送受人工接管保护的回复 |
+| `safety [--min-score 3.5]` | 查看今日统计和投递间隔，可调整最低投递分 |
+| `setup [--host claude\|cursor\|codex\|dsh\|auto]` | 安装 Skill 并输出 MCP 接入配置 |
+| `mcp` | 以 MCP stdio server 运行 |
+
+### 原版的 16 个 MCP 工具
+
+- **环境与登录**：`boss_doctor` · `boss_login`
+- **偏好与简历**：`boss_prefs_get` · `boss_prefs_set` · `boss_resume_get` · `boss_resume_set`
+- **采集与筛选**：`boss_search` · `boss_filter` · `boss_detail`
+- **追踪与报告**：`boss_track` · `boss_export`
+- **可控投递**：`boss_apply_plan` · `boss_apply_run`
+- **HR 沟通辅助**：`boss_chat_inbox` · `boss_chat_thread` · `boss_chat_reply`
+
+### 本仓库新增的 3 个 MCP 工具
+
+- **逐岗自动沟通**：`boss_auto_start` · `boss_auto_decide` · `boss_auto_stop`
+
+## 原版安装参考
+
+以下徽章和安装命令属于上游项目，便于对照原版。安装上游 npm 包会使用其发布版本。要使用本仓库的功能，请按上面的「快速开始」运行源码。
+
+[![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-boss-job.svg)](https://www.npmjs.com/package/dsh-boss-job)
+[![license](https://img.shields.io/npm/l/dsh-boss-job.svg)](LICENSE)
+[![M8ven Live](https://m8ven.ai/badge/mcp/gro83j-dsh-boss-job-k7gna2)](https://m8ven.ai/mcp/gro83j/dsh-boss-job)
+
+环境要求为**Node.js ≥ 20** + 本机 **Google Chrome** 或 **Microsoft Edge**。
 
 ### 1. Claude Code（推荐）
 
@@ -144,7 +236,7 @@ claude mcp add boss-job -- npx -y dsh-boss-job mcp
 npx dsh-boss-job setup --host cursor   # 或 --host codex
 ```
 
-将打印出的 MCP JSON 加入宿主配置：
+将打印出的 MCP JSON 加入宿主配置。
 
 ```json
 {
@@ -177,43 +269,14 @@ npx dsh-boss-job export --input <details.json> --evaluation <eval.json>
 npx dsh-boss-job apply --input <report.json> --limit 10           # 只读预演
 npx dsh-boss-job apply --input <report.json> --limit 10 --confirm # 确认后执行打招呼
 npx dsh-boss-job chat inbox --unread-only                         # 查看未读 HR 与分流提醒
-npx dsh-boss-job safety                                           # 查看今日统计和最低投递分
+npx dsh-boss-job safety                                           # 查看上游安全设置
 ```
-
-## CLI 命令一览
-
-| 命令 | 作用 |
-| --- | --- |
-| `doctor` | 自检 Node、Chrome/Edge、端口、数据目录与登录态 |
-| `login [--timeout 5] [--chrome <path>]` | 启动专用浏览器并等待登录（校验 `wt2` cookie 与页面登录态） |
-| `resume [show\|import --file <path>]` | 查看或导入本地简历（`resume.md`）与问答底稿（`qa.json`） |
-| `search --queries "A,B" --cities "城A,城B" [--only-new]` | 多城市 × 多关键词搜索，支持每日增量去重 |
-| `market --input <search.json> [--json]` | 离线统计各方向薪资中位数、经验/学历门槛、在线占比与风险信号 |
-| `filter --input <jobs.json> [--json]` | 按 `preferences.json` 做确定性硬筛 |
-| `detail --input <filtered.json> [--limit 15]` | 批量抓 JD 详情（2.5–4.5s 限速，遇风控自动熔断） |
-| `export --input <details.json> [--evaluation <eval.json>]` | 同时输出 `report.md`、`report.html` 与 `report.json` |
-| `track [--list] [--status applied --ids a,b] [--import <file>]` | 管理本地岗位追踪状态 |
-| `apply --input <report.json> [--limit 10] [--confirm]` | 默认预演待投清单；加 `--confirm` 执行可控打招呼投递 |
-| `chat <inbox\|read\|reply>` | 读取 Boss 收件箱与消息记录，或发送受人工接管保护的回复 |
-| `safety [--min-score 3.5]` | 查看今日统计和投递间隔，可调整最低投递分 |
-| `setup [--host claude\|cursor\|codex\|dsh\|auto]` | 安装 Skill 并输出 MCP 接入配置 |
-| `mcp` | 以 MCP stdio server 运行 |
-
-## MCP 工具（19 个）
-
-- **环境与登录**：`boss_doctor` · `boss_login`
-- **偏好与简历**：`boss_prefs_get` · `boss_prefs_set` · `boss_resume_get` · `boss_resume_set`
-- **采集与筛选**：`boss_search` · `boss_filter` · `boss_detail`
-- **追踪与报告**：`boss_track` · `boss_export`
-- **可控投递**：`boss_apply_plan` · `boss_apply_run`
-- **逐岗自动沟通**：`boss_auto_start` · `boss_auto_decide` · `boss_auto_stop`
-- **HR 沟通辅助**：`boss_chat_inbox` · `boss_chat_thread` · `boss_chat_reply`
 
 ## 数据隐私、风控边界与免责声明
 
-- **本地存储与模型处理**：项目默认将数据保存在 `~/.dsh-boss-job/`（可通过 `BOSS_JOB_HOME` 覆盖）。宿主调用工具读取简历、JD 或聊天记录时，内容可能被送到宿主使用的云端模型。请按需脱敏。
-- **默认安全只读，写操作显式可控**：打招呼与发消息默认只做预演，必须由使用者显式确认执行。投递间隔为随机 8～15 秒，组合招呼和 HR 跟进各自使用已保存的间隔。触发安全验证时停止，敏感议题转人工处理。
-- **合规提醒**：本项目仅供个人求职辅助使用，请遵守 Boss 直聘用户协议，合理控制频率；因高频或违规自动化操作产生的账号风控风险由使用者自行承担。
+- **本地存储与模型处理**　项目默认将数据保存在 `~/.dsh-boss-job/`（可通过 `BOSS_JOB_HOME` 覆盖）。宿主调用工具读取简历、JD 或聊天记录时，内容可能被送到宿主使用的云端模型。请按需脱敏。
+- **执行确认**　打招呼与发消息默认只做预演，必须由使用者显式确认执行。投递间隔为随机 8～15 秒，组合招呼和 HR 跟进各自使用已保存的间隔。触发安全验证时停止，敏感议题转人工处理。
+- **合规提醒**　本项目仅供个人求职辅助使用，请遵守 Boss 直聘用户协议，合理控制频率。因高频或违规自动化操作产生的账号风控风险由使用者自行承担。
 
 ## 开发与贡献
 

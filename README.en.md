@@ -3,47 +3,50 @@
 > **Project origin**　[cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent) is a fork of [boss-job-agent](https://github.com/gro83j/boss-job-agent), originally created by **大肥鱼 ([gro83j](https://github.com/gro83j))**.
 >
 > This fork started from upstream [v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) at commit [`b621a04`](https://github.com/gro83j/boss-job-agent/commit/b621a04bf141a1d2fe64590a455ac0e9c832654a). It retains the original commit history, copyright notice, and [MIT license](LICENSE).
->
-> The badges and `npx dsh-boss-job` commands below refer to the upstream project. To run this fork, use `node src/cli.mjs --help` from the repository root.
 
-[![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-boss-job.svg)](https://www.npmjs.com/package/dsh-boss-job)
-[![license](https://img.shields.io/npm/l/dsh-boss-job.svg)](LICENSE)
-[![M8ven Live](https://m8ven.ai/badge/mcp/gro83j-dsh-boss-job-k7gna2)](https://m8ven.ai/mcp/gro83j/dsh-boss-job)
+[中文文档](README.md) · [Upstream changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-> [中文文档](README.md) · [CHANGELOG](CHANGELOG.md) · The npm package & DSH bundle identifier remains `dsh-boss-job` for seamless backwards compatibility.
+## Run this fork
 
-An end-to-end open-source AI job-hunting agent for **Boss直聘 (Boss Zhipin)** — works out of the box with **Claude Code, Cursor, Codex, DSH**, or standalone via CLI.
+Use Node.js 20 or newer and Chrome or Edge. Run the following commands to start the local dashboard. If you already cloned the source, run the last command from the repository root.
+
+```sh
+git clone https://gitee.com/cccrobin/boss-agent.git
+cd boss-agent
+npm run web
+```
+
+Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0.0.1:3721/#tasks). Sign in with the dedicated browser, check your online profile, and preview a single job with local rules and a platform greeting. Confirming the plan contacts real recruiters. The dashboard can run without an AI host.
+
+## Features inherited from boss-job-agent v0.8.1
+
+The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 大肥鱼 (gro83j) provides the CLI, Skill, 16 MCP tools, a dedicated browser session, market analysis, multi-city search, profile and résumé management, filtering, host-assisted scoring, and offline reports. It also provides previewed batch greetings, 8–15 second randomized delays, daily limits, deduplication, chat assistance, and manual review of sensitive topics.
 
 ![boss-job-agent architecture and workflow](assets/workflow.svg)
 
-- **Market-backed career diagnosis (China context)**: 4-persona triage + built-in China job-market knowledge base + live Boss Zhipin market probing (`marketSummary`).
-- **Screening, resume matching & interactive HTML report**: Preference interview + local `resume.md` / `qa.json` → real Chrome/Edge daily incremental collection → hard filters, resume-aware scoring & tailored greetings → offline single-file `report.html`.
-- **Safeguarded auto-greeting & AI-assisted recruiter chat (opt-in)**: Dry-run preview by default; explicit confirmation required; random delays of 8–15 seconds between applications, deduplication, CAPTCHA circuit breaker, and **code-enforced human handoff** for interview scheduling, salary negotiation, personal contact sharing, and rejections.
+## Changes in cccrobin/boss-agent
 
-## Broad matching
+This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
 
-The local Skill defaults to broad matching for screening. The host reads each full job description and labels the job direction and recruiting types. Only the requested direction, specified types and explicit preferences determine eligibility. Scores, résumé tenure and job caveats do not veto a match. The report lists every match. The preview shows separate counts for eligible and deferred postings.
+### Choosing an AI mode
 
-Pass `matching: { mode: "broad", directions: ["Java 后端"], jobTypes: [] }` to the filter, export and per-job start tools. An empty type list accepts all types. See the [classification example](skills/boss-job/references/flows/broad.md). Use `simulationOnly: true` on export or CLI `--simulation-only` for a preview-only report. Older calls without a policy retain the scored workflow. Both modes keep the same authorization, quota and duplicate checks.
+Start with local rules for clear titles. Choose **AI 只提关键词** to suggest equivalent titles once. Only the search terms go to DeepSeek when you request extraction. Edit the suggestions before running. The original BOSS query stays intact. Reusing the result or paging through jobs does not repeat extraction.
 
-## Per-job contact in this fork
+Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.
 
-Configure the host to launch `node` with the absolute path to this checkout’s `src/mcp.mjs` as its only argument. Load the [local Skill](skills/boss-job/SKILL.md). The upstream npm commands below omit this feature. The host agent evaluates each full job description against the résumé. The Node.js process waits for tool calls.
+### Observations from December 26, 2026
 
-1. Import an approved résumé with `node src/cli.mjs resume import --file resume.md`, review preferences and collect full descriptions with `boss_detail`. Live contact requires a signed-in browser via `node src/cli.mjs login`.
-2. Start with a preview, e.g. “Preview details.json with a minimum score of 4/5 and a limit of five jobs. Do not contact anyone.” The host calls `boss_auto_start` with a fixed list, threshold and limit. The server relies on the host to set `confirm: true` only with explicit permission for that run. A preview cannot become a live run.
-3. The host calls `boss_auto_decide` for each job in order. Live contact requires an affirmative decision and successful matching, local and page checks. When `needsGreeting` is true, supply a single resume-based `greeting`. No follow-up messages or attachments are sent.
+Each run below ended with 30 verified first contacts. Active time adds the individual tasks. Elapsed time includes investigation and recovery between them.
 
-Use `npm run web` and open [Greeting settings](http://127.0.0.1:3721/#greetings) to choose the platform default, one template per job, an ordered sequence, or an AI draft with a template fallback. Saving and previewing do not contact recruiters. The optional DeepSeek provider sends excerpts of your resume and the JD to an external service for explicit generation or authorized live contact. The default Agent setting needs no extra API key.
+| Search and method | Greeting | Active | Elapsed | Interruptions |
+| --- | --- | --- | --- | --- |
+| Hangzhou Java backend, local | Platform | 8 min 04 s | 8 min 04 s | 0 |
+| Nationwide Java campus, local | Template | 10 min 56 s | 14 min 29 s | 3 |
+| Nationwide Java campus, AI review | Template | 35 min 30 s | 45 min 04 s | 4 |
 
-In sequence mode, select two or three distinct templates and reorder them with the arrows. Each is sent separately to the same identified recruiter. The minimum wait after each receipt is 5 seconds by default, adjustable from 3 to 60 seconds. Replies, changed settings, mismatched conversations and uncertain delivery stop the sequence without retries. The run counts as one initial contact. Dry runs include the ordered `greetingMessages` and `intervalSeconds`.
+Search order and the mix of results differed between runs. A separate, read-only replay used the same 137 unique postings reviewed by the AI. Local rules selected 26, with 25 verified matches and one mismatch. AI selected 30, with 28 verified matches and two unresolved. This sample cannot establish accuracy across the platform or recruiter response rates. See [test details](http://127.0.0.1:3721/#guide/results).
 
-Custom greetings require the BOSS automatic greeting switch to be verifiably off and an empty first-contact editor for the same job. All application paths record the attempt before clicking and skip previously attempted jobs and identifiable recruiters. Uncertain results remain pending and are never retried automatically.
-
-The run expires after 30 minutes, at local midnight, or when the MCP process exits. Use `boss_auto_stop` to cancel remaining work. An action in progress may finish. An uncertain click consumes one slot, stops the run and leaves a `pending` status for manual review. See the [tool examples](skills/boss-job/references/flows/auto-apply.md).
-
-## Run a background search and application task
+### Run a background search and application task
 
 Run `npm run web`, sign in with the dedicated browser and open the [task center](http://127.0.0.1:3721/#tasks). Enter comma-separated cities and keywords, or import the dashboard filters. Each city and keyword pair forms a search group. Choose the hiring types, salary range, greeting mode and any explicit exclusions. Local matching uses the title, tags and experience fields. The worker rechecks the live posting and recruiter before contacting anyone.
 
@@ -55,13 +58,13 @@ Progress is saved in `tasks/` under the local data directory. After a service re
 
 AI is optional. With `DEEPSEEK_API_KEY` on the server, job classification sends the requested directions, job title, experience field and a filtered JD excerpt to DeepSeek. Classification errors stop the task. AI greetings also use an excerpt of your local résumé and fall back to a saved template if generation fails. External requests may incur charges.
 
-## Apply from the local dashboard
+### Apply from the local dashboard
 
 Run `npm run web`, sign in with the dedicated browser and open **岗位筛选**. Use **更多筛选** to search one to three pages per city and keyword, optionally showing only previously unseen jobs. Select jobs across pages, or leave the selection empty to use all matching rows in their current order. Click **一键海投** to preview the recipients, greeting mode, skipped jobs and send interval. No AI score is required.
 
 Leave the count blank to use all eligible jobs in the preview or enter a smaller number. Click **确认投递** to initiate real first contacts. The dashboard waits a random 8–15 seconds between jobs and stops on a platform limit or security prompt. Daily totals are for reporting only. The queue expires after 30 minutes of inactivity or at local midnight. The app never attaches a résumé. Simulations cannot start a live run. Keep the page open and use the progress panel to pause, resume or stop. Reloading does not resume delivery automatically. An uncertain attempt is left pending for manual review.
 
-## Follow up with recruiters
+### Follow up with recruiters
 
 Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Sync up to 50 recent conversations. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation with `DEEPSEEK_API_KEY` shares only the role, company and city with DeepSeek.
 
@@ -69,7 +72,53 @@ The “未回复” tab shows conversations where you sent the most recent messa
 
 By default, follow up after 24 hours without a reply. Set the wait to zero to see recent conversations. Review the exact recipients and messages before confirming. The panel sends one message at a time, with pause and stop controls, a configurable interval of 3–60 seconds (default 10) and no local daily cap. Each send checks the account, thread, previous messages and any existing draft. An uncertain receipt stops the run without automatic retries. Only saving the plan changes the local defaults.
 
-## Quick Start
+### Greeting settings
+
+Use `npm run web` and open [Greeting settings](http://127.0.0.1:3721/#greetings) to choose the platform default, one template per job, an ordered sequence, or an AI draft with a template fallback. Saving and previewing do not contact recruiters. The optional DeepSeek provider sends excerpts of your resume and the JD to an external service for explicit generation or authorized live contact. The default Agent setting needs no extra API key.
+
+In sequence mode, select two or three distinct templates and reorder them with the arrows. Each is sent separately to the same identified recruiter. The minimum wait after each receipt is 5 seconds by default, adjustable from 3 to 60 seconds. Replies, changed settings, mismatched conversations and uncertain delivery stop the sequence without retries. The run counts as one initial contact. Dry runs include the ordered `greetingMessages` and `intervalSeconds`.
+
+Custom greetings require the BOSS automatic greeting switch to be verifiably off and an empty first-contact editor for the same job. All application paths record the attempt before clicking and skip previously attempted jobs and identifiable recruiters. Uncertain results remain pending and are never retried automatically.
+
+### Broad matching
+
+The local Skill defaults to broad matching for screening. The host reads each full job description and labels the job direction and recruiting types. Only the requested direction, specified types and explicit preferences determine eligibility. Scores, résumé tenure and job caveats do not veto a match. The report lists every match. The preview shows separate counts for eligible and deferred postings.
+
+Pass `matching: { mode: "broad", directions: ["Java 后端"], jobTypes: [] }` to the filter, export and per-job start tools. An empty type list accepts all types. See the [classification example](skills/boss-job/references/flows/broad.md). Use `simulationOnly: true` on export or CLI `--simulation-only` for a preview-only report. Older calls without a policy retain the scored workflow. Both modes keep the same authorization and duplicate checks.
+
+### Per-job contact in this fork
+
+Configure the host to launch `node` with the absolute path to this checkout’s `src/mcp.mjs` as its only argument. Load the [local Skill](skills/boss-job/SKILL.md). The upstream npm commands below omit this feature. The host agent evaluates each full job description against the résumé. The Node.js process waits for tool calls.
+
+1. Import an approved résumé with `node src/cli.mjs resume import --file resume.md`, review preferences and collect full descriptions with `boss_detail`. Live contact requires a signed-in browser via `node src/cli.mjs login`.
+2. Start with a preview, e.g. “Preview details.json with a minimum score of 4/5 and a limit of five jobs. Do not contact anyone.” The host calls `boss_auto_start` with a fixed list, threshold and limit. The server relies on the host to set `confirm: true` only with explicit permission for that run. A preview cannot become a live run.
+3. The host calls `boss_auto_decide` for each job in order. Live contact requires an affirmative decision and successful matching, local and page checks. When `needsGreeting` is true, supply a single resume-based `greeting`. No follow-up messages or attachments are sent.
+
+The run expires after 30 minutes, at local midnight, or when the MCP process exits. Use `boss_auto_stop` to cancel remaining work. An action in progress may finish. An uncertain click consumes one slot, stops the run and leaves a `pending` status for manual review. See the [tool examples](skills/boss-job/references/flows/auto-apply.md).
+
+## Tool reference
+
+### The 16 original MCP tools
+
+- **Environment & Auth**: `boss_doctor` · `boss_login`
+- **Preferences & Resume**: `boss_prefs_get` · `boss_prefs_set` · `boss_resume_get` · `boss_resume_set`
+- **Collection & Filtering**: `boss_search` · `boss_filter` · `boss_detail`
+- **Tracking & Reports**: `boss_track` · `boss_export`
+- **Safeguarded Apply**: `boss_apply_plan` · `boss_apply_run`
+- **Recruiter Chat Assist**: `boss_chat_inbox` · `boss_chat_thread` · `boss_chat_reply`
+
+### Three tools added in this fork
+
+- **Per-job Contact**: `boss_auto_start` · `boss_auto_decide` · `boss_auto_stop`
+
+## Upstream installation reference
+
+The badges and commands below refer to the upstream npm package and plugin. Use the source checkout for this fork's features.
+
+[![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-boss-job.svg)](https://www.npmjs.com/package/dsh-boss-job)
+[![license](https://img.shields.io/npm/l/dsh-boss-job.svg)](LICENSE)
+[![M8ven Live](https://m8ven.ai/badge/mcp/gro83j-dsh-boss-job-k7gna2)](https://m8ven.ai/mcp/gro83j/dsh-boss-job)
 
 Requires **Node.js ≥ 20** and **Google Chrome** or **Microsoft Edge**.
 
@@ -85,7 +134,7 @@ npx dsh-boss-job setup --host cursor   # or --host codex
 dsh plugin --profile desktop add dsh-boss-job
 ```
 
-Standalone CLI:
+You can also use the original CLI on its own.
 
 ```bash
 npx dsh-boss-job doctor
@@ -101,16 +150,6 @@ npx dsh-boss-job apply --input <report.json> --limit 10 --confirm # confirmed gr
 npx dsh-boss-job chat inbox --unread-only
 npx dsh-boss-job safety
 ```
-
-## MCP Tools (19)
-
-- **Environment & Auth**: `boss_doctor` · `boss_login`
-- **Preferences & Resume**: `boss_prefs_get` · `boss_prefs_set` · `boss_resume_get` · `boss_resume_set`
-- **Collection & Filtering**: `boss_search` · `boss_filter` · `boss_detail`
-- **Tracking & Reports**: `boss_track` · `boss_export`
-- **Safeguarded Apply**: `boss_apply_plan` · `boss_apply_run`
-- **Per-job Contact**: `boss_auto_start` · `boss_auto_decide` · `boss_auto_stop`
-- **Recruiter Chat Assist**: `boss_chat_inbox` · `boss_chat_thread` · `boss_chat_reply`
 
 ## Privacy, Safety & Compliance
 

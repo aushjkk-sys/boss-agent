@@ -2,6 +2,7 @@ import { icon, hydrate } from './icons.js';
 import { createGreetingPanel } from './greetings.js';
 import { createFollowupPanel } from './followups.js';
 import { createApplicationPanel } from './applications.js';
+import { createTaskPanel } from './tasks.js';
 
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -9,8 +10,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;'
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const date = time => new Date(time).toLocaleDateString('zh-CN');
-const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进' };
-let greetingPanel, followupPanel, applicationPanel;
+const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进' };
+let greetingPanel, followupPanel, applicationPanel, taskPanel;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
@@ -439,10 +440,11 @@ async function navigate(view, batchId) {
   clearTimeout(timer);
   revision++;
   alertUser();
+  if (state.view === 'tasks' && view !== 'tasks') taskPanel.leave();
   if (state.view === 'followups' && view !== 'followups') followupPanel.leave();
   if (state.view === 'jobs' && view !== 'jobs') applicationPanel.leave();
   state.view = view;
-  if (['greetings','followups'].includes(view)) window.history.replaceState(null, '', '#' + view);
+  if (['greetings','followups','tasks'].includes(view)) window.history.replaceState(null, '', '#' + view);
   else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
   resetPage();
   const jobs = view === 'jobs';
@@ -465,11 +467,14 @@ async function navigate(view, batchId) {
   $('resume').hidden = view !== 'resume';
   $('greetings').hidden = $('greetActions').hidden = view !== 'greetings';
   $('followups').hidden = $('followActions').hidden = view !== 'followups';
+  $('tasks').hidden = view !== 'tasks';
+  $('taskActions').hidden = true;
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
   if (view === 'greetings') await greetingPanel.open(batchId);
   if (view === 'followups') await followupPanel.open();
+  if (view === 'tasks') await taskPanel.open();
   if (view === 'resume') {
     if (state.savedResume === null) {
       $('resumeText').disabled = true;
@@ -540,6 +545,8 @@ function wireTags(field) {
 function wire() {
   applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
     state, source, prefs, keyOf, navigate, updateUsage, refresh:() => preview(true) });
+  taskPanel = createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
+    state, prefs, updateUsage, split, fmt });
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog });
   followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view));
@@ -558,6 +565,7 @@ function wire() {
   click('help', () => modal('使用帮助',
     '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
     '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合可查 1～3 页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
+    '<h3>任务中心</h3><p>选择城市和关键词，核对条件后可让本机服务自动翻页、去重和投递。关掉管理台网页仍会执行。请保持服务和专用浏览器运行，在任务中心暂停或停止。服务重启后需手动继续。</p>' +
     '<h3>一键海投</h3><p>在符合条件的岗位中勾选，或不勾选以使用全部结果。点击「一键海投」预览名单，数量留空则处理全部可投岗位。确认后各岗位间随机等待 8～15 秒，遇到 BOSS 限制时停止。切换页面会暂停后续岗位。待核实的沟通不会自动补发。</p>' +
     '<h3>HR 跟进</h3><p>同步最近的会话，按未回复时长筛选，勾选后预览。只有点击确认发送才会联系名单里的 HR。离开跟进页会暂停后续消息，已经发出的消息无法撤回。</p>' +
     '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
@@ -647,8 +655,9 @@ async function init() {
   updateUsage(data.usage);
   populate(data.prefs);
   wire();
+  if (data.taskActive && location.hash !== '#tasks') taskPanel.refresh().catch(onError);
   refreshConnection().catch(onError);
-  await navigate(['#greetings','#followups'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
+  await navigate(['#greetings','#followups','#tasks'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
   if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
 }
 init().catch(onError);

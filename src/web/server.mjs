@@ -15,6 +15,8 @@ import { createTaskCenter } from './task-center.mjs';
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/tasks.js', ['tasks.js', 'text/javascript']],
+  ['/tasks.css', ['tasks.css', 'text/css']],
   ['/applications.js', ['applications.js', 'text/javascript']],
   ['/applications.css', ['applications.css', 'text/css']],
   ['/greetings.js', ['greetings.js', 'text/javascript']],

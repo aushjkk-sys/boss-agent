@@ -1,0 +1,22 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { taskProgress } from '../src/web/tasks.js';
+import { startWeb } from '../src/web/server.mjs';
+
+test('投递数量达标时进度满格，搜索提前结束时按实际完成的搜索组显示', () => {
+  const task = { config:{ limit:1 }, total:1, completed:0, counts:{ attempted:1 } };
+  assert.deepEqual(taskProgress(task),{ value:1,max:1,text:'已尝试 1 / 1 次',detail:'第 1 / 1 组' });
+  const exhausted = { ...task,config:{ limit:10 },completed:1 };
+  assert.deepEqual(taskProgress(exhausted),{ value:1,max:1,text:'已完成 1 / 1 组',detail:'已尝试 1 次' });
+  assert.equal(taskProgress({ ...task,config:{ limit:null },total:4,completed:2 }).text,'已完成 2 / 4 组');
+});
+
+test('管理台提供任务中心表单、导航和所需的本地资源', async t => {
+  const server = await startWeb({ port:0, handlers:{} });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const html = await (await fetch(base)).text();
+  assert.match(html,/id="taskForm"/);
+  assert.match(html,/data-view="tasks"/);
+  for (const file of ['tasks.js','tasks.css']) assert.equal((await fetch(base+'/'+file)).status,200);
+});

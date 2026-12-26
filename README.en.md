@@ -43,6 +43,18 @@ Custom greetings require the BOSS automatic greeting switch to be verifiably off
 
 The run expires after 30 minutes, at local midnight, or when the MCP process exits. Use `boss_auto_stop` to cancel remaining work. An action in progress may finish. An uncertain click consumes one slot, stops the run and leaves a `pending` status for manual review. See the [tool examples](skills/boss-job/references/flows/auto-apply.md).
 
+## Run a background search and application task
+
+Run `npm run web`, sign in with the dedicated browser and open the [task center](http://127.0.0.1:3721/#tasks). Enter comma-separated cities and keywords, or import the dashboard filters. Each city and keyword pair forms a search group. Choose the hiring types, salary range, greeting mode and any explicit exclusions. Local matching uses the title, tags and experience fields. The worker rechecks the live posting and recruiter before contacting anyone.
+
+Leave the page count blank to turn pages until the last, empty or repeated page of each group. The optional application limit counts attempts. Skips do not consume it. With both fields blank, the worker goes through all groups until completion, a manual stop or a platform restriction. It waits 8–15 seconds between applications and has no local daily cap.
+
+Click **核对并启动** to review the search scope and greeting settings. **确认启动海投** authorizes real first contacts for future matches in that scope. No résumé attachments are sent. Custom greetings require the platform's automatic greeting to be off. Keep Node.js and the dedicated browser running. You can close the dashboard, reopen it to view the latest 100 events, pause, resume or stop. A contact already in progress may finish when paused.
+
+Progress is saved in `tasks/` under the local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or uncertain result stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
+
+AI is optional. With `DEEPSEEK_API_KEY` on the server, job classification sends the requested directions, job title, experience field and a filtered JD excerpt to DeepSeek. Classification errors stop the task. AI greetings also use an excerpt of your local résumé and fall back to a saved template if generation fails. External requests may incur charges.
+
 ## Apply from the local dashboard
 
 Run `npm run web`, sign in with the dedicated browser and open **岗位筛选**. Use **更多筛选** to search one to three pages per city and keyword, optionally showing only previously unseen jobs. Select jobs across pages, or leave the selection empty to use all matching rows in their current order. Click **一键海投** to preview the recipients, greeting mode, skipped jobs and send interval. No AI score is required.

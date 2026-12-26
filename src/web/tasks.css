@@ -1,0 +1,98 @@
+.tc-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(296px,31%); align-items:start; gap:20px }
+.tc-main,.tc-side,.tc-box { min-width:0 }
+.tc-box { padding:22px 24px }
+.tc-side { display:grid; gap:18px }
+.tc-side .tc-box { padding:18px 20px }
+.tc-row,.tc-heading,.tc-controls,#taskTypes,.tc-option label,.tc-footnote,.tc-total { display:flex; align-items:center; gap:10px }
+.tc-row { justify-content:space-between }
+.tc-head { padding-bottom:18px; border-bottom:1px solid var(--line); flex-wrap:wrap; gap:14px }
+.tc-heading { flex:1; min-width:0 }
+.tc-heading h2,.tc-current span,.tc-log-item div,.tc-list dd { overflow-wrap:anywhere }
+.tc-controls { gap:8px; flex-wrap:wrap }
+.tc-controls .btn { height:35px; padding:0 12px }
+.tc-link,.tc-scope>.tc-row i { color:var(--teal); font-weight:500 }
+.tc-link:hover { color:var(--teal-deep); text-decoration:underline }
+.tc-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:17px 22px; margin:18px 0 20px }
+.tc-fields .field { gap:7px }
+.tc-fields input { width:100% }
+.tc-fields .num input { width:35px; flex:1 }
+.tc-fields .salary-range { gap:9px }
+.tc-fields .select-box { padding-right:34px }
+.tc-full { grid-column:1/-1 }
+#tasks small,.tc-option p,.tc-footer>span,.tc-footnote,.tc-list dt,.tc-current,.tc-templates { color:var(--muted); font-size:13px; font-weight:400 }
+.tc-fields small { margin-left:4px }
+#taskTypes { flex-wrap:wrap; gap:8px }
+#taskTypes button { font-size:14px; background:#f3f6f8; border:1px solid transparent; border-radius:7px; color:#54657a; padding:5px 15px }
+#taskTypes button:hover { border-color:#beebe4 }
+#taskTypes button[aria-pressed=true] { font-weight:600; color:var(--teal-deep); background:var(--mint); border-color:#a8e3d5 }
+#taskAdvanced { padding:13px 0; border-block:1px solid var(--line) }
+#taskAdvanced summary { cursor:pointer; font-size:14px; font-weight:500; color:#415568 }
+#taskAdvanced .tc-fields { margin-bottom:5px }
+#taskExtraCount { font-size:13px; color:var(--teal); padding-left:6px }
+.tc-option { margin:17px 0 21px }
+.tc-option label { font-size:14px; font-weight:500; width:fit-content; cursor:pointer }
+.tc-option p { padding-left:26px; margin-top:5px }
+.tc-option input { width:16px; height:16px; accent-color:var(--teal); flex-shrink:0 }
+.tc-footer { padding-top:18px; border-top:1px solid var(--line); flex-wrap:wrap }
+.tc-footer .btn { min-width:146px }
+.tc-total { margin:15px 0 12px; background:linear-gradient(108deg,#e7f8f3,#f1faf9); color:var(--teal-deep); padding:12px 15px; border-radius:9px; gap:6px; font-size:14px; flex-wrap:wrap }
+.tc-total strong { font:650 26px/1.3 "Segoe UI",sans-serif; letter-spacing:-.6px }
+.tc-total span { margin-left:auto; font-size:13px; color:#47837e }
+.tc-list { margin:0; display:grid; gap:11px; font-size:14px }
+.tc-list>div { display:flex; align-items:baseline; justify-content:space-between; gap:12px }
+.tc-list dt { flex-shrink:0 }
+.tc-list dd { text-align:right; margin:0; color:#34485a }
+.tc-footnote { align-items:flex-start; border-top:1px solid var(--line); padding-top:14px; margin-top:16px; line-height:1.65 }
+.tc-footnote svg { color:var(--teal); margin-top:2px }
+.tc-templates { padding-left:20px; margin:8px 0 }
+#taskHistory { max-height:420px; overflow:auto; padding-top:7px }
+#taskHistory button { display:grid; grid-template-columns:minmax(0,1fr); justify-items:stretch; text-align:left; width:100%; gap:4px; padding:12px 9px; border-radius:8px; border-top:1px solid var(--line) }
+#taskHistory button[aria-pressed=true],#taskHistory button:hover { background:#f1faf8; border-color:transparent }
+#taskHistory button b { font-weight:500; text-overflow:ellipsis; overflow:hidden }
+.tc-empty { padding:18px 0 11px; text-align:center; color:#536478; font-size:14px }
+.tc-empty svg { margin:0 auto 9px; color:#8fabae }
+.tc-empty small { display:block; margin-top:3px }
+.tc-badge { white-space:nowrap; flex-shrink:0; background:#eef2f6; color:#59697d; border-radius:6px; font-size:12px; padding:3px 8px }
+.tc-badge[data-status=running],.tc-badge[data-status=done] { color:var(--teal-deep); background:#def6ee }
+.tc-badge[data-status=paused],.tc-badge[data-status=pausing] { color:#9c681e; background:#fff2d6 }
+.tc-stats { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin:23px 0 }
+.tc-stats div { display:grid; gap:4px; padding:0 15px; border-right:1px solid var(--line) }
+.tc-stats div:first-child { padding-left:0 }
+.tc-stats div:last-child { border:0 }
+.tc-stats span { color:var(--muted); font-size:13px }
+.tc-stats strong { font:600 26px/1.35 "Segoe UI",sans-serif }
+.tc-stats div:nth-child(2) strong { color:var(--teal) }
+#taskProgress { border:1px solid #dbeeea; border-radius:10px; padding:16px; font-size:14px; background:#f4fbf9 }
+#taskProgress progress { width:100%; height:7px; margin:12px 0; overflow:hidden; border:none; display:block; border-radius:7px; accent-color:var(--teal) }
+#taskProgress progress::-webkit-progress-bar { background:#d7ebe6 }
+#taskProgress progress::-webkit-progress-value { background:var(--teal) }
+#taskProgress .tc-row { flex-wrap:wrap }
+.tc-log-head { margin:24px 0 7px }
+#taskLog { max-height:510px; overflow:auto }
+.tc-log-item { display:grid; grid-template-columns:72px 1fr; padding:12px 0; line-height:1.55; gap:14px; border-top:1px solid var(--line); font-size:14px }
+.tc-log-item small { display:block; margin-top:2px }
+.tc-log-item time { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums }
+#taskLog [data-kind=ok] small { color:var(--teal) }
+#taskLog [data-kind=warn] small { color:#aa5a27 }
+#taskActive { color:#5fe3ca }
+@media(max-width:1200px) {
+  .tc-layout { gap:15px; grid-template-columns:minmax(0,1fr) 275px }
+  .tc-box,.tc-side .tc-box { padding:18px }
+  .tc-fields { gap:15px }
+  .tc-stats div { padding:0 6px }
+}
+@media(max-width:890px) {
+  .tc-layout { grid-template-columns:1fr }
+  .tc-side { grid-template-columns:1fr 1fr; align-items:start }
+}
+@media(max-width:620px) {
+  .tc-fields,.tc-side { grid-template-columns:1fr }
+  .tc-controls { width:100% }
+  #taskTypes button { padding:5px 10px }
+  .tc-box,.tc-side .tc-box { padding:16px }
+  .tc-footer .btn { width:100% }
+  .tc-stats { grid-template-columns:repeat(3,1fr); gap:12px 6px }
+  .tc-stats div { padding:0; border:0 }
+  .tc-stats strong { font-size:22px }
+  .tc-log-item { grid-template-columns:58px 1fr; gap:8px }
+}

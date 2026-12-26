@@ -24,20 +24,50 @@ export function programKeywords(terms) {
   return { directions:uniqueTerms(directions), jobTypes:[...types] };
 }
 
-// Keep the model response separate from the editable selection. Saved tasks
-// contain the final words only, so their original sources are unknown.
-export function createDirectionDraft(terms, directions, reused = false) {
+// A shorter term already covers the same term with a title appended. Only
+// process model suggestions here, never manual edits or saved selections.
+const extraTitle = /^(?:(?:开发|研发)?工程师|开发|研发|专员|助理|专家|方向|engineer|developer)(?:岗位?)?$|^岗位?$/i;
+export function defaultDirections(originals, suggestions) {
+  const aliases = programKeywords(suggestions).directions;
+  const originalKeys = new Set(originals.map(key));
+  const bases = [...originalKeys,...aliases.map(key)];
+  const keepTitle = originals.length && originals.every(word => /(?:工程师|engineer)(?:岗位?)?$/i.test(key(word)));
+  const keepDevelopment = originals.length && originals.every(word => /开发|研发/.test(word));
+  const title = keepDevelopment ? /工程师(?:岗位?)?$|\s+engineer$/i : /(?:开发|研发)?\s*工程师(?:岗位?)?$|\s+engineer$/i;
+  const short = [];
+  for (const word of aliases) {
+    const term = key(word);
+    if (originalKeys.has(term) || extraTitle.test(term)) continue;
+    if (bases.some(base => term.startsWith(base) && extraTitle.test(term.slice(base.length)))) continue;
+    // Keep intact role names such as 产品经理 and 设计师. Don't strip user-entered titles.
+    const alias = keepTitle ? word : word.replace(title,'').trim();
+    if (alias && !extraTitle.test(key(alias))) short.push(alias);
+  }
+  return uniqueTerms([...originals,...short]).slice(0,60);
+}
+
+// An already running dashboard can serve the new UI with its old, model-only
+// response. Never reapply defaults to a saved selection.
+export function createDirectionDraft(terms, directions, reused = false, modelDirections) {
   const originals = programKeywords(terms).directions;
   const originalKeys = new Set(originals.map(key));
-  const initial = uniqueTerms(directions).map(word => ({
-    word, source:reused ? 'saved' : originalKeys.has(key(word)) ? 'original' : 'ai',
-  }));
+  const raw = modelDirections ?? directions;
+  const modelKeys = new Set(raw.map(key));
+  const defaults = reused || modelDirections ? uniqueTerms(directions) : defaultDirections(originals,raw);
+  const initial = defaults.map(word => {
+    const term = key(word);
+    const source = originalKeys.has(term) ? 'original' : modelKeys.has(term) ? 'ai' : 'shortened';
+    return { word, source:reused ? 'saved' : source };
+  });
   let items = initial;
   return {
     reused,
+    modelDirections:reused ? null : [...raw],
     get label() {
       if (reused) return this.changed ? '复用后手动修改' : '复用已保存的词';
-      return this.changed ? 'AI 提取后手动修改' : 'AI 提取原样使用';
+      if (this.changed) return 'AI 提取后手动修改';
+      if (!originals.length) return 'AI 建议';
+      return initial.some(item => item.source !== 'original') ? '原词 + AI 扩词' : '仅原词';
     },
     get items() { return items; },
     get directions() { return items.map(item => item.word); },

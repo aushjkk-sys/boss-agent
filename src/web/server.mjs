@@ -105,7 +105,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         check(!extracting, '正在提取关键词，请稍候');
         extracting = true;
         try {
-          return keywordSuggestions(await extractKeywords(keywords, env));
+          return keywordSuggestions(await extractKeywords(keywords, env), keywords);
         } catch (err) {
           failure('ai.keywords',err);
           if (err instanceof InputError || err instanceof GreetingError) throw err;

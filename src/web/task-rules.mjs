@@ -4,7 +4,7 @@ import { loadGreetingSettings, validateGreetingSettings, settingsVersion } from 
 import { loadResume } from '../core/resume.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
-import { programKeywords, uniqueTerms } from './task-keywords.js';
+import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
 
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
@@ -14,13 +14,17 @@ function unique(list, key = normalize) {
   return list.filter(s => !seen.has(key(s)) && seen.add(key(s)));
 }
 
-export function keywordSuggestions(data) {
+export function keywordSuggestions(data, search) {
   check(Array.isArray(data?.directions) && Array.isArray(data?.jobTypes), '提取结果格式异常，请重新提取或手动填写');
   check(data.directions.every(s => typeof s === 'string' && !/[,，、;；\r\n<>{}\u0000-\u001f]|https?:|www\.|@|1[3-9]\d{9}/i.test(s)),
     '提取结果含无效词语，请重新提取或手动填写');
-  const { directions, jobTypes } = validatePrefs({ directions:data.directions, jobTypes:data.jobTypes });
+  const model = validatePrefs({ directions:data.directions, jobTypes:data.jobTypes });
+  const original = search && programKeywords(search);
+  const directions = original ? defaultDirections(original.directions, model.directions) : uniqueTerms(model.directions);
   check(directions.length, '未提取到岗位方向，请补充具体岗位或改为手动填写');
-  return { directions:uniqueTerms(directions), jobTypes };
+  const jobTypes = model.jobTypes.length ? model.jobTypes : original?.jobTypes ?? [];
+  const changed = original && (data.directions.length !== directions.length || directions.some((word,i) => word !== data.directions[i]));
+  return { directions, jobTypes, ...(changed ? { modelDirections:[...data.directions] } : {}) };
 }
 
 export function taskConfig(input) {

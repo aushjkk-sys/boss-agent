@@ -114,12 +114,17 @@ function inChat(target, phase, parts, text) {
   const root = one(document, '.chat-conversation');
   if (!root) return { status: 'missing' };
   const current = () => {
-    const header = root.querySelector('.base-info')?.children;
+    const info = root.querySelector('.base-info');
+    const header = info?.children;
+    // Compact headers omit the company. In that layout the unique selected
+    // sidebar row still has all three fields, and the message id must match.
+    const full = value(header?.[1]) === target.company && value(header?.[3]) === target.bossTitle;
+    const compact = header?.length === 2 && header[0].classList?.contains('name-content') &&
+      header[1].classList?.contains('base-title') && value(header[1]) === target.bossTitle;
     const title = value(root.querySelector('.position-name'));
     return onPage() && root.isConnected && one(document, '.chat-conversation') === root &&
-      one(document, '.user-list .friend-content.selected') === friend &&
-      value(header?.[0]) === target.bossName && value(header?.[1]) === target.company &&
-      value(header?.[3]) === target.bossTitle && (!target.title || title === target.title);
+      one(document, '.user-list .friend-content.selected') === friend && matching()[0] === friend &&
+      value(header?.[0]) === target.bossName && (full || compact) && (!target.title || title === target.title);
   };
   // BOSS sometimes appends its own comparison card after a greeting. It is
   // marked item-friend but is not a chat message in the inbox. Keep all other

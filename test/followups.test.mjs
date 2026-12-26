@@ -223,6 +223,17 @@ test('实测页面回归：只忽略已知 PK 卡，按钮未启用不点击，�
   assert.equal(phase('inspect').status, 'changed');
   log[1] = row('card', '', '你与该职位竞争者PK情况');
   assert.equal(phase('inspect').status, 'ready');
+  const full = info.children;
+  const compact = [item.bossName,item.bossTitle].map((s,i) => ({innerText:s,
+    classList:{contains:k => k === ['name-content','base-title'][i]}}));
+  root.querySelector = sel => sel === '.base-info' ? {children:compact} : null;
+  assert.equal(phase('inspect').status,'ready');
+  info.children = [full[0], label('另一家公司'), ...full.slice(2)];
+  assert.equal(phase('inspect').status,'missing');
+  info.children = full;
+  compact[1].innerText = '另一职务';
+  assert.equal(phase('inspect').status,'missing');
+  root.querySelector = sel => sel === '.base-info' ? info : null;
   editor.textContent = '用户自己写的草稿';
   assert.equal(phase('stage').status, 'draft');
   assert.equal(editor.textContent, '用户自己写的草稿');

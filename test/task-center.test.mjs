@@ -286,6 +286,47 @@ test('预览只授权搜索条件，不能注入岗位或扩大数量，单次�
   await assert.rejects(f.center.start({ token:wrong.token,confirm:true }),/账号/);
 });
 
+test('按公司去重为可选项，跳过未投岗位不占用公司，跨页和继续时仍按同一名称去重', async t => {
+  const f=fixture(t,{
+    search:async ({page:n})=>n===1 ? page([raw('skip',{company:'AB'}),raw('first',{company:'AB'})],true) :
+      page([raw('same',{company:'ａ Ｂ'}),raw('other',{company:'AB科技'}),raw('extra',{company:'新版'})]),
+    detail:async (_,job)=>job.id==='skip' ? null : {...job,jd:'Java 服务开发'},
+  });
+  await assert.rejects(f.start({onePerCompany:'false'}),/公司去重/);
+  const {id}=await f.start({limit:2,onePerCompany:true});
+  await f.step(); await f.step(); await f.step();
+  assert.deepEqual(f.sent.map(s=>s.id),['first']);
+  await f.center.control({id,action:'pause'});
+  await f.center.control({id,action:'resume',confirm:true});
+  const task=await f.drain();
+  assert.equal(task.config.onePerCompany,true);
+  assert.equal(task.counts.duplicates,1);
+  assert.equal(task.counts.filtered,1);
+  assert.equal(task.counts.sent,2);
+  assert.deepEqual(f.sent.map(s=>s.id),['first','other']);
+  assert.equal((await f.center.preview(task.config)).config.onePerCompany,true);
+  const normal=fixture(t);
+  await normal.start({limit:2});
+  assert.equal((await normal.drain()).counts.sent,2);
+});
+
+test('开启公司去重时，首岗待核实期间不再联系该公司其他招聘者',async t=>{
+  const calls=[];
+  const f=fixture(t,{contact:async (job,opts)=>{
+    calls.push(job.id);
+    opts.reserve();
+    throw Error(PAUSE_REASON);
+  }});
+  const {id}=await f.start({onePerCompany:true,limit:3});
+  await f.drain();
+  await f.center.control({id,action:'resume',confirm:true});
+  const task=await f.drain();
+  assert.deepEqual(calls,['a']);
+  assert.equal(task.counts.pending,1);
+  assert.equal(task.counts.sent,0);
+  assert.match(task.reason,/已确认 0 \/ 3 家/);
+});
+
 test('仅使用明确筛选项，任务跳过失效、回测、未知身份、方向或城市不匹配的岗位', () => {
   const config = taskConfig({ ...params,prefs:{ ...params.prefs, jobTypes:['校招'], salary:{floor:10000}, excludeTitles:['测试'] } });
   const match = patch => !filterCard(taskCard(raw('a',{ title:'Java 开发（秋招）', ...patch })),config,{ city:'杭州' });

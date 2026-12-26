@@ -29,7 +29,7 @@ export function taskProgress(task) {
   const limit = task.config.limit;
   if (limit) {
     const value = task.counts.sent;
-    return { value, max:limit, text:'已确认沟通 ' + value + ' / ' + limit + ' 个',
+    return { value, max:limit, text:'已确认沟通 ' + value + ' / ' + limit + (task.config.onePerCompany ? ' 家' : ' 个'),
       detail:'已尝试 ' + task.counts.attempted + ' 次 · 第 ' + Math.min(task.completed + 1,task.total) + ' / ' + task.total + ' 组' };
   }
   return { value:task.completed, max:task.total, text:'已完成 ' + task.completed + ' / ' + task.total + ' 组',
@@ -218,6 +218,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     lastLocalGreeting = config.mode === 'ai' ? 'template' : $('taskMode').value;
     set('taskPages',config.pages);
     set('taskLimit',config.limit);
+    $('taskOnePerCompany').checked = !!config.onePerCompany;
     for (const [id,key] of Object.entries(extras)) set(id,keywords(p[key]));
     const explicit = p.directions?.length && keywords(p.directions) !== keywords(terms);
     set('taskKeywordSource',config.keywordSource || (explicit || config.name ? 'manual' : 'local'));
@@ -239,7 +240,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
     if (!p.directions.length && source() === 'manual') p.directions = terms;
     return { name:$('taskName').value.trim() || (auto + ' 海投').slice(0,60), prefs:p, mode:$('taskMode').value,
-      keywordSource:source(), limit:number('taskLimit'), pages:number('taskPages'), ai:$('taskAi').checked };
+      keywordSource:source(), limit:number('taskLimit'), pages:number('taskPages'), ai:$('taskAi').checked,
+      onePerCompany:$('taskOnePerCompany').checked };
   }
   function fromPreferences() {
     const { mode, provider, modelAvailable } = data.defaults;
@@ -262,7 +264,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('岗位方向',keywords(p.directions) || (config.keywordSource === 'ai' && needsExtraction() ? '待提取' : '待填写')) +
       value('招聘类型',keywords(p.jobTypes) || '不限') + value('薪资范围',salary) +
       value('每组页数',config.pages ? config.pages + ' 页' : '自动翻到末页') +
-      value('投递数量',config.limit ? '确认沟通 ' + config.limit + ' 个' : '不限') +
+      value('投递数量',config.limit ? '确认沟通 ' + config.limit + (config.onePerCompany ? ' 家' : ' 个') : '不限') +
+      (config.onePerCompany ? value('公司去重','本次每家公司只投一个岗位') : '') +
       value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'DeepSeek + 本地条件' : '本地规则') +
       value('图片简历',withPicture ? '招呼确认后发一张' : '不发送') +
       (p.maxRequiredMonths != null ? value('经验上限',p.maxRequiredMonths + ' 个月') : '') +
@@ -316,7 +319,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     }
     setHtml('taskControls',controls);
     const c = task.counts;
-    setHtml('taskStats',[['已搜索',c.scanned],['已沟通',c.sent],['已筛除',c.filtered],['去重跳过',c.duplicates],['待核实',c.pending]]
+    setHtml('taskStats',[['已搜索',c.scanned],[task.config.onePerCompany ? '已沟通公司' : '已沟通',c.sent],['已筛除',c.filtered],['去重跳过',c.duplicates],['待核实',c.pending]]
       .map(([key,v]) => '<div><span>' + key + '</span><strong>' + v + '</strong></div>').join(''));
     const delay = Math.ceil(task.delayMs / 1000);
     const text = task.reason || (task.state === 'pausing' ? '正在暂停，等待当前操作结束' :
@@ -346,7 +349,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     setHtml('taskHistory', data.items.map(t => '<button data-id="' + esc(t.id) + '" aria-pressed="' +
       (!editing && t.id === data.task?.id) + '"><span class="tc-row"><b>' + esc(t.name) +
       '</b><span class="tc-badge" data-status="' + esc(t.state) + '">' + titles[t.state] +
-      '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + ' 个</small></button>').join('') ||
+      '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>').join('') ||
       '<div class="tc-empty">' + icon('history',22) + '<p>还没有任务记录</p><small>启动后可在这里查看进度、复用条件</small></div>');
     if (data.damaged) alertUser('有 ' + data.damaged + ' 份任务记录无法读取，请核实本机任务文件。');
     if (data.defaults.settingsError) alertUser(data.defaults.settingsError);

@@ -9,6 +9,7 @@ import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
 export const cityKey = city => normalize(city).replace(/市$/, '');
+export const companyKey = normalize;
 function unique(list, key = normalize) {
   const seen = new Set();
   return list.filter(s => !seen.has(key(s)) && seen.add(key(s)));
@@ -49,9 +50,10 @@ export function taskConfig(input) {
   }
   check(['platform','template','sequence','ai'].includes(input.mode), '请选择招呼语模式');
   check(input.ai == null || typeof input.ai === 'boolean', '请检查 AI 判断选项');
+  check(input.onePerCompany == null || typeof input.onePerCompany === 'boolean', '请检查公司去重选项');
   const picture = imageId(input.imageId);
   return { name, prefs, mode:input.mode, keywordSource, ai:input.ai === true, limit:input.limit ?? null,
-    pages:input.pages ?? null, ...(picture ? {imageId:picture} : {}) };
+    pages:input.pages ?? null, ...(input.onePerCompany ? {onePerCompany:true} : {}), ...(picture ? {imageId:picture} : {}) };
 }
 
 export function settingsFor(config, env) {

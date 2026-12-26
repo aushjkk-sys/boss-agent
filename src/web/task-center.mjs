@@ -13,7 +13,7 @@ import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
 import { imageId } from '../core/resume-image.mjs';
 import { InputError } from './workspace.mjs';
 import { connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
-import { check, cityKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, allowDecision } from './task-rules.mjs';
+import { check, cityKey, companyKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, allowDecision } from './task-rules.mjs';
 import { activeState, createTaskStore, publicTask } from './task-store.mjs';
 
 const normalTimer = (fn, ms) => {
@@ -220,7 +220,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       task.group++;
       task.signatures = [];
       if (task.group >= totalGroups(task.config)) {
-        finish(task, 'done', limit ? '所有搜索组已完成，符合条件的新岗位不足，已确认 ' + sent + ' / ' + limit + ' 个' : '所有搜索组已完成');
+        const unit = task.config.onePerCompany ? ' 家' : ' 个';
+        finish(task, 'done', limit ? '所有搜索组已完成，符合条件的新岗位不足，已确认 ' + sent + ' / ' + limit + unit : '所有搜索组已完成');
         return;
       }
       task.page = 1;
@@ -301,6 +302,16 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         return;
       }
     }
+    // A filtered listing must not lock out other openings at that employer.
+    // Reserve only at first contact and persist across pages and resumes.
+    const company = config.onePerCompany ? companyKey(card.company) : '';
+    if (company && task.companies?.includes(company)) {
+      task.counts.duplicates++;
+      record('apply.dedup','skip',{reason:'本任务已尝试联系同一公司'});
+      log(task,now,label(card),'本任务已尝试联系同一公司','skip');
+      task.queue.shift();
+      return;
+    }
     const readSettings = () => settingsFor(config, env).settings;
     const result = planSelectedJobs({ jobs:[card], settings:readSettings(), env, now:now() });
     if (!result.selected.length) {
@@ -347,6 +358,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
             verify(task);
             options.reserve();
             task.pending = true;
+            if (company) (task.companies ??= []).push(company);
             task.counts.attempted++;
             task.counts.pending = (task.priorPending || 0) + 1;
             task.phase = '确认沟通结果';

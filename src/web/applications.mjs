@@ -194,6 +194,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
           verifyScope();
           contactRecruiterKey(job, env);
           return contact(job, { ...options,
+            onSkip:why => { excluded = why; },
             prepareJob:(cdp, card) => readApplicationDetail(cdp, card, run.prefs, evalJs, why => { excluded = why; }),
             reserve() {
               options.reserve();

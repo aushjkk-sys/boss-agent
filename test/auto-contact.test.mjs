@@ -57,6 +57,20 @@ function page(overrides = {}) {
   return { events, options, fields, context, run: () => contactJob(job, options) };
 }
 
+test('只有核对通过的网申页可跳过，未知按钮、登录失效和验证仍会停止', async () => {
+  const base = { found:false,onlineOnly:true,hasJd:true,href };
+  const notes = [];
+  for (const patch of [{},{href:href.replace('~A','~B')},{body:'请先登录'},{body:'请完成验证'},
+    {body:'今日沟通人数已达上限'},{hasJd:false},{onlineOnly:false}]) {
+    const p = page({ options:{ inspect:async()=>({...base,...patch}),onSkip:why=>notes.push(why) } });
+    if (Object.keys(patch).length) await assert.rejects(p.run());
+    else assert.equal(await p.run(),'filtered');
+    assert.deepEqual(p.events,['navigate','close']);
+  }
+  assert.equal(notes.length,1);
+  assert.match(notes[0],/立即网申/);
+});
+
 test('开启、未知和探测出错均在点击之前停止，默认模式不探测也不补发', async () => {
   for (const probe of [async () => 'on', async () => 'unknown', async () => { throw Error('检测失败'); }]) {
     const p = page({ options: { greeting: '您好，想了解这个岗位。', probe } });

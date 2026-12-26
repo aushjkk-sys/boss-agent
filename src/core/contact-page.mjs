@@ -21,6 +21,10 @@ export const INSPECT_STARTCHAT_EXPR = `(function () {
     ...${PAGE_RISK_EXPR},
     hasJd: Boolean(document.querySelector('.job-sec-text')),
     found: Boolean(visible),
+    onlineOnly: !btns.length && !document.querySelector('.header-login-btn') &&
+      [...document.querySelectorAll('a.btn-online-apply')].some(el =>
+        el.offsetWidth > 0 && el.offsetHeight > 0 && getComputedStyle(el).visibility === 'visible' &&
+        el.innerText.trim() === '立即网申'),
     label: visible ? (visible.innerText || '').trim() : '',
     isFriend: visible ? String(visible.getAttribute('data-isfriend') || '') : '',
     dataUrl: visible ? String(visible.getAttribute('data-url') || '') : '',
@@ -41,7 +45,7 @@ export async function defaultInspectDetail(cdp, timeoutMs = 14000, expectedUrl) 
       last = await evalJs(cdp, INSPECT_STARTCHAT_EXPR, { timeoutMs: 5000 });
       const risk = detectRiskState(last);
       if (risk.risk) return last;
-      if (last.found && last.hasJd && (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
+      if ((last.found || last.onlineOnly) && last.hasJd && (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
     } catch {
       // navigation in flight
     }

@@ -81,7 +81,7 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
 // Both batch and incremental runs use this single, guarded initial-contact path.
 export async function contactJob(job, { env, reserve, identity, connect = openSession, getIdentity = sessionIdentity,
   inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep, greeting = '', resolveGreeting, probe, session: existing,
-  sequence, verifySettings = () => {}, prepareJob } = {}) {
+  sequence, verifySettings = () => {}, prepareJob, onSkip } = {}) {
   if (sequence) {
     validateSequence(sequence.messages, sequence.intervalSeconds);
     if (resolveGreeting || greeting !== sequence.messages[0]) throw new Error('组合发送的首条文案不一致');
@@ -97,6 +97,10 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (nav?.errorText) throw new Error('岗位页面导航失败');
     const state = await inspect(cdp, 14000, url);
     checkRisk(state);
+    if (onSkip && state?.onlineOnly && !state.found && state.hasJd && sameJob(state.href, url)) {
+      onSkip('仅支持立即网申，无法在 BOSS 发起沟通');
+      return 'filtered';
+    }
     if (!state?.found || !state.hasJd || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
     if (isContacted(state)) return 'already_greeted';
     if (state.label !== '立即沟通') throw new Error('沟通按钮状态异常');

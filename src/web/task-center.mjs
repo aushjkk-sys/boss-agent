@@ -269,6 +269,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         verify(task);
         contactRecruiterKey(job, env);
         return contact(job, { ...options,
+          onSkip:why => { excluded = why; },
           prepareJob:async (cdp, source) => {
             const live = await detail(cdp, source, config.prefs, undefined, why => { excluded = why; });
             verify(task);

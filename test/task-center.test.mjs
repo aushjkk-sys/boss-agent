@@ -405,7 +405,7 @@ test('模拟浏览器贯通搜索、跳过匿名代招、实时 JD 过滤、点�
     const ret = value => ({ result:{ value } });
     if (expr === PAGE_RISK_EXPR) return ret({href:url,body:''});
     if (expr.includes('joblist.json')) return ret({code:0,hasMore:false,list:apiJobs});
-    if (expr.includes('header-login-btn') && !expr.includes('btn.click()')) return ret(false);
+    if (expr === "!!document.querySelector('.header-login-btn')") return ret(false);
     const id = new URL(url).pathname.match(/\/(\w+)\.html$/)[1];
     if (expr === INSPECT_STARTCHAT_EXPR) return ret({href:url,hasJd:true,found:true,
       label:clicked || id==='c' ? '继续沟通' : '立即沟通',body:''});

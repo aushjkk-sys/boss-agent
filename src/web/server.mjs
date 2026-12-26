@@ -4,7 +4,9 @@ import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
-  validateGreetingSettings, prepareGreeting, settingsVersion } from '../core/greetings.mjs';
+  validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords } from '../core/greetings.mjs';
+import { check, keywordSuggestions } from './task-rules.mjs';
+import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
@@ -16,6 +18,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/tasks.js', ['tasks.js', 'text/javascript']],
+  ['/task-keywords.js', ['task-keywords.js', 'text/javascript']],
   ['/tasks.css', ['tasks.css', 'text/css']],
   ['/applications.js', ['applications.js', 'text/javascript']],
   ['/applications.css', ['applications.css', 'text/css']],
@@ -54,12 +57,14 @@ function browserError(error) {
 }
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
-  probe = readPlatformGreeting, generate, followupOptions, applicationOptions, taskOptions } = {}) {
+  probe = readPlatformGreeting, generate, extractKeywords = generateTaskKeywords,
+  followupOptions, applicationOptions, taskOptions } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
   const followups = createFollowups({ ...followupOptions, env });
   let busy = false;
   let generating = false;
+  let extracting = false;
   const tasks = createTaskCenter({ generate, ...taskOptions, env, port:() => server.address()?.port,
     available:() => !busy && !applications.status().activeRunId && !followups.config().activeRunId });
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
@@ -76,6 +81,21 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');
     switch (route) {
       case '/api/tasks/list': return tasks.list(data);
+      case '/api/tasks/extract': {
+        const keywords = uniqueTerms(validatePrefs({ keywords:data.keywords }).keywords);
+        check(keywords.length, '请先填写搜索关键词');
+        if (data.source === 'local') return keywordSuggestions(programKeywords(keywords));
+        check(data.source === 'ai' && data.confirmRemote === true, '请明确选择使用 AI 提取关键词');
+        check(env.DEEPSEEK_API_KEY?.trim(), 'AI 提取需要在本地服务配置 DEEPSEEK_API_KEY');
+        check(!extracting, '正在提取关键词，请稍候');
+        extracting = true;
+        try {
+          return keywordSuggestions(await extractKeywords(keywords, env));
+        } catch (err) {
+          if (err instanceof InputError || err instanceof GreetingError) throw err;
+          throw new InputError('AI 提取失败，未改动筛选条件。请重试或切换到程序提取');
+        } finally { extracting = false; }
+      }
       case '/api/tasks/preview': return tasks.preview(data);
       case '/api/tasks/start': return tasks.start(data);
       case '/api/tasks/control': return tasks.control(data);

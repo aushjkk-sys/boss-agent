@@ -3,6 +3,7 @@ import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
 import { loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { loadResume } from '../core/resume.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
+import { programKeywords, uniqueTerms } from './task-keywords.js';
 
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
@@ -12,12 +13,29 @@ function unique(list, key = normalize) {
   return list.filter(s => !seen.has(key(s)) && seen.add(key(s)));
 }
 
+export function keywordSuggestions(data) {
+  check(Array.isArray(data?.directions) && Array.isArray(data?.jobTypes), '提取结果格式异常，请重新提取或手动填写');
+  check(data.directions.every(s => typeof s === 'string' && !/[,，、;；\r\n<>{}\u0000-\u001f]|https?:|www\.|@|1[3-9]\d{9}/i.test(s)),
+    '提取结果含无效词语，请重新提取或手动填写');
+  const { directions, jobTypes } = validatePrefs({ directions:data.directions, jobTypes:data.jobTypes });
+  check(directions.length, '未提取到岗位方向，请补充具体岗位或改为手动填写');
+  return { directions:uniqueTerms(directions), jobTypes };
+}
+
 export function taskConfig(input) {
   const name = typeof input?.name === 'string' ? input.name.trim() : '';
   check(name && name.length <= 60 && !/[\r\n]/.test(name), '请填写任务名称，最多 60 个字');
   const prefs = validatePrefs(input.prefs);
+  const keywordSource = input.keywordSource ?? 'manual';
+  check(['manual','local','ai'].includes(keywordSource), '请选择关键词提取方式');
   prefs.directions = unique(prefs.directions);
   prefs.keywords = unique(prefs.keywords.length ? prefs.keywords : prefs.directions);
+  if (keywordSource === 'local' && !prefs.directions.length) {
+    const parsed = keywordSuggestions(programKeywords(prefs.keywords));
+    prefs.directions = parsed.directions;
+    if (!prefs.jobTypes.length && input.prefs.jobTypes == null) prefs.jobTypes = parsed.jobTypes;
+  }
+  if (keywordSource === 'ai') check(prefs.directions.length, '请先提取并核对 AI 关键词');
   if (!prefs.directions.length) prefs.directions = [...prefs.keywords];
   prefs.cities = unique(prefs.cities, cityKey);
   check(prefs.cities.length && prefs.cities.every(cityKey) && prefs.keywords.length, '请填写工作城市和搜索关键词');
@@ -26,7 +44,7 @@ export function taskConfig(input) {
   }
   check(['platform','template','sequence','ai'].includes(input.mode), '请选择招呼语模式');
   check(input.ai == null || typeof input.ai === 'boolean', '请检查 AI 判断选项');
-  return { name, prefs, mode:input.mode, ai:input.ai === true, limit:input.limit ?? null, pages:input.pages ?? null };
+  return { name, prefs, mode:input.mode, keywordSource, ai:input.ai === true, limit:input.limit ?? null, pages:input.pages ?? null };
 }
 
 export function settingsFor(config, env) {

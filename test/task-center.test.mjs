@@ -96,6 +96,30 @@ test('后台连续搜索所有城市和关键词，支持三页以上，重复�
   assert.equal(existsSync(join(f.home,'apply.lock')),false);
 });
 
+test('只用 AI 提词后，预览、翻页、暂停、恢复、复用均沿用本地结果，不依赖密钥或逐岗 AI', async t => {
+  const forbid = () => assert.fail('不应出现运行时模型请求');
+  const f = fixture(t,{ judge:forbid, generate:forbid, resolve:forbid, search:async ({page:p}) =>
+    p === 1 ? page([raw('a',{title:'外卖员',city:'武汉',exp:'在校/应届'}),
+      raw('mismatch',{title:'运营经理',exp:'在校/应届'})],true) :
+      page([raw('b',{title:'配送骑手（秋招）',city:'上海'}),raw('c',{title:'配送骑手',exp:'3-5年'})]) });
+  const config = { keywordSource:'ai',ai:false,mode:'template',prefs:{cities:['全国'],directions:['外卖员','配送骑手'],
+    keywords:['校招外卖员'],jobTypes:['校招']} };
+  const {id} = await f.start(config);
+  await f.step();
+  await f.center.control({id,action:'pause'});
+  await f.center.control({id,action:'resume',confirm:true});
+  const done = await f.drain();
+  assert.equal(done.state,'done');
+  assert.equal(done.counts.sent,2);
+  assert.equal(done.counts.filtered,2);
+  assert.equal(done.config.keywordSource,'ai');
+  assert.deepEqual(f.pages,[['100010000','校招外卖员',1],['100010000','校招外卖员',2]]);
+  assert.deepEqual(f.sent.map(s=>s.id),['a','b']);
+  assert.ok(f.sent.every(s=>s.text));
+  const copied = await f.center.preview(done.config);
+  assert.deepEqual(copied.config,done.config);
+});
+
 test('预览只授权搜索条件，不能注入岗位或扩大数量，单次令牌不重放，按已尝试数停止', async t => {
   const f = fixture(t);
   for (const patch of [{ name:'' }, { prefs:{} }, { limit:0 }, { pages:1.2 }, { mode:'invalid' }, { ai:true }]) {

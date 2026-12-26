@@ -3,6 +3,7 @@ import { readFollowupInbox, FollowupError, FollowupSkip } from './followup-page.
 import { contactRecruiterKey, recruiterKey } from './tracker.mjs';
 import { sendPicture } from './image-delivery.mjs';
 import { ResumeImageError } from './resume-image.mjs';
+import { failure, record } from './diagnostics.mjs';
 
 // The first contact has already been confirmed and recorded. A failed picture
 // must never turn it into a retryable application or an unconfirmed greeting.
@@ -14,6 +15,7 @@ export async function attachAfterContact({ env, job, draft, startedAt, now, iden
     verify();
   };
   try {
+    record('image.afterContact','start');
     guard();
     const key = contactRecruiterKey(job,env);
     if (!key) throw new FollowupSkip('无法核实招聘者，未发送图片');
@@ -42,6 +44,8 @@ export async function attachAfterContact({ env, job, draft, startedAt, now, iden
       onReserve() { reserved = true; }});
     return {status:'sent',reason:'图片简历已确认发送'};
   } catch (err) {
+    if (err instanceof FollowupSkip && !reserved) record('image.skipped','skip',{reason:err.message});
+    else failure('image.afterContact',err,{pending:reserved});
     if (reserved) return {status:'pending',reason:'图片发送结果待核实，请检查原会话，切勿补发'};
     if (err instanceof FollowupSkip) return {status:'skipped',reason:err.message};
     return {status:'failed',reason:err instanceof FollowupError || err instanceof ResumeImageError

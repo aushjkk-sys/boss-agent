@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AsyncResource } from 'node:async_hooks';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { CHAT_URL, INBOX_API_EXPR, conversation } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
@@ -6,6 +7,7 @@ import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
 import { inspectReplyHistory, inspectSavedImage } from './reply-history.mjs';
 import { stageResumeFile } from './resume-image.mjs';
+import { failure, record } from './diagnostics.mjs';
 
 export class FollowupError extends Error {}
 export class FollowupSkip extends FollowupError {}
@@ -35,6 +37,7 @@ export function expectLatest(items, expected, { neverRepliedOnly = false } = {})
 async function checkPage(cdp) {
   const state = await evalJs(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
   const risk = detectRiskState(state || {});
+  if (risk.risk) record('platform.stop','warn',{code:risk.type,reason:risk.reason});
   if (risk.risk) stop(risk.reason);
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
 }
@@ -42,6 +45,7 @@ async function checkPage(cdp) {
 async function readList(cdp, historyFor = false, imageReceipt = null) {
   await checkPage(cdp);
   const result = await evalJs(cdp, INBOX_API_EXPR, { timeoutMs: 10000 });
+  if (result?.code !== 0) record('inbox.response','warn',{code:result?.code,reason:result?.error});
   if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
   const items = [];
   for (const raw of result.list.slice(0, 50)) {
@@ -53,6 +57,7 @@ async function readList(cdp, historyFor = false, imageReceipt = null) {
         self:raw.lastMessageInfo.fromId,source:raw.friendSource,securityId:raw.securityId};
       const query = '(' + inspectSavedImage.toString() + ')(' + JSON.stringify(target) + ')';
       const saved = await evalJs(cdp,query,{timeoutMs:10000});
+      record('image.history',saved === 'saved' ? 'ok' : 'warn',{mid:item.mid,history:saved});
       if (saved === 'blocked') stop('无法读取 BOSS 图片消息历史，已停止核对');
       item.imageSaved = saved === 'saved';
     }
@@ -288,10 +293,50 @@ export async function waitForImageConnection(tab, wait = sleep) {
   let streak = 0;
   for (let i = 0; i < 60; i++) {
     streak = await chatConnected(tab) ? streak + 1 : 0;
-    if (streak >= 11) return;
+    if (streak >= 11) { record('image.connection','ok',{connected:true}); return; }
     await wait(150);
   }
+  record('image.connection','warn',{connected:false});
   stop('BOSS 聊天连接尚未稳定，未选择图片，请在专用浏览器检查连接');
+}
+
+// Passive telemetry for the temporary chat tab only. Don't retain URLs, frames,
+// request bodies or response bodies. A 200 here is never a delivery receipt.
+export async function observeImageTransport(tab) {
+  const uploads = new Set(), sockets = new Set();
+  const off = [];
+  const listen = (event,fn) => off.push(tab.on('Network.'+event,AsyncResource.bind(fn)));
+  const clear = () => { for (const remove of off) remove(); };
+  try {
+    listen('webSocketCreated',({requestId,url}) => {
+      if (new URL(url).hostname === 'ws.zhipin.com') sockets.add(requestId);
+    });
+    listen('webSocketHandshakeResponseReceived',({requestId,response}) => {
+      if (sockets.has(requestId)) record('chat.socket','ok',{transport:'open',statusCode:response.status});
+    });
+    listen('webSocketClosed',({requestId}) => {
+      if (sockets.delete(requestId)) record('chat.socket','info',{transport:'closed',connected:false});
+    });
+    listen('requestWillBeSent',({requestId,request}) => {
+      if (request.method === 'POST' && /upload/i.test(new URL(request.url).pathname)) {
+        uploads.add(requestId);
+        record('image.upload','start');
+      }
+    });
+    listen('responseReceived',({requestId,response}) => {
+      if (uploads.delete(requestId)) record('image.upload',response.status >= 200 && response.status < 300 ? 'ok' : 'warn',
+        {statusCode:response.status});
+    });
+    listen('loadingFailed',({requestId,errorText}) => {
+      if (uploads.delete(requestId)) record('image.upload','warn',{reason:errorText});
+    });
+    await tab.send('Network.enable',{maxPostDataSize:0},{timeoutMs:2000});
+    return clear;
+  } catch (err) {
+    clear();
+    failure('diagnostics.network',err,{warning:true});
+    return () => {};
+  }
 }
 
 // Intercept the native file dialog in this temporary tab only. A matching
@@ -361,13 +406,16 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
     if (identity !== current) stop('登录账号已变化，请重新同步会话');
     expectLatest(await readList(cdp), expected);
     const tab = new CDP();
-    let targetId, clearDraft, picker, stagedFile;
+    let targetId, clearDraft, picker, stagedFile, stopObserving;
     try {
       // Keep the native picker and the page's upload callbacks in an active tab.
       ({ targetId } = await cdp.send('Target.createTarget', { url: CHAT_URL, background: !image }, { timeoutMs: 5000 }));
       const target = (await listTargets(port)).find(t => t.id === targetId);
       await tab.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
+      if (image) stopObserving = await observeImageTransport(tab);
+      record('chat.verify','start',{previousMid:expected.mid});
       await verifyChat(tab, expected, parts);
+      record('chat.verify');
       expectLatest(await readList(tab), expected);
       await verify();
       const run = (phase, picture) => evalJs(tab, chatExpression(expected, phase, parts, text, picture), { timeoutMs: 5500 });
@@ -375,7 +423,9 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if ((await run('image-check',{type:image.type}))?.status !== 'enabled') skip('会话变化或图片入口不可用，未发送图片');
         await waitForImageConnection(tab);
         verifyImage();
+        record('image.picker','start');
         picker = await openImagePicker(tab,expected,image.type);
+        record('image.picker','ok',{result:'native'});
       } else {
         if ((await run('stage'))?.status !== 'staged') skip('无法填入文案，未点击发送');
         clearDraft = () => run('clear');
@@ -400,16 +450,23 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if (armed?.status !== 'armed') skip('发送前会话或图片入口已变化，未发送图片');
         reserve();
         await tab.send('DOM.setFileInputFiles',{backendNodeId:picker.backendNodeId,files:[stagedFile.file]},{timeoutMs:6500});
+        record('image.selected');
       } else {
         reserve();
         clearDraft = null;
         if ((await run('send'))?.status !== 'clicked') stop('未能核实发送动作，请检查原会话');
+        record('followup.clicked');
       }
-      let confirmedDialog = false, historyReads = 0;
+      let confirmedDialog = false, historyReads = 0, lastStatus;
       for (let i = 0; i < (image ? 60 : 9); i++) {
         await sleep(500);
         await checkPage(tab);
         const receipt = await run(image ? 'image-receipt' : 'receipt');
+        if (lastStatus !== receipt?.status) {
+          lastStatus = receipt?.status;
+          record(image ? 'image.receipt' : 'chat.receipt',lastStatus === 'confirmed' ? 'ok' : 'info',
+            {receipt:lastStatus,mid:receipt?.mid});
+        }
         if (image && receipt?.status === 'rejected') stop('选图时聊天状态已变化，已拦截上传，请检查原会话');
         if (image && receipt?.status === 'error') stop('BOSS 显示图片发送异常，请检查原会话，禁止补发');
         if (image && receipt?.status === 'blocked' && !confirmedDialog) {
@@ -425,6 +482,8 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         const proof = image ? {bossId:expected.bossId,mid:receipt.mid} : null;
         const matches = (await readList(tab,false,proof)).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
         const last = matches[0];
+        if (image) record('image.inbox','info',{count:matches.length,mid:last?.mid,history:last?.imageSaved,
+          direction:last?.direction,result:last?.mid === receipt.mid ? 'matched' : 'mismatch'});
         if (matches.length === 1 && sameThread(last, expected) && last.mid === receipt.mid &&
             last.direction === 'outgoing' && (image ? last.imageSaved === true : last.lastMsg === text) && !last.reason) {
           await verify();
@@ -433,8 +492,10 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if (last?.mid !== expected.mid && !(image && last?.mid === receipt.mid && last.imageSaved === false)) break;
         if (image) await sleep(1000);
       }
+      record(image ? 'image.receipt' : 'chat.receipt','warn',{receipt:lastStatus,count:historyReads,reason:'未收到一致的消息回执'});
       stop('未收到一致的消息回执，请在 BOSS 核实，禁止补发');
     } finally {
+      stopObserving?.();
       if (clearDraft) await clearDraft().catch(() => {});
       tab.close();
       if (targetId) await cdp.send('Target.closeTarget', { targetId }, { timeoutMs: 2500 }).catch(() => {});

@@ -12,6 +12,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { evalJs, sleep } from './cdp.mjs';
 import { withApplyLock } from './apply-lock.mjs';
+import { identify, record, failure } from './diagnostics.mjs';
 import { chatsDir, replyLogFile } from './paths.mjs';
 import { classifyMessage, detectRiskState, getDailyUsage, recordReplyUsage, PAGE_RISK_EXPR } from './safety.mjs';
 
@@ -361,8 +362,14 @@ async function sendReply({
     };
   }
 
-  const sendRes = await sendExprImpl(cdp, message);
+  identify({bossName,company,index});
+  record('chat.reply','start',{attempted:true});
+  let sendRes;
+  try { sendRes = await sendExprImpl(cdp, message); }
+  catch (err) { failure('chat.reply',err,{pending:true}); throw err; }
   const risk = detectRiskState(sendRes || {});
+  record('chat.reply',!risk.risk && sendRes?.sent ? 'ok' : 'pending',
+    {reason:risk.reason || sendRes?.reason,code:risk.type,result:sendRes?.sent});
   if (risk.risk) {
     return { sent: false, aborted: true, reason: risk.reason };
   }

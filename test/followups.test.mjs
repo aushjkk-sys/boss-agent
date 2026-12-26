@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInNewContext } from 'node:vm';
 import { createFollowups, followupSettings } from '../src/core/followups.mjs';
+import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
 import { generateFollowup } from '../src/core/greetings.mjs';
 import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
@@ -47,6 +48,21 @@ function setup(t, items = [conversation(raw(1))], inject = {}) {
   const begin = async changes => service.start({ token:(await plan(changes)).token, confirm:true });
   return { service, plan, begin, home, env, sent, items, options, advance:ms => { time += ms; } };
 }
+
+test('跟进发送异常保留真实阶段、会话和批次，日志不影响原防重记录',async t=>{
+  const f = setup(t,undefined,{deliver:async({reserve})=>{reserve();throw new Error('CDP timeout 发送后');}});
+  const job = await f.begin();
+  const result = await diagnosticScope(f.env,'web','followups/next',()=>f.service.next(job));
+  assert.equal(result.state,'stopped');
+  const [row] = readDiagnostics(f.env,{runId:job.runId,errorsOnly:true}).records;
+  assert.equal(row.stage,'followup.send');
+  assert.equal(row.jobId,'job-1');
+  assert.equal(row.company,'公司1');
+  assert.equal(row.status,'pending');
+  assert.equal(row.code,'timeout');
+  assert.equal(row.error,'CDP timeout 发送后');
+  assert.equal((await f.plan({waitHours:0})).count,0);
+});
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
 test('跟进可只发图片，不生成 AI 文案，确认绑定预览版本，全流程禁止重复',async t=>{

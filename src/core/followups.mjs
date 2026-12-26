@@ -9,6 +9,7 @@ import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validate
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
 import { imageId, imageAttempted, requireImage, ResumeImageError } from './resume-image.mjs';
 import { sendPicture } from './image-delivery.mjs';
+import { failure, identify, identifyJob, record } from './diagnostics.mjs';
 
 const defaults = {
   mode: 'fixed', waitHours: 24, intervalSeconds: 10,
@@ -101,7 +102,7 @@ async function draft(item, settings, generate, env) {
   if (mode === 'ai') {
     let text;
     try { text = cleanDraft(await generate(job, env)); }
-    catch { fail('AI 生成失败，请检查模型设置，未发送消息'); }
+    catch (err) { failure('ai.followup',err); fail('AI 生成失败，请检查模型设置，未发送消息'); }
     check(text, 'AI 返回了无效文案，请重新预览');
     return [text];
   }
@@ -161,8 +162,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!(log?.hashes.length || log?.picture) };
       });
       snapshot = { identity, list, until: now() + 30 * minute };
+      record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true});
       return { items: list.map(publicItem), now: now(), quota: counts(env, now()) };
     } catch (err) {
+      failure('inbox.sync',err);
       if (err instanceof FollowupError) throw err;
       fail('未能同步会话，请检查专用浏览器和 BOSS 登录状态');
     } finally { working = false; }
@@ -190,6 +193,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const entries = [];
       let count = 0;
       for (const item of selected) {
+        identifyJob(item);
         let reason = dueReason(item, settings, now(), includeReplies === true);
         let messages = [];
         if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
@@ -198,6 +202,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           reason = duplicate(item, messages, history(env, item), previous);
         }
         const total = reason ? 0 : messages.length + Number(!!picture);
+        record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture});
         count += total;
         entries.push({ item, total, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
@@ -247,6 +252,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     const current = run.ticket;
     const expected = entry.item, text = entry.messages[entry.confirmed];
     const imageStep = !!run.picture && entry.confirmed === entry.messages.length;
+    identify({runId:run.id,mode:run.settings.mode,index:run.entries.indexOf(entry)+1,step:entry.confirmed+1,
+      total:entry.total,hasImage:imageStep,history:entry.neverRepliedOnly,previousMid:expected.mid});
+    identifyJob(expected);
+    record('followup.preflight','start');
     let reserved = false;
     const verify = () => {
       expire();
@@ -287,9 +296,14 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         write(logFile(env, expected), { ...log, pending: false });
         entry.item = { ...expected, ...latest, key: expected.key, title: expected.title, city: expected.city };
         entry.confirmed++;
+        record('followup.confirmed','ok',{mid:latest.mid,confirmed:entry.confirmed});
         entry.status = entry.confirmed === entry.total ? 'sent' : 'waiting';
       });
     } catch (err) {
+      if (reserved) failure('followup.send',err,{pending:true,confirmed:entry.confirmed});
+      else if (err instanceof FollowupSkip || run.ticket !== current || run.state !== 'running') {
+        record('followup.skipped','skip',{reason:err.message});
+      } else failure('followup.preflight',err);
       if (reserved) {
         entry.status = 'pending';
         run.state = 'stopped';

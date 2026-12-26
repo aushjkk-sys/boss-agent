@@ -4,11 +4,41 @@ import { runInNewContext } from 'node:vm';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { chatExpression, FollowupSkip, openImagePicker, waitForImageConnection } from '../src/core/followup-page.mjs';
+import { chatExpression, FollowupSkip, observeImageTransport, openImagePicker, waitForImageConnection } from '../src/core/followup-page.mjs';
+import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { sendPicture } from '../src/core/image-delivery.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
 import { attachAfterContact } from '../src/core/application-image.mjs';
+
+test('图片上传成功不等于送达，记录连接中断但不保存网络内容，结束后卸载监听器',async t=>{
+  const home = mkdtempSync(join(tmpdir(),'boss-img-log-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const env = {BOSS_JOB_HOME:home}, handlers = new Map();
+  const tab = {
+    on(event,fn){ handlers.set(event,fn);return ()=>handlers.delete(event); },
+    async send(method){assert.equal(method,'Network.enable');},
+  };
+  const emit = (event,details)=>handlers.get('Network.'+event)({requestId:'req',...details});
+  await diagnosticScope(env,'web','followups/next',async()=>{
+    const stop = await observeImageTransport(tab);
+    emit('webSocketCreated',{url:'wss://ws.zhipin.com/?secret'});
+    emit('webSocketHandshakeResponseReceived',{response:{status:101}});
+    emit('requestWillBeSent',{request:{method:'POST',url:'https://example.org/upload?secret',postData:'secret'}});
+    emit('responseReceived',{response:{status:200,headers:{cookie:'secret'}}});
+    emit('webSocketClosed',{});
+    stop();
+  });
+  assert.equal(handlers.size,0);
+  const {records} = readDiagnostics(env);
+  assert.ok(records.some(r=>r.stage==='image.upload' && r.statusCode===200));
+  assert.ok(records.some(r=>r.stage==='chat.socket' && r.transport==='closed'));
+  assert.doesNotMatch(JSON.stringify(records),/secret|example\.org|image\.confirmed/);
+  tab.send = async()=>{throw new Error('network setup failed');};
+  await diagnosticScope(env,'web','followups/next',async()=>{(await observeImageTransport(tab))();});
+  assert.equal(handlers.size,0);
+  assert.equal(readDiagnostics(env,{errorsOnly:true}).records[0].stage,'diagnostics.network');
+});
 
 const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const item = {bossId:'boss', jobId:'job', uid:1, company:'两字', bossName:'李老师', bossTitle:'HR',

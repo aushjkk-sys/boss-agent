@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { once } from 'node:events';
@@ -39,7 +39,7 @@ async function setup(t, handlers = {}, options = {}) {
 test('管理台仅监听回环地址，静态资源白名单，不暴露通用投递或发信接口', async t => {
   const { api, url, server, home } = await setup(t);
   assert.equal(server.address().address, '127.0.0.1');
-  for (const path of ['/','/app.js','/style.css','/mark.svg','/icons.js','/greetings.js','/greetings.css','/followups.js','/followups.css']) {
+  for (const path of ['/','/app.js','/style.css','/mark.svg','/icons.js','/applications.js','/applications.css','/greetings.js','/greetings.css','/followups.js','/followups.css']) {
     const res = await fetch(url + path);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
@@ -142,6 +142,21 @@ test('只读回测复用方向标签，校招包含秋招，筛选不写入配�
   for (const file of ['preferences.json','tracker.json','safety.json']) assert.equal(existsSync(join(home,file)),false);
 });
 
+test('回测比搜索批次更新时，进入管理台仍默认展示可投递的搜索结果', async t => {
+  const { api, home } = await setup(t);
+  const search = write(home,'jobs/one/search-java.json',[
+    { id:'one',city:'杭州',title:'Java 工程师',searchQuery:'Java 后端' },
+  ]);
+  utimesSync(search,1,1);
+  write(home,'demo/profile/run/report.json',{ simulationOnly:true,matching:{ mode:'broad',directions:['前端'] },
+    jobs:[{ id:'two',city:'上海',title:'开发' }] });
+  const result = await api('state');
+  assert.deepEqual(result.sources.map(s => s.kind),['demo','search']);
+  assert.equal(result.initialSource,result.sources[1].id);
+  assert.deepEqual(result.prefs.directions,['Java 后端']);
+  assert.deepEqual(result.prefs.cities,['杭州']);
+});
+
 test('保存偏好允许清空数组，保留城市编码和隐藏字段，拒绝损坏配置', async t => {
   const { api, home } = await setup(t);
   const file = write(home,'preferences.json',{ cities:[{ name:'杭州', code:'012' }], notes:'private-note',
@@ -228,6 +243,9 @@ test('搜索和读取 JD 只调用白名单处理器，校验组合上限、数�
   assert.equal((await preview()).jobs[0].jd, data.jd);
   assert.deepEqual(calls[1],{ ids:['live'], limit:1, jdMaxChars:0 });
   assert.equal(calls.length,2);
+  await api('search',{prefs,pages:4},400);
+  await api('search',{prefs,pages:3,onlyNew:true});
+  assert.deepEqual(calls[2],{ queries:['Java'], cities:['杭州'], pages:3, onlyNew:true });
 });
 
 test('管理台保存后，三种模式在 Web、CLI 与 MCP 中给出一致的预演', async t => {

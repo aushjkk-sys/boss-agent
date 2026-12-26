@@ -43,6 +43,12 @@ Custom greetings require the BOSS automatic greeting switch to be verifiably off
 
 The run expires after 30 minutes, at local midnight, or when the MCP process exits. Use `boss_auto_stop` to cancel remaining work. An action in progress may finish. An uncertain click consumes one slot, stops the run and leaves a `pending` status for manual review. See the [tool examples](skills/boss-job/references/flows/auto-apply.md).
 
+## Apply from the local dashboard
+
+Run `npm run web`, sign in with the dedicated browser and open **岗位筛选**. Use **更多筛选** to search one to three pages per city and keyword, optionally showing only previously unseen jobs. Select jobs across pages, or leave the selection empty to use all matching rows in their current order. Click **一键海投** to preview the recipients, greeting mode, skips and daily allowance. No AI score is required.
+
+Review the limit (default 10) and click **确认投递** to initiate real first contacts. The app never attaches a résumé. Simulations cannot start a live run. Keep the page open and use the progress panel to pause, resume or stop. Reloading does not resume delivery automatically. An uncertain attempt is left pending for manual review.
+
 ## Follow up with recruiters
 
 Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Sync up to 50 recent conversations. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation with `DEEPSEEK_API_KEY` shares only the role, company and city with DeepSeek.

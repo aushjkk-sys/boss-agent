@@ -64,8 +64,8 @@ export async function sessionIdentity(env, port = readRuntime(env)?.port) {
 // Keep remote generation behind the live page, account and platform checks.
 export async function contactWithGreeting(contact, job, { settings, draft, generate, ...options }) {
   let greeting;
-  const resolve = async () => {
-    greeting = await prepareGreeting(settings, job, { draft, env: options.env, generate, allowRemote: true });
+  const resolve = async (detail = job) => {
+    greeting = await prepareGreeting(settings, detail, { draft, env: options.env, generate, allowRemote: true });
     return greeting.text;
   };
   const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
@@ -81,7 +81,7 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
 // Both batch and incremental runs use this single, guarded initial-contact path.
 export async function contactJob(job, { env, reserve, identity, connect = openSession, getIdentity = sessionIdentity,
   inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep, greeting = '', resolveGreeting, probe, session: existing,
-  sequence, verifySettings = () => {} } = {}) {
+  sequence, verifySettings = () => {}, prepareJob } = {}) {
   if (sequence) {
     validateSequence(sequence.messages, sequence.intervalSeconds);
     if (resolveGreeting || greeting !== sequence.messages[0]) throw new Error('组合发送的首条文案不一致');
@@ -100,6 +100,11 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (!state?.found || !state.hasJd || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
     if (isContacted(state)) return 'already_greeted';
     if (state.label !== '立即沟通') throw new Error('沟通按钮状态异常');
+    if (prepareJob) {
+      job = await prepareJob(cdp, job);
+      if (!job) return 'filtered';
+      if (buildDetailUrl(job.id) !== url) throw new Error('当前岗位与授权岗位不符');
+    }
     const recipientKey = greeting || resolveGreeting ? contactRecruiterKey(job, env) : '';
     if (sequence && (!recipientKey || !job.bossName || !job.company)) {
       throw new Error('组合发送需要明确的招聘者和公司，请重新搜索并读取岗位详情');
@@ -112,7 +117,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (resolveGreeting) {
       if (await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
       verifySettings();
-      greeting = await resolveGreeting();
+      greeting = await resolveGreeting(job);
       if (!cleanDraft(greeting)) throw new Error('未获得有效的首次招呼语');
       // A model request may take several seconds. Check for changes before clicking.
       await requireManualGreeting(env, probe);
@@ -134,7 +139,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait,
         beforeMessage: text => {
           verifySettings();
-          reserveGreetingPart(job, text, env);
+          if (sequence) reserveGreetingPart(job, text, env);
         },
         onConfirmed: (count, total) => markJobStatus([job.id], 'pending', {
           env, job, greetingProgress: { confirmed: count, total },

@@ -9,10 +9,13 @@ import { readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
+import { createApplications } from './applications.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/applications.js', ['applications.js', 'text/javascript']],
+  ['/applications.css', ['applications.css', 'text/css']],
   ['/greetings.js', ['greetings.js', 'text/javascript']],
   ['/greetings.css', ['greetings.css', 'text/css']],
   ['/followups.js', ['followups.js', 'text/javascript']],
@@ -48,8 +51,9 @@ function browserError(error) {
 }
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
-  probe = readPlatformGreeting, generate, followupOptions } = {}) {
+  probe = readPlatformGreeting, generate, followupOptions, applicationOptions } = {}) {
   const workspace = createWorkspace(env);
+  const applications = createApplications({ generate, ...applicationOptions, env, workspace });
   const followups = createFollowups({ ...followupOptions, env });
   let busy = false;
   let generating = false;
@@ -66,9 +70,24 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/state': return workspace.state();
       case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
       case '/api/history': return { jobs: workspace.history() };
+      case '/api/applications/preview': return applications.preview(data);
+      case '/api/applications/start': return applications.start(data);
+      case '/api/applications/control': return applications.control(data);
+      case '/api/applications/status': return applications.status(data);
+      case '/api/applications/next': {
+        if (busy) throw new InputError('专用浏览器忙，请暂停后继续投递');
+        busy = true;
+        try { return await applications.next(data); }
+        finally { busy = false; }
+      }
       case '/api/followups/config': return followups.config();
       case '/api/followups/save': return followups.save(data);
-      case '/api/followups/sync': return followups.sync(data);
+      case '/api/followups/sync': {
+        if (busy) throw new InputError('浏览器正在执行其他操作，请稍后再同步');
+        busy = true;
+        try { return await followups.sync(data); }
+        finally { busy = false; }
+      }
       case '/api/followups/preview': return followups.preview(data);
       case '/api/followups/start': return followups.start(data);
       case '/api/followups/status': return followups.status(data);
@@ -126,7 +145,9 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const cities = prefs.cities;
         if (!queries.length || !cities.length) throw new InputError('请先填写岗位方向和工作城市');
         if (queries.length * cities.length > 12) throw new InputError('城市和搜索词最多组合成 12 组');
-        const result = await browser('boss_search', { queries, cities, pages: 1, onlyNew: false });
+        const pages = data.pages ?? 1;
+        if (!Number.isInteger(pages) || pages < 1 || pages > 3) throw new InputError('每组搜索 1～3 页');
+        const result = await browser('boss_search', { queries, cities, pages, onlyNew: data.onlyNew === true });
         const source = workspace.addSearch(result);
         return { source, warning: result.warnings?.length ? '部分结果未能获取，请检查城市名和浏览器提示' : '' };
       }

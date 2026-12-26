@@ -24,6 +24,8 @@ export const DETAIL_EXPR = `(function () {
     exp: text('.text-experiece'),
     degree: text('.text-degree'),
     company,
+    brands: [...lines('.sider-company .company-info'), ...lines('.job-boss-info .boss-info-attr')]
+      .map(s => s.split('·')[0].trim()).filter(Boolean),
     companySize: size,
     companyIndustry: industry,
     activeText,

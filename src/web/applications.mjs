@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto';
+import { executeApply, planSelectedJobs } from '../core/apply.mjs';
+import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
+import { findChrome } from '../core/chrome.mjs';
+import { openSession } from '../core/session.mjs';
+import { evalJs } from '../core/cdp.mjs';
+import { DETAIL_EXPR, parseDetail } from '../core/detail.mjs';
+import { applyFilters } from '../core/filter.mjs';
+import { filterPrefs } from '../core/matching.mjs';
+import { getDailyUsage, dateKey, HARD_MAX_DAILY_GREETS } from '../core/safety.mjs';
+import { loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { loadResume } from '../core/resume.mjs';
+import { contactRecruiterKey } from '../core/tracker.mjs';
+import { InputError } from './workspace.mjs';
+
+const check = (ok, reason) => { if (!ok) throw new InputError(reason); };
+const minute = 60000;
+const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, '');
+const titles = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中' };
+const safeReason = reason => {
+  const text = String(reason || '');
+  if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
+  if (/安全验证|频繁操作|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
+  if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
+  if (/上限|额度/.test(text)) return '今日可用沟通额度不足';
+  if (/过期|到期/.test(text)) return '本次授权已到期，请重新预览';
+  if (/简历|设置已变化/.test(text)) return '简历或招呼语设置已变化，请重新预览';
+  if (/已有投递/.test(text)) return '另一个投递或跟进任务正在使用该账号';
+  if (/已有消息|其他会话|对方可能已回复/.test(text)) return '会话已有消息或已变化，已停止';
+  if (/招聘者|岗位信息|岗位内容|岗位详情|授权岗位|目标岗位/.test(text)) return '岗位或招聘者信息已变化，请重新搜索并核对';
+  return '无法确认本次操作，请检查专用浏览器及投递记录';
+};
+
+// Search results use the brand; details can use the full legal company name.
+// Bind the live JD to the exact posting and recruiter before using its fields
+// for the existing atomic check-and-click guard or the optional AI provider.
+export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs) {
+  const raw = await evaluate(cdp, DETAIL_EXPR, { timeoutMs: 8000 });
+  const { job } = parseDetail(raw);
+  const url = job && URL.canParse(job.url) ? new URL(job.url) : null;
+  check(job?.jd && job.id === card.id && url?.origin === 'https://www.zhipin.com' &&
+    url.pathname === '/job_detail/' + card.id + '.html' &&
+    normalize(job.title) === normalize(card.title) && job.company &&
+    (!card.bossName || job.bossName === card.bossName) &&
+    (!card.city || normalize(job.city) === normalize(card.city)) &&
+    (!card.salary || normalize(job.salary) === normalize(card.salary)), '岗位信息或招聘者已变化');
+  const brand = normalize(card.company);
+  check(brand && (normalize(job.company) === brand || raw.brands?.some(name => normalize(name) === brand)),
+    '无法核实岗位所属公司或招聘者');
+  const complete = { ...job, bossId:card.bossId, verifiedBrand:card.company,
+    activeText:job.activeText || card.activeText };
+  if (applyFilters([complete], filterPrefs(prefs, { mode:'broad' })).rejected.length) return null;
+  return complete;
+}
+
+async function connectBrowser(env) {
+  const chromePath = findChrome({ env });
+  check(chromePath, '未找到专用浏览器');
+  return openSession({ chromePath, env });
+}
+
+const publicCard = ({ id, title, company, city, salary }) => ({ id, title, company, city, salary });
+const isActive = run => ['running','paused'].includes(run?.state);
+
+// One server-owned preview, then one short-lived run. No worker, timers or
+// saved confirmation: only a fresh, single-use ticket can advance one posting.
+export function createApplications({ workspace, env, now = Date.now, getIdentity = sessionIdentity,
+  connect = connectBrowser, contact = contactJob, generate, random = Math.random }) {
+  let plan, run, working = false, nextAt = 0;
+  const expired = task => now() >= task.until || dateKey(now()) !== task.day;
+  const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的每日额度文件'); } });
+  const version = settings => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '' });
+  const identity = async port => {
+    try { return await getIdentity(env, port); } catch { return null; }
+  };
+  function expire() {
+    if (isActive(run) && expired(run)) {
+      run.state = 'stopped';
+      run.reason = '本轮已过期，请重新预览';
+    }
+  }
+  function idle() {
+    expire();
+    check(!working && !isActive(run), '已有投递任务，请先结束本轮');
+  }
+  async function preview({ source, ids, prefs, limit }) {
+    idle();
+    plan = null;
+    check(Number.isInteger(limit) && limit >= 1 && limit <= HARD_MAX_DAILY_GREETS, '本次上限应为 1～50 个岗位');
+    const batch = workspace.applicationBatch(source, ids, prefs);
+    const settings = loadGreetingSettings(env);
+    const usage = quota();
+    const result = planSelectedJobs({ jobs:batch.jobs, greetings:batch.greetings, limit, env, now:now() });
+    const cards = new Map(batch.jobs.map(job => [job.id, job]));
+    const entries = result.selected.map(item => ({ job:cards.get(item.id), item, status:'waiting', reason:'' }));
+    const demo = batch.meta.kind === 'demo';
+    working = true;
+    try {
+      const account = entries.length && !demo ? await identity() : null;
+      const token = account ? randomUUID() : null;
+      if (token) plan = { token, entries, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
+        day:usage.day, version:version(settings), until:now() + 10 * minute };
+      return { token, demo, quota:usage, mode:settings.mode, remote:settings.mode === 'ai' && settings.provider === 'deepseek',
+        selected:entries.map(({ job, item }) => ({ ...publicCard(job), greetingSource:item.greetingSource,
+          messages:item.greetingMessages || (item.greeting ? [item.greeting] : []), intervalSeconds:item.intervalSeconds })),
+        skipped:result.skipped.map(({ id, title, company, reason }) => ({ id, title, company,
+          reason:reason.replace(/本地已标记为 (\w+)/, (_, key) => titles[key] || '已处理') })) };
+    } finally { working = false; }
+  }
+
+  function status({ runId } = {}) {
+    if (!runId) {
+      expire();
+      return { activeRunId:isActive(run) || run?.entries.some(e => e.status === 'sending') ? run.id : null };
+    }
+    check(run && runId === run.id, '投递任务不存在，请刷新后重新预览');
+    expire();
+    return { runId:run.id, state:run.state, working, reason:run.reason, ticket:run.ticket,
+      delayMs:Math.max(0, nextAt - now()), quota:quota(),
+      entries:run.entries.map(({ job, status, reason, confirmed }) => ({ ...publicCard(job), status, reason, confirmed })) };
+  }
+
+  async function start({ token, confirm }) {
+    idle();
+    check(token && token === plan?.token && confirm === true && !expired(plan), '请先确认当前有效的投递预览');
+    const agreed = plan;
+    plan = null;
+    working = true;
+    try {
+      check(await identity() === agreed.identity, '登录已失效或账号已变化，请重新预览');
+      const batch = workspace.applicationBatch(agreed.source, agreed.entries.map(e => e.job.id), agreed.prefs);
+      check(batch.meta.kind !== 'demo' && batch.meta.time === agreed.timestamp &&
+        settingsVersion(batch.jobs) === settingsVersion(agreed.entries.map(e => e.job)), '岗位批次已变化，请重新预览');
+      check(!expired(agreed) && version(loadGreetingSettings(env)) === agreed.version, '预览已过期或设置已变化，请重新预览');
+      check(quota().remainingGreets >= agreed.entries.length, '今日额度已变化，请重新预览');
+      run = { ...agreed, id:randomUUID(), ticket:randomUUID(), state:'running', reason:'', until:now() + 30 * minute };
+    } finally { working = false; }
+    return status({ runId:run.id });
+  }
+
+  function control({ runId, action }) {
+    check(runId && run?.id === runId, '投递任务不存在');
+    expire();
+    check(isActive(run) && ['pause','resume','stop'].includes(action), '任务已结束或操作无效');
+    if (action === 'resume') check(run.state === 'paused' && !working, '请等待当前岗位处理结束');
+    run.state = { pause:'paused', resume:'running', stop:'stopped' }[action];
+    run.ticket = randomUUID();
+    if (action === 'stop') run.reason = '已手动停止，未处理的岗位不会继续投递';
+    return status({ runId });
+  }
+
+  async function next({ runId, ticket }) {
+    expire();
+    check(runId && runId === run?.id && !working && run.state === 'running' && ticket === run.ticket,
+      '本次投递已暂停、正在执行或凭据已失效');
+    if (now() < nextAt) return status({ runId });
+    const entry = run.entries.find(e => e.status === 'waiting');
+    check(entry, '没有待投递的岗位');
+    working = true;
+    run.ticket = randomUUID();
+    entry.status = 'sending';
+    let session, interrupted = false, reserved = false;
+    const verifyScope = () => {
+      expire();
+      if (run.state === 'stopped' || (!reserved && run.state === 'paused')) {
+        interrupted = true;
+        throw new InputError('任务已暂停或停止');
+      }
+      check(version(loadGreetingSettings(env)) === run.version, '简历或招呼语设置已变化');
+    };
+    try {
+      verifyScope();
+      check(await identity() === run.identity, '账号已变化');
+      session = await connect(env);
+      const result = await executeApply({ cdp:session.cdp, port:session.port, jobs:[entry.job],
+        candidates:[entry.item], now, env, generate, verifyScope,
+        getIdentity:async (_, port) => {
+          check(await identity(port) === run.identity, '账号已变化');
+          return run.identity;
+        },
+        contact:(job, options) => {
+          verifyScope();
+          contactRecruiterKey(job, env);
+          return contact(job, { ...options,
+            prepareJob:(cdp, card) => readApplicationDetail(cdp, card, run.prefs),
+            reserve() {
+              options.reserve();
+              reserved = true;
+            } });
+        } });
+      const outcome = result.results[0];
+      if (outcome.status === 'pending') reserved = true;
+      if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
+      if (result.aborted) throw new InputError(result.abortReason);
+      if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
+        entry.status = 'skipped';
+        entry.reason = outcome.reason || 'BOSS 显示此前已经沟通';
+      } else {
+        entry.status = 'sent';
+        entry.reason = outcome.greetingSource === 'fallback' ? '已使用备用模板' : '';
+      }
+    } catch (err) {
+      if (interrupted && !reserved) entry.status = 'waiting';
+      else {
+        entry.status = reserved ? 'pending' : 'failed';
+        entry.reason = reserved ? '已尝试沟通，结果待核实，请勿补发' : safeReason(err.message);
+        run.state = 'stopped';
+        run.reason = entry.reason;
+      }
+    } finally {
+      try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
+      working = false;
+      nextAt = now() + 8000 + Math.floor(random() * 7001);
+    }
+    if (isActive(run) && run.entries.every(e => e.status !== 'waiting')) run.state = 'done';
+    return status({ runId });
+  }
+  return { preview, start, status, control, next };
+}

@@ -121,16 +121,22 @@ function publicProgress(job) {
 }
 
 function batch(id, kind, time, payload) {
-  const analyzed = payload?.matching?.mode === 'broad';
-  const demo = kind === 'demo' || payload?.simulationOnly === true;
-  if (kind === 'demo' && (!analyzed || !payload.simulationOnly)) return;
   const rows = Array.isArray(payload) ? payload : payload?.jobs;
   if (!Array.isArray(rows)) return;
+  const analyzed = payload?.matching?.mode === 'broad';
+  const demo = kind === 'demo' || payload?.simulationOnly === true ||
+    Object.values(payload?.evaluation || {}).some(e => e?.simulationOnly === true) ||
+    rows.some(j => j?.simulationOnly === true);
+  if (kind === 'demo' && (!analyzed || !payload.simulationOnly)) return;
   const jobs = new Map();
+  const contacts = new Map();
   const drafts = new Map();
   for (const j of rows) {
     if (!str(j?.id) || !str(j.title) || jobs.has(j.id)) continue;
     const job = publicJob(j);
+    contacts.set(job.id, { bossId: str(j.bossId), bossName: str(j.bossName),
+      valid: j.valid !== false, trackStatus: str(j.trackStatus),
+      declined: payload?.evaluation?.[job.id]?.shouldApply === false });
     const ev = analyzed ? payload.evaluation?.[job.id] : null;
     const greeting = str(payload.evaluation?.[job.id]?.greeting);
     if (greeting && kind !== 'demo') drafts.set(job.id, greeting);
@@ -142,7 +148,7 @@ function batch(id, kind, time, payload) {
   const directions = analyzed ? stringList(payload.matching.directions) : unique(values.map(j => j.searchQuery));
   const cities = unique(values.map(j => j.city));
   const meta = { id, kind: demo ? 'demo' : kind, time, count: jobs.size, analyzed, directions, cities };
-  return { meta, jobs, drafts };
+  return { meta, jobs, drafts, contacts };
 }
 
 // One conservative local hint for unclassified cards. Never manufacture an AI recommendation.
@@ -214,6 +220,24 @@ export function createWorkspace(env) {
     return sources.get(id);
   }
   return {
+    // Private, server-only lookup. Never accept a client-supplied job, URL,
+    // greeting or recruiter for a real application.
+    applicationBatch(source, ids, data) {
+      refresh();
+      const { meta, jobs, drafts, contacts } = get(source);
+      check(Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length &&
+        ids.every(id => typeof id === 'string' && jobs.has(id) && /^[\w~-]+$/.test(id) &&
+          !Object.hasOwn(Object.prototype, id)), '请选择当前批次中的有效岗位，不能重复或跨批次投递');
+      const prefs = validatePrefs(data);
+      return { meta, prefs, greetings: Object.fromEntries(ids.map(id => [id, drafts.get(id) || ''])),
+        jobs: ids.map(id => {
+          const job = jobs.get(id);
+          const contact = contacts.get(id);
+          const types = job.analysis?.jobTypes || typeHints(job);
+          const excluded = reasonFor(job, types, prefs, meta) || (contact.declined ? '报告中已排除此岗位' : '');
+          return { ...job, ...contact, excluded };
+        }) };
+    },
     greetingExamples() {
       refresh();
       const examples = new Map();
@@ -240,11 +264,12 @@ export function createWorkspace(env) {
       const catalog = readCityCache(env)?.cities || [];
       const draft = editable(prefs, catalog);
       const saved = existsSync(prefsFile(env));
-      if (!saved && list.length) {
-        draft.directions = list[0].directions;
-        draft.cities = list[0].cities;
+      const initial = list.find(s => s.kind !== 'demo') || list[0];
+      if (!saved && initial) {
+        draft.directions = initial.directions;
+        draft.cities = initial.cities;
       }
-      return { prefs: draft, saved, damaged, sources: list, cities: unique(catalog.map(c => str(c.name))),
+      return { prefs: draft, saved, damaged, sources: list, initialSource: initial?.id || '', cities: unique(catalog.map(c => str(c.name))),
         types: JOB_TYPES, usage: getDailyUsage(env) };
     },
     history() {
@@ -267,7 +292,9 @@ export function createWorkspace(env) {
     },
     addSearch(result) {
       const id = idFor(result.file);
-      const b = batch(id, 'search', lstatSync(result.file).mtimeMs, result.jobs);
+      // The MCP result contains compact cards. Only the local file retains the
+      // recruiter identity needed to deduplicate the first contact.
+      const b = batch(id, 'search', lstatSync(result.file).mtimeMs, JSON.parse(readFileSync(result.file, 'utf8')));
       b.meta.directions = result.queries;
       b.meta.cities = result.cities;
       sources.set(id, b);

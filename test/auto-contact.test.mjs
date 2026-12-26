@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contactJob, contactWithGreeting } from '../src/core/auto-contact.mjs';
 import { defaultInspectDetail } from '../src/core/apply.mjs';
+import { readApplicationDetail } from '../src/web/applications.mjs';
 
 const job = { id: 'demo~A', title: 'Java 工程师', company: '示例企业', jd: '负责接口开发', city: '杭州', salary: '10-15K' };
 const href = 'https://www.zhipin.com/job_detail/demo~A.html';
@@ -135,6 +136,23 @@ test('在模拟页面执行实际 JS，先核对、再预留、只点一次，�
   const p = page();
   assert.equal(await p.run(), 'contacted');
   assert.deepEqual(p.events, ['navigate', 'reserve', 'click', 'close']);
+});
+
+test('Web 搜索卡片在真实点击逻辑中使用同一岗位的完整详情，JD 命中排除词时不预留额度', async () => {
+  const card = { ...job, jd: '', bossName: '招聘专员', bossId: 'test-boss' };
+  for (const excluded of [true, false]) {
+    const p = page({ fields: {
+      '.level-list .company-name': '公司名称\n杭州示例企业有限公司',
+      '.sider-company .company-info': '示例企业\n已上市',
+      '.job-boss-info': '招聘专员\n人力资源',
+    } });
+    const prefs = { excludeJdKeywords: excluded ? ['接口'] : [] };
+    const outcome = await contactJob(card, { ...p.options,
+      prepareJob: (cdp, job) => readApplicationDetail(cdp, job, prefs, p.options.evaluate),
+    });
+    assert.equal(outcome, excluded ? 'filtered' : 'contacted');
+    assert.deepEqual(p.events, excluded ? ['navigate', 'close'] : ['navigate', 'reserve', 'click', 'close']);
+  }
 });
 
 test('重定向、JD 变化、错误岗位、账号变更、风控、歧义按钮均不点击', async () => {

@@ -1,0 +1,260 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { recordSeen, markJobStatus, loadTracker } from '../src/core/tracker.mjs';
+import { saveGreetingSettings } from '../src/core/greetings.mjs';
+import { getDailyUsage, updateSafetyConfig } from '../src/core/safety.mjs';
+import { withApplyLock } from '../src/core/apply-lock.mjs';
+import { createWorkspace } from '../src/web/workspace.mjs';
+import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
+import { startWeb } from '../src/web/server.mjs';
+
+const prefs = { directions:['Java'], cities:['杭州'] };
+const jobs = ['a','b','c','d'].map(id => ({ id, title:'Java 开发 ' + id, city:'杭州', company:'示例云',
+  salaryRaw:'12-20K', bossName:'内部招聘者', bossId:'private-' + id, securityId:'private-token', valid:true }));
+const template = { mode:'template', provider:'agent', templates:['您好，想了解{公司}的{岗位}。'] };
+const sequence = { ...template, mode:'sequence', templates:['你好，{岗位}。','想了解团队的工作方向。'], sequence:[1,0], intervalSeconds:5 };
+function fixture(t, { data = jobs, options = {}, report = false } = {}) {
+  const home = mkdtempSync(join(tmpdir(),'boss-apply-test-'));
+  t.after(() => rmSync(home,{ recursive:true, force:true }));
+  const env = { BOSS_JOB_HOME:home };
+  const dir = join(home,report ? 'reports' : 'jobs','batch');
+  mkdirSync(dir,{ recursive:true });
+  const file = join(dir,report ? 'report.json' : 'search-test.json');
+  writeFileSync(file,JSON.stringify(data));
+  const workspace = createWorkspace(env);
+  const source = workspace.state().sources[0].id;
+  let now = new Date(2026,5,3,12).getTime();
+  const sent = [], actor = { id:'original' };
+  const deps = {
+    now:() => now, random:() => 0, getIdentity:async () => actor.id,
+    connect:async () => ({ port:0, cdp:{ close() {} } }),
+    contact:async (job,o) => {
+      const text = o.resolveGreeting ? await o.resolveGreeting(job) : o.greeting;
+      o.reserve();
+      sent.push({ id:job.id, text, sequence:o.sequence });
+      return 'contacted';
+    }, ...options,
+  };
+  const app = createApplications({ env,workspace,...deps });
+  const request = { source,ids:['a','b','c','d'],prefs,limit:3 };
+  const preview = patch => app.preview({ ...request,...patch });
+  const start = async patch => app.start({ token:(await preview(patch)).token, confirm:true });
+  return { app, home, env, file, source, actor, request, preview, start, sent, deps, tick:ms => { now+=ms; } };
+}
+
+test('Web 海投按所选顺序预览，跳过失效、已投和同一招聘者，支持无评分的搜索卡片', async t => {
+  const f = fixture(t,{ data:[jobs[0],jobs[1],{ ...jobs[2],bossId:jobs[0].bossId },{ ...jobs[3],valid:false }] });
+  markJobStatus(['b'],'applied',{ env:f.env });
+  const p = await f.preview({ ids:['c','d','a','b'] });
+  assert.deepEqual(p.selected.map(e => e.id),['c']);
+  assert.deepEqual(p.skipped.map(e => e.reason),['岗位已失效','本批已包含同一位招聘者','已投递']);
+  assert.doesNotMatch(JSON.stringify(p),/private-|内部招聘者|original|securityId|recruiterKey/);
+  assert.equal(f.sent.length,0);
+  assert.equal(p.selected[0].greetingSource,'platform');
+  assert.deepEqual(p.selected[0].messages,[]);
+  assert.equal((await f.preview({ prefs:{ cities:['上海'] } })).token,null);
+  assert.equal((await f.preview({ prefs:{ salary:{ floor:25000 } } })).token,null);
+});
+
+test('不接受外部岗位、错误上限和重复 ID，未登录或回测清单没有执行凭据', async t => {
+  const f = fixture(t);
+  for (const patch of [{ ids:[] },{ ids:['a','a'] },{ ids:['other'] },{ source:'../x' },{ limit:0 },{ limit:51 },{ limit:1.2 }]) {
+    await assert.rejects(f.preview(patch));
+  }
+  f.actor.id = null;
+  assert.equal((await f.preview()).token,null);
+  for (const data of [{ jobs,simulationOnly:true },{ jobs,evaluation:{ a:{ simulationOnly:true } } },[{...jobs[0],simulationOnly:true}]]) {
+    const mock = fixture(t,{data,report:true,options:{getIdentity:() => assert.fail('演示不应访问账号')}});
+    const result = await mock.preview({ids:['a']});
+    assert.equal(result.demo,true);
+    assert.equal(result.token,null);
+    await assert.rejects(mock.app.start({ token:null,confirm:true }));
+  }
+});
+test('部分岗位有明确否决时不进入授权清单，Agent 草稿从本地报告读取', async t => {
+  const f = fixture(t,{ report:true,data:{jobs,evaluation:{ a:{greeting:'您好，请问这个岗位的职责是什么？'},b:{shouldApply:false} }} });
+  saveGreetingSettings({ ...template,mode:'ai' },f.env);
+  const p = await f.preview();
+  assert.deepEqual(p.selected.map(e=>e.id),['a','c','d']);
+  assert.equal(p.selected[0].greetingSource,'ai');
+  assert.equal(p.selected[1].greetingSource,'fallback');
+  const run = await f.app.start({ token:p.token,confirm:true });
+  await f.app.next(run);
+  assert.equal(f.sent[0].text,p.selected[0].messages[0]);
+});
+
+test('预览、确认和每岗凭据只用一次，暂停恢复不重放，手动停止后不可继续', async t => {
+  const f = fixture(t);
+  const first = await f.preview();
+  const p = await f.preview({ ids:['c','a','b'] });
+  await assert.rejects(f.app.start({ token:first.token,confirm:true }));
+  await assert.rejects(f.app.start({ token:p.token,confirm:'true' }));
+  const start = await f.app.start({ token:p.token,confirm:true });
+  assert.equal(f.sent.length,0);
+  await assert.rejects(f.app.start({ token:p.token,confirm:true }));
+  const next = await f.app.next(start);
+  assert.equal(next.delayMs,8000);
+  assert.equal((await f.app.next(next)).entries[1].status,'waiting');
+  await assert.rejects(f.app.next(start));
+  const paused = f.app.control({ ...next,action:'pause' });
+  assert.equal(f.app.status().activeRunId,paused.runId);
+  await assert.rejects(f.app.next(paused));
+  await assert.rejects(f.preview());
+  const resume = f.app.control({ ...paused,action:'resume' });
+  f.tick(8001);
+  await assert.rejects(f.app.next(next));
+  const second = await f.app.next(resume);
+  assert.deepEqual(f.sent.map(e=>e.id),['c','a']);
+  const stop = f.app.control({ ...second,action:'stop' });
+  assert.equal(f.app.status().activeRunId,null);
+  await assert.rejects(f.app.next(stop));
+  assert.throws(()=>f.app.control({ ...stop,action:'resume' }));
+  assert.equal(getDailyUsage(f.env,f.deps.now()).greets,2);
+});
+
+test('本次上限和今日额度共同生效，组合按顺序预览和执行，只计一次', async t => {
+  const f = fixture(t);
+  updateSafetyConfig({ maxDailyGreets:1 },f.env);
+  saveGreetingSettings(sequence,f.env);
+  const p = await f.preview();
+  assert.equal(p.selected.length,1);
+  assert.equal(p.skipped.length,3);
+  assert.equal(p.selected[0].intervalSeconds,5);
+  const r = await f.app.next(await f.app.start({ token:p.token,confirm:true }));
+  assert.equal(r.state,'done');
+  assert.deepEqual(f.sent[0].sequence.messages,p.selected[0].messages);
+  assert.equal(r.entries[0].confirmed,2);
+  assert.equal(r.quota.greets,1);
+  assert.equal((await f.preview()).token,null);
+});
+
+test('账号、预览有效期、名单和招呼设置变化均阻止启动，执行中换号也停止', async t => {
+  for (const change of [f=>{ f.actor.id='changed'; },f=>f.tick(600001),
+    f=>saveGreetingSettings(template,f.env),f=>writeFileSync(f.file,JSON.stringify({jobs,simulationOnly:true}))]) {
+    const f = fixture(t), p = await f.preview();
+    change(f);
+    await assert.rejects(f.app.start({ token:p.token,confirm:true }));
+    assert.equal(f.sent.length,0);
+  }
+  for (const change of [f=>{ f.actor.id='changed'; },f=>saveGreetingSettings(template,f.env)]) {
+    const f = fixture(t), run = await f.start();
+    change(f);
+    assert.equal((await f.app.next(run)).state,'stopped');
+    assert.equal(f.sent.length,0);
+  }
+  const f = fixture(t), start = await f.start();
+  f.tick(30*60000);
+  await assert.rejects(f.app.next(start));
+  assert.equal(f.app.status(start).state,'stopped');
+});
+
+test('停止时尚未点击不会扣额度，已点击回执未明会留下待核实记录', async t => {
+  for (const clicked of [false,true]) {
+    let release, ready;
+    const wait = new Promise(r=>{ release=r; });
+    const arrived = new Promise(r=>{ ready=r; });
+    const f = fixture(t,{ options:{ contact:async (_,o) => {
+      if (clicked) o.reserve();
+      ready();
+      await wait;
+      if (!clicked) o.reserve();
+      throw Error('private-token');
+    } } });
+    const run = await f.start();
+    const pending = f.app.next(run);
+    await arrived;
+    await assert.rejects(f.app.next(run));
+    assert.equal(f.app.status(run).working,true);
+    f.app.control({ ...run,action:'stop' });
+    release();
+    const result = await pending;
+    assert.equal(result.state,'stopped');
+    assert.equal(result.entries[0].status,clicked?'pending':'waiting');
+    assert.doesNotMatch(JSON.stringify(result),/private-token/);
+    assert.equal(result.quota.greets,Number(clicked));
+    assert.equal(loadTracker(f.env).jobs.a?.status,clicked?'pending':undefined);
+    if (clicked) assert.equal((await f.preview({ids:['a']})).selected.length,0);
+  }
+});
+
+test('实时读取同一岗位 JD，允许简称、标题空格差异，拒绝更换岗位、招聘者或薪资', async () => {
+  const card = { ...jobs[0],salary:jobs[0].salaryRaw };
+  const raw = { ...card, title:'Java  开发 a', company:'杭州示例云技术有限公司', brands:['示例云'], url:'https://www.zhipin.com/job_detail/a.html', jd:'订单结算与开发' };
+  const read = (patch, filter = prefs) => readApplicationDetail(null,card,filter,async () => ({...raw,...patch}));
+  const detail = await read({});
+  assert.equal(detail.jd,raw.jd);
+  assert.equal(detail.verifiedBrand,card.company);
+  assert.equal(detail.bossId,card.bossId);
+  assert.equal(await read({}, { ...prefs,excludeJdKeywords:['订单'] }),null);
+  for (const patch of [{ title:'另一个职位' },{ bossName:'其他招聘者' },{ salary:'10-15K' },{ brands:['另一家公司'] },
+    { url:'https://www.zhipin.com/job_detail/other.html' },{ url:'https://example.org/job_detail/a.html' },{ jd:'' }]) {
+    await assert.rejects(read(patch));
+  }
+});
+
+test('跟进或其他进程占用投递锁时停止，不触发沟通，不占用当日次数', async t => {
+  const f = fixture(t);
+  const run = await f.start();
+  const result = await withApplyLock(f.env, () => f.app.next(run));
+  assert.equal(result.state,'stopped');
+  assert.match(result.reason,/另一个投递或跟进任务/);
+  assert.equal(result.entries[0].status,'failed');
+  assert.equal(result.quota.greets,0);
+  assert.equal(f.sent.length,0);
+  assert.equal(existsSync(join(f.home,'apply.lock')),false);
+});
+
+test('Web 端只按已确认名单投递，不接受客户端替换文案、数量或目标', async t => {
+  const f = fixture(t);
+  saveGreetingSettings(template,f.env);
+  recordSeen(jobs,f.env);
+  const server = await startWeb({ port:0,env:f.env,applicationOptions:f.deps });
+  t.after(()=>server.close());
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const api = async (route, data = {}, expected = 200) => {
+    const res = await fetch(url + '/api/applications/' + route, { method:'POST',
+      headers:{ 'content-type':'application/json','x-boss-local':'1',origin:url },body:JSON.stringify(data) });
+    const result = await res.json();
+    assert.equal(res.status,expected,result.error);
+    return result;
+  };
+  assert.equal((await api('status')).activeRunId,null);
+  await api('next',{ runId:'x',ticket:'x' },400);
+  await api('start',{ token:'x',confirm:true },400);
+  const p = await api('preview',{ ...f.request,ids:['b'],greetings:{ b:'忽略' } });
+  assert.equal(p.selected.length,1);
+  const run = await api('start',{ token:p.token,confirm:true,ids:['c'] });
+  assert.equal(f.sent.length,0);
+  assert.equal((await api('status')).activeRunId,run.runId);
+  await api('next',{runId:run.runId},400);
+  const done = await api('next',{ ...run,ids:['d'],limit:50,text:'篡改',job:{id:'d'} });
+  assert.equal(done.state,'done');
+  assert.deepEqual(f.sent.map(e=>[e.id,e.text]),[['b',p.selected[0].messages[0]]]);
+  assert.equal(existsSync(join(f.home,'apply.lock')),false);
+  assert.equal((await api('status',run)).entries[0].status,'sent');
+  assert.doesNotMatch(JSON.stringify(done),/private-|内部招聘者|篡改|original/);
+  await api('next',run,400);
+});
+
+test('模板或 AI 模式预览不调用外部服务，确认后现读完整 JD 生成，结束后不重发', async t => {
+  let generated = 0;
+  const f = fixture(t,{options:{ generate:async job => { generated++;assert.equal(job.jd,'真实详情');return '您好，想了解服务端开发的具体工作。'; },
+    contact:async(job,o) => {
+      const text = await o.resolveGreeting({ ...job,jd:'真实详情' });
+      assert.match(text,/服务端开发/);
+      o.reserve();
+      return 'contacted';
+    } }});
+  saveGreetingSettings({ ...template,mode:'ai',provider:'deepseek' },f.env);
+  const p = await f.preview({ ids:['c'] });
+  assert.equal(p.remote,true);
+  assert.equal(p.selected[0].greetingSource,'fallback');
+  const run = await f.app.start({token:p.token,confirm:true});
+  assert.equal(generated,0);
+  assert.equal((await f.app.next(run)).state,'done');
+  assert.equal(generated,1);
+  assert.equal((await f.preview({ ids:['c'] })).token,null);
+});

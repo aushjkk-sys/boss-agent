@@ -96,7 +96,7 @@ function inComposer(jobId, text, phase, recipient, step) {
     const name = root.querySelector('.startchat-title .boss-info .name')?.innerText.trim();
     const company = root.querySelector('.startchat-title .boss-info .position')?.innerText.split('·')[0].trim();
     return !!recipient?.identified && !!name && name === recipient.name && company?.length >= 3 &&
-      (recipient.company === company || recipient.company.startsWith(company));
+      (recipient.company === company || recipient.company.startsWith(company) || recipient.brand === company);
   };
   const listing = () => root.querySelector('.startchat-content .message .message-list');
   if (inline && (!matchesRecipient() || !listing())) return 'unverified';
@@ -163,7 +163,7 @@ function inComposer(jobId, text, phase, recipient, step) {
 }
 
 export function composerExpression(jobId, text, phase, job = {}, identified = !!job.bossId, step) {
-  const recipient = { name: job.bossName, company: job.company || '', identified };
+  const recipient = { name: job.bossName, company: job.company || '', brand: job.verifiedBrand, identified };
   return '(' + inComposer.toString() + ')(...' + JSON.stringify([jobId, text, phase, recipient, step]) + ')';
 }
 
@@ -198,7 +198,7 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   }
   await verify(inline);
   if (inline) await checkGreetingInbox(cdp, job, recipientKey, evaluate, previous);
-  if (step) beforeMessage?.(text);
+  beforeMessage?.(text);
   if (await run(inline ? 'send-inline' : 'send') !== 'clicked') throw new GreetingError('招呼框状态发生变化，已停止，请核实');
   await wait(1200);
   if (await run('confirm') !== 'confirmed') throw new GreetingError('无法确认招呼语发送结果，已停止，请勿重复发送');

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/greetings.css">
   <link rel="stylesheet" href="/followups.css">
+  <link rel="stylesheet" href="/applications.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -77,6 +78,21 @@
         </div>
       </div>
       <div id="alert" role="alert" hidden></div>
+      <section class="panel apply-run" id="applyRun" aria-label="海投进度" hidden>
+        <div class="apply-bar">
+          <div class="apply-title"><span class="apply-symbol"><i data-icon="send" data-size="20"></i></span>
+            <div><h2 id="applyRunTitle"></h2><div id="applyCounts"></div></div>
+          </div>
+          <div class="apply-controls">
+            <button class="btn" id="applyPause">暂停</button>
+            <button class="btn" id="applyStop"><i data-icon="stop" data-size="14"></i>停止</button>
+            <button class="btn" id="applyClose" hidden>收起结果</button>
+          </div>
+        </div>
+        <progress id="applyBar" max="1" value="0" aria-label="海投完成进度"></progress>
+        <div class="apply-bar apply-sub"><span id="applyCurrent" role="status"></span><span id="applyCountdown"></span></div>
+        <details id="applyLog"><summary>查看逐岗记录</summary><div id="applyEntries"></div></details>
+      </section>
       <section class="panel filters" id="filters" aria-label="筛选条件">
         <div class="primary-fields">
           <div class="field"><label for="directions">岗位方向</label>
@@ -120,9 +136,13 @@
           <div class="field"><label for="activeDays">招聘者活跃天数</label><input type="number" id="activeDays" placeholder="不限" min="1" step="1"></div>
           <div class="field"><label for="keywords">搜索词（可替代岗位方向搜索）</label><input id="keywords" placeholder="多个词用逗号分隔"></div>
           <div class="field"><label for="excludeTitles">排除岗位标题</label><input id="excludeTitles" placeholder="多个词用逗号分隔"></div>
-          <div class="field"><label for="excludeJdKeywords">排除职位描述关键词</label><input id="excludeJdKeywords" placeholder="只对已有岗位描述生效"></div>
+          <div class="field"><label for="excludeJdKeywords">排除职位描述关键词</label><input id="excludeJdKeywords" placeholder="海投前会核对最新描述"></div>
           <div class="field"><label for="avoid">排除标题或标签中的词</label><input id="avoid" placeholder="多个词用逗号分隔"></div>
           <div class="field"><label for="excludeCategories">排除岗位类目</label><input id="excludeCategories" placeholder="多个词用逗号分隔"></div>
+          <div class="field" id="searchOptions"><label for="searchPages">每组搜索页数</label>
+            <div class="batch-search"><div class="select-box"><select id="searchPages"><option value="1">1 页</option><option value="2">2 页</option><option value="3">3 页</option></select><i data-icon="down" data-size="15"></i></div>
+              <label><input id="onlyNew" type="checkbox">仅看未浏览过的岗位</label></div>
+          </div>
           <p class="explain" id="salaryNote"></p>
         </div>
       </section>
@@ -138,6 +158,7 @@
               <select id="sort" aria-label="排序方式"><option value="default">默认排序</option><option value="high">起薪从高到低</option><option value="low">起薪从低到高</option><option value="city">按城市排序</option></select>
             </label>
             <span class="line"></span><button id="export" title="导出当前列表（CSV）" aria-label="导出当前列表"><i data-icon="export"></i>导出</button>
+            <button class="btn primary" id="applyOpen" disabled><i data-icon="send" data-size="16"></i><span>一键海投</span></button>
           </div>
         </div>
         <div id="resultNote" class="notice" hidden></div>

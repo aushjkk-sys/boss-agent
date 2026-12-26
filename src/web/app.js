@@ -1,6 +1,7 @@
 import { icon, hydrate } from './icons.js';
 import { createGreetingPanel } from './greetings.js';
 import { createFollowupPanel } from './followups.js';
+import { createApplicationPanel } from './applications.js';
 
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -9,7 +10,7 @@ const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim(
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const date = time => new Date(time).toLocaleDateString('zh-CN');
 const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进' };
-let greetingPanel, followupPanel;
+let greetingPanel, followupPanel, applicationPanel;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
@@ -214,11 +215,12 @@ async function search() {
   if (!state.connected) { await refreshConnection(); if (!state.connected) return login(); }
   state.busy = true;
   alertUser();
+  applicationPanel.update();
   $('search').disabled = true;
   $('search').querySelector('span').textContent = '搜索中…';
   $('search').classList.add('spinning');
   try {
-    const result = await api('search', { prefs:draft });
+    const result = await api('search', { prefs:draft, pages:Number($('searchPages').value), onlyNew:$('onlyNew').checked });
     state.sources = [result.source,...state.sources.filter(s => s.id !== result.source.id)].slice(0,20);
     if (state.view === 'jobs') await selectBatch(result.source.id);
     else if (state.view === 'history') renderHistory();
@@ -226,7 +228,7 @@ async function search() {
     toast('本次搜索获取 ' + result.source.count + ' 个岗位');
   } finally {
     state.busy = false;
-    $('search').disabled = false;
+    applicationPanel.update();
     $('search').classList.remove('spinning');
     $('search').querySelector('span').textContent = '搜索岗位';
   }
@@ -285,7 +287,8 @@ function row(j, index) {
   return '<tr data-index="' + index + '" class="' + (checked ? 'selected' : '') + '">' +
     '<td class="check-cell"><input type="checkbox" aria-label="选择' + esc(title) + '" ' + (checked ? 'checked' : '') + '></td>' +
     '<td class="job-cell"><div class="job-main">' + emblem(j) + '<div class="job-copy"><button class="job-name" title="' + esc(title) + '">' + esc(title) + '</button>' +
-    '<div class="company" title="' + esc(j.company) + '">' + esc(j.company || '公司未标明') + '</div>' +
+    '<div class="company" title="' + esc(j.company) + '">' + esc(j.company || '公司未标明') +
+    (!tracker && j.status && j.status !== 'seen' && statuses[j.status] ? '<span class="apply-mark">' + esc(statuses[j.status]) + '</span>' : '') + '</div>' +
     '<div class="mobile-meta">' + salary(j) + chips(j) + '<small>' + esc(locationOf(j) + ' · ' + second) + '</small></div></div></div></td>' +
     '<td class="salary-cell">' + salary(j) + '</td><td class="area-cell"><span class="truncate" title="' + esc(j.area) + '">' + esc(locationOf(j)) + '</span></td>' +
     '<td class="exp-cell"><span class="truncate" title="' + esc(second) + '">' + esc(second) + '</span></td><td class="type-cell">' + chips(j) + '</td>' +
@@ -336,6 +339,7 @@ function display() {
   if (mode === 'city') rows.sort((a,b) => locationOf(a).localeCompare(locationOf(b),'zh-CN'));
   state.visible = rows;
   state.selected = new Set(rows.map(keyOf).filter(k => state.selected.has(k)));
+  applicationPanel.update();
   $('export').disabled = !rows.length;
   $('export').innerHTML = icon('export') + (state.selected.size ? '导出已选 (' + state.selected.size + ')' : '导出');
   $('pager').hidden = !rows.length;
@@ -436,6 +440,7 @@ async function navigate(view, batchId) {
   revision++;
   alertUser();
   if (state.view === 'followups' && view !== 'followups') followupPanel.leave();
+  if (state.view === 'jobs' && view !== 'jobs') applicationPanel.leave();
   state.view = view;
   if (['greetings','followups'].includes(view)) window.history.replaceState(null, '', '#' + view);
   else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
@@ -452,6 +457,9 @@ async function navigate(view, batchId) {
   $('filters').hidden = $('actions').hidden = !jobs && !settings;
   $('prefNote').hidden = !settings;
   $('search').hidden = !jobs;
+  $('searchOptions').hidden = !jobs;
+  $('applyOpen').hidden = !jobs;
+  $('applyRun').hidden = true;
   $('results').hidden = !['jobs','tracker','favorites'].includes(view);
   $('history').hidden = view !== 'history';
   $('resume').hidden = view !== 'resume';
@@ -479,7 +487,10 @@ async function navigate(view, batchId) {
     state.history = (await api('history')).jobs;
   }
   if (view === 'tracker' || view === 'favorites') display();
-  if (jobs) await selectBatch(batchId || state.source, !!batchId);
+  if (jobs) {
+    await selectBatch(batchId || state.source, !!batchId);
+    await applicationPanel.open();
+  }
 }
 
 function wireTags(field) {
@@ -527,6 +538,8 @@ function wireTags(field) {
   }
 }
 function wire() {
+  applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
+    state, source, prefs, keyOf, navigate, updateUsage, refresh:() => preview(true) });
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog });
   followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view));
@@ -544,7 +557,8 @@ function wire() {
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
   click('help', () => modal('使用帮助',
     '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
-    '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合查一页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
+    '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合可查 1～3 页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
+    '<h3>一键海投</h3><p>在符合条件的岗位中勾选，或不勾选以使用全部结果。点击「一键海投」预览名单并调整数量，确认后才会联系招聘者。切换页面会暂停后续岗位。待核实的沟通不会自动补发。</p>' +
     '<h3>HR 跟进</h3><p>同步最近的会话，按未回复时长筛选，勾选后预览。只有点击确认发送才会联系名单里的 HR。离开跟进页会暂停后续消息，已经发出的消息无法撤回。</p>' +
     '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
     '<h3>招呼语设置</h3><p>可选平台默认、模板随机、组合发送或 AI 智能。组合发送可勾选 2～3 条模板，调整顺序和最短间隔。预览不会联系招聘者。仅在主动选择 DeepSeek 并生成预览或授权投递后，才会把简历和 JD 摘要发送给 DeepSeek。</p>' +
@@ -561,7 +575,7 @@ function wire() {
   });
   for (const field of ['floor','ceiling','mode','activeDays','maxRequiredMonths',...advancedWords]) $(field).addEventListener('input',schedulePreview);
   click('advancedButton', () => setAdvanced(!state.expanded));
-  click('reset', () => { populate({}); alertUser(); schedulePreview(); });
+  click('reset', () => { populate({}); $('searchPages').value = '1'; $('onlyNew').checked = false; alertUser(); schedulePreview(); });
   click('save', async () => {
     commitTags();
     await api('preferences', { prefs:prefs() });
@@ -618,18 +632,21 @@ function wire() {
     click('confirmResume', () => { closeDialog(); return saveResume(); });
   });
 }
+function updateUsage(usage) {
+  $('used').textContent = usage.greets;
+  $('limit').textContent = usage.maxDailyGreets;
+  $('usage').max = usage.maxDailyGreets || 1;
+  $('usage').value = usage.greets;
+}
 async function init() {
   hydrate();
   const data = await api('state');
   state.sources = data.sources;
-  state.source = data.sources[0]?.id || '';
+  state.source = data.initialSource || data.sources[0]?.id || '';
   state.types = data.types;
   state.cities = data.cities;
   $('favoriteCount').textContent = state.favorites.length;
-  $('used').textContent = data.usage.greets;
-  $('limit').textContent = data.usage.maxDailyGreets;
-  $('usage').max = data.usage.maxDailyGreets || 1;
-  $('usage').value = data.usage.greets;
+  updateUsage(data.usage);
   populate(data.prefs);
   wire();
   refreshConnection().catch(onError);

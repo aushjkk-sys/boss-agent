@@ -10,7 +10,7 @@
 import { sleep } from './cdp.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 export { withApplyLock } from './apply-lock.mjs';
-import { loadTracker, markJobStatus, alreadyAttempted, reserveContact } from './tracker.mjs';
+import { loadTracker, markJobStatus, alreadyAttempted, reserveContact, recruiterKey } from './tracker.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
@@ -33,7 +33,17 @@ function normalizeThreshold(scores, minScore) {
  * Pure + local-state dry-run planner: decides which jobs are eligible to greet,
  * deduplicates against tracker.json, enforces minScore and remaining daily quota.
  */
-export function planApply({
+export function planApply(options) {
+  return planBatch(options, false);
+}
+
+// The Web workspace has already filtered these cards. Keep this entry point
+// separate so no CLI/MCP argument can bypass the scored or broad matching rules.
+export function planSelectedJobs({ jobs, greetings, limit, env, now }) {
+  return planBatch({ jobs, greetings, limit, env, now }, true);
+}
+
+function planBatch({
   jobs = [],
   evaluation = {},
   greetings = {},
@@ -43,7 +53,7 @@ export function planApply({
   limit = 10,
   env = process.env,
   now = Date.now(),
-} = {}) {
+} = {}, preselected) {
   if (matching && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
   const policy = matchingPolicy(matching, prefs);
   const usage = getDailyUsage(env, now);
@@ -53,11 +63,12 @@ export function planApply({
   const numericScores = (jobs || [])
     .map((j) => evaluation?.[j?.id]?.score)
     .filter((v) => typeof v === 'number' && !Number.isNaN(v));
-  const threshold = policy && minScore == null ? null : normalizeThreshold(numericScores, effectiveMinScore);
+  const threshold = preselected || (policy && minScore == null) ? null : normalizeThreshold(numericScores, effectiveMinScore);
 
   const candidates = [];
   const skipped = [];
   const seenIds = new Set();
+  const seenRecruiters = new Set();
 
   for (const job of jobs || []) {
     const id = job && job.id ? String(job.id).trim() : '';
@@ -65,6 +76,18 @@ export function planApply({
     seenIds.add(id);
 
     const tracked = tracker.jobs[id];
+    if (preselected) {
+      const key = recruiterKey(job) || tracked?.recruiterKey;
+      let reason = job.excluded || '';
+      if (job.valid === false) reason = '岗位已失效';
+      if (tracked?.recruiterKey && tracked.recruiterKey !== key) reason = '招聘者已变化，请重新核实';
+      if (key && seenRecruiters.has(key)) reason = '本批已包含同一位招聘者';
+      if (settings.mode !== 'platform' && !key) reason = '自定义招呼需要可核实的招聘者，请重新搜索';
+      if (reason) {
+        skipped.push({ id, title: job.title, company: job.company, reason });
+        continue;
+      }
+    }
     const status = tracked?.status || job.trackStatus;
     if (['applied', 'interview', 'ignored', 'pending'].includes(status)) {
       skipped.push({ id, title: job.title || '', company: job.company || '', reason: `本地已标记为 ${status}` });
@@ -96,6 +119,7 @@ export function planApply({
       continue;
     }
 
+    if (preselected) seenRecruiters.add(recruiterKey(job) || tracked?.recruiterKey);
     const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
     const draft = chooseGreeting(settings, job, remote ? '' : (greetings?.[id] || ev?.greeting));
     candidates.push({
@@ -114,7 +138,7 @@ export function planApply({
     });
   }
 
-  if (!policy) candidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  if (!policy && !preselected) candidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   const requestedLimit = Math.max(1, Math.floor(Number(limit || 10)));
   const maxAllowed = Math.min(requestedLimit, usage.remainingGreets);
   const selected = candidates.slice(0, maxAllowed);
@@ -125,7 +149,9 @@ export function planApply({
       id: item.id,
       title: item.title,
       company: item.company,
-      reason: usage.remainingGreets === 0 ? '今日打招呼配额已用完' : `超出本次上限（limit=${maxAllowed}）`,
+      reason: usage.remainingGreets === 0 ? '今日打招呼配额已用完' :
+        preselected ? (usage.remainingGreets < requestedLimit ? '超出今日剩余额度' : '超出本次投递上限') :
+          `超出本次上限（limit=${maxAllowed}）`,
     });
   }
 
@@ -148,6 +174,7 @@ export function executeApply(options) {
 async function executeApproved({
   cdp, port, candidates = [], jobs = [], env = process.env, now = () => Date.now(),
   delay = sleepRandom, onProgress = () => {}, contact = contactJob, getIdentity = sessionIdentity, generate,
+  verifyScope = () => {},
 } = {}) {
   const results = [], warnings = [];
   const time = () => typeof now === 'function' ? now() : now;
@@ -157,6 +184,7 @@ async function executeApproved({
   const identity = await getIdentity(env, port);
   if (!identity) throw new Error('请先登录 BOSS 直聘');
   const verifySettings = () => {
+    verifyScope();
     if (JSON.stringify(loadGreetingSettings(env)) !== snapshot) throw new Error('招呼语设置已变化，请重新预演');
   };
   let greetedCount = 0;
@@ -192,6 +220,10 @@ async function executeApproved({
           recordGreetUsage(1, env, ts, { warn });
         },
       });
+      if (outcome === 'filtered' && !reserved) {
+        results.push({ id, status: 'skipped', reason: '详情与本次筛选条件不符' });
+        continue;
+      }
       const old = outcome === 'already_greeted';
       if (outcome !== (reserved ? 'contacted' : 'already_greeted')) throw new Error('未能确认沟通结果，请核实');
       const customGreetingSent = !old && !!draft.text;

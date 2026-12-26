@@ -10,6 +10,13 @@
 .guide-heading time,.guide-sample small { font-size:13px; color:var(--muted) }
 .guide-card { min-width:0; padding:24px 26px }
 .guide-card p { margin-top:10px }
+.guide-run { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; padding:16px 20px; margin:16px 0; background:#f3f8f8; border-radius:10px }
+.guide-run dt { color:var(--muted); font-size:13px }
+.guide-run dd { margin:2px 0 0; color:var(--teal-deep); font-size:19px; font-weight:600; font-variant-numeric:tabular-nums }
+@media (max-width:800px) {
+  .guide-run { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:12px 14px }
+  .guide-run dd { font-size:17px }
+}
 .guide-steps { list-style:none; padding:0; margin:20px 0 0; counter-reset:guide-step }
 .guide-steps li { position:relative; padding-left:40px; counter-increment:guide-step }
 .guide-steps li+li { margin-top:17px }

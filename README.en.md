@@ -62,6 +62,14 @@ Start with local rules for clear titles. Choose **AI 只提关键词** to sugges
 
 Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.
 
+### One dashboard launch for 30 Agent internships on December 27, 2026
+
+One launch completed **30 of 30 first contacts in 7 min 37 s**. There were no interruptions, resumes, duplicate skips or unconfirmed sends. Timing covers the entire task from creation to automatic completion, including search, page checks, waiting and contact.
+
+- The nationwide task used local keyword extraction and filtering with AI off and the default BOSS greeting. It applied no salary, experience or recruiter activity filters and sent no extra templates, images or attachments.
+- The first page of `Agent 实习` yielded 27 contacts. The task advanced to page two, contacted three more recruiters and stopped before using the second query, `智能体 实习`. Of the 60 listings retrieved, four missed the role filter, two lacked a matching internship label and two lacked company information on the detail page. The last 22 were left untouched.
+- Matching job and recruiter IDs against the BOSS inbox verified 30 distinct recruiters. Each conversation showed the default greeting as its latest message. All titles included Agent or its Chinese equivalent and an internship label. The roles included engineering, product and operations. The test did not review every full job description or measure read rates. No platform warning appeared in this run. Future runs may still trigger verification.
+
 ### Observations from December 26, 2026
 
 Each run below ended with 30 verified first contacts. Active time adds the individual tasks. Elapsed time includes investigation and recovery between them.

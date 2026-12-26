@@ -1,5 +1,6 @@
 import { icon, hydrate } from './icons.js';
 import { createGreetingPanel } from './greetings.js';
+import { createFollowupPanel } from './followups.js';
 
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -7,8 +8,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;'
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const date = time => new Date(time).toLocaleDateString('zh-CN');
-const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置' };
-let greetingPanel;
+const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进' };
+let greetingPanel, followupPanel;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
@@ -434,8 +435,9 @@ async function navigate(view, batchId) {
   clearTimeout(timer);
   revision++;
   alertUser();
+  if (state.view === 'followups' && view !== 'followups') followupPanel.leave();
   state.view = view;
-  if (view === 'greetings') window.history.replaceState(null, '', '#' + view);
+  if (['greetings','followups'].includes(view)) window.history.replaceState(null, '', '#' + view);
   else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
   resetPage();
   const jobs = view === 'jobs';
@@ -454,10 +456,12 @@ async function navigate(view, batchId) {
   $('history').hidden = view !== 'history';
   $('resume').hidden = view !== 'resume';
   $('greetings').hidden = $('greetActions').hidden = view !== 'greetings';
+  $('followups').hidden = $('followActions').hidden = view !== 'followups';
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
   if (view === 'greetings') await greetingPanel.open(batchId);
+  if (view === 'followups') await followupPanel.open();
   if (view === 'resume') {
     if (state.savedResume === null) {
       $('resumeText').disabled = true;
@@ -524,6 +528,7 @@ function wireTags(field) {
 }
 function wire() {
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog });
+  followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view));
   click('menu', () => {
     if (matchMedia('(max-width:1000px)').matches) {
@@ -540,6 +545,7 @@ function wire() {
   click('help', () => modal('使用帮助',
     '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
     '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合查一页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
+    '<h3>HR 跟进</h3><p>同步最近的会话，按未回复时长筛选，勾选后预览。只有点击确认发送才会联系名单里的 HR。离开跟进页会暂停后续消息，已经发出的消息无法撤回。</p>' +
     '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
     '<h3>招呼语设置</h3><p>可选平台默认、模板随机、组合发送或 AI 智能。组合发送可勾选 2～3 条模板，调整顺序和最短间隔。预览不会联系招聘者。仅在主动选择 DeepSeek 并生成预览或授权投递后，才会把简历和 JD 摘要发送给 DeepSeek。</p>' +
     '<h3>数据保存位置</h3><p>偏好、简历和历史记录保存在项目本机数据目录。收藏仅保存在当前浏览器和端口。沟通额度来自项目的本地计数。</p>'));
@@ -627,7 +633,7 @@ async function init() {
   populate(data.prefs);
   wire();
   refreshConnection().catch(onError);
-  await navigate(location.hash === '#greetings' ? location.hash.slice(1) : 'jobs');
+  await navigate(['#greetings','#followups'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
   if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
 }
 init().catch(onError);

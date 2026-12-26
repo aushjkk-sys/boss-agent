@@ -78,7 +78,8 @@ export function loadSafety(env = process.env, { warn = () => {} } = {}) {
     const base = clone(DEFAULT_SAFETY);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
         (Object.hasOwn(raw, 'daily') && (!raw.daily || typeof raw.daily !== 'object' || Array.isArray(raw.daily))) ||
-        (Object.hasOwn(raw, 'maxDailyGreets') && (!Number.isInteger(raw.maxDailyGreets) || raw.maxDailyGreets < 1))) {
+        (Object.hasOwn(raw, 'maxDailyGreets') && (!Number.isInteger(raw.maxDailyGreets) || raw.maxDailyGreets < 1)) ||
+        (Object.hasOwn(raw, 'maxDailyReplies') && (!Number.isInteger(raw.maxDailyReplies) || raw.maxDailyReplies < 1))) {
       warn('安全配置或每日额度格式无效');
     }
     return {
@@ -127,7 +128,8 @@ export function getDailyUsage(env = process.env, now = Date.now(), options = {})
   if (Object.hasOwn(cfg.daily, day)) {
     const item = cfg.daily[day];
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
-        ('greets' in item && (!Number.isInteger(item.greets) || item.greets < 0))) {
+        ('greets' in item && (!Number.isInteger(item.greets) || item.greets < 0)) ||
+        ('replies' in item && (!Number.isInteger(item.replies) || item.replies < 0))) {
       options.warn?.('当日打招呼计数无效');
     }
   }

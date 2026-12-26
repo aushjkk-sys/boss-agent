@@ -11,6 +11,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { evalJs, sleep } from './cdp.mjs';
+import { withApplyLock } from './apply-lock.mjs';
 import { chatsDir, replyLogFile } from './paths.mjs';
 import { classifyMessage, detectRiskState, getDailyUsage, recordReplyUsage } from './safety.mjs';
 
@@ -285,7 +286,12 @@ export async function readThread({
  * - Defaults to dry-run preview unless `confirm === true`.
  * - Enforces daily reply quota in `safety.json` and logs every sent reply to `reply-log.jsonl`.
  */
-export async function sendChatReply({
+export async function sendChatReply(options = {}) {
+  if (options.confirm !== true) return sendReply({ ...options, confirm: false });
+  return withApplyLock(options.env || process.env, () => sendReply(options));
+}
+
+async function sendReply({
   cdp,
   bossName = '',
   company = '',

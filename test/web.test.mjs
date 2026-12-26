@@ -39,7 +39,7 @@ async function setup(t, handlers = {}, options = {}) {
 test('管理台仅监听回环地址，静态资源白名单，不暴露通用投递或发信接口', async t => {
   const { api, url, server, home } = await setup(t);
   assert.equal(server.address().address, '127.0.0.1');
-  for (const path of ['/','/app.js','/style.css','/mark.svg','/icons.js','/greetings.js','/greetings.css']) {
+  for (const path of ['/','/app.js','/style.css','/mark.svg','/icons.js','/greetings.js','/greetings.css','/followups.js','/followups.css']) {
     const res = await fetch(url + path);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
@@ -284,4 +284,33 @@ test('重新打开时可复用本机已读取的 JD，不将后续详情混入�
     assert.equal(jobs[0].jd, s.kind === 'search' ? '已保存的描述' : '');
     assert.doesNotMatch(JSON.stringify(jobs), /private/);
   }
+});
+
+test('管理台跟进只接受同步名单、当前预览和单次执行凭据，不能直接发任意文本', async t => {
+  const sent = [];
+  const item = { bossId:'id-1', jobId:'j-1', uid:12, bossName:'测试', bossTitle:'招聘专员', company:'示例公司',
+    direction:'outgoing', mid:'original', time:Date.now() - 86400001, lastMsg:'你好', reason:'' };
+  const { api } = await setup(t, {}, { followupOptions:{
+    inbox:async () => ({ identity:'test', items:[item] }),
+    deliver:async ({ expected, text, reserve }) => {
+      reserve();
+      sent.push(text);
+      return { ...expected, mid:'new', lastMsg:text, time:Date.now() };
+    },
+  } });
+  const { settings, version } = await api('followups/config');
+  settings.templates = ['想了解{公司}的岗位情况。'];
+  await api('followups/save', { settings, version });
+  const { items } = await api('followups/sync');
+  assert.equal(items[0].bossId, undefined);
+  await api('followups/preview', { keys:['id-1'], settings }, 400);
+  const p = await api('followups/preview', { keys:[items[0].key], settings });
+  await api('followups/start', { token:p.token, confirm:'true' }, 400);
+  const start = await api('followups/start', { token:p.token, confirm:true });
+  assert.equal(sent.length, 0);
+  await api('followups/next', { runId:start.runId }, 400);
+  const run = await api('followups/next', { runId:start.runId, ticket:start.ticket, text:'篡改' });
+  assert.equal(run.state, 'done');
+  await api('followups/next', start, 400);
+  assert.deepEqual(sent, ['想了解示例公司的岗位情况。']);
 });

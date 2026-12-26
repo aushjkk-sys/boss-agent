@@ -1,0 +1,231 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { runInNewContext } from 'node:vm';
+import { createFollowups, followupSettings } from '../src/core/followups.mjs';
+import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
+import { generateFollowup } from '../src/core/greetings.mjs';
+import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
+import { replyLogFile, trackerFile } from '../src/core/paths.mjs';
+import { recruiterKey } from '../src/core/tracker.mjs';
+
+const start = new Date(2026, 11, 26, 12).getTime();
+const hour = 3600000;
+function raw(i, { incoming = false, text = '您好，想了解这个岗位。', time = start - 36 * hour } = {}) {
+  return { name:'招聘者' + i, title:'招聘经理', brandName:'公司' + i, encryptBossId:'private-' + i, encryptJobId:'job-' + i,
+    uid:100 + i, unreadMsgCount:0, chatStatus:0, itemType:0, lastMsg:text, lastTS:time,
+    lastMessageInfo:{ fromId:incoming ? 100 + i : 1, toId:incoming ? 1 : 100 + i,
+      showText:text, msgId:800 + i, msgTime:time } };
+}
+
+function setup(t, items = [conversation(raw(1))], inject = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'boss-fu-test-'));
+  t.after(() => rmSync(home, { recursive:true, force:true }));
+  const env = { BOSS_JOB_HOME:home };
+  const sent = [];
+  let time = start;
+  const options = { env, now:() => time, inbox:async () => ({ identity:'account', items }),
+    deliver:async ({ identity, expected, text, reserve }) => {
+      assert.equal(identity, 'account');
+      expectLatest(items, expected);
+      reserve();
+      sent.push([expected.company, text]);
+      const latest = { ...expected, mid:'receipt-' + sent.length, direction:'outgoing', time, lastMsg:text };
+      items[items.findIndex(e => e.jobId === expected.jobId)] = latest;
+      return latest;
+    }, ...inject };
+  const service = createFollowups(options);
+  const plan = async (changes = {}, extra = {}) => {
+    const { items } = await service.sync();
+    return service.preview({ keys:items.map(e => e.key), settings:{ ...service.config().settings, ...changes }, ...extra });
+  };
+  const begin = async changes => service.start({ token:(await plan(changes)).token, confirm:true });
+  return { service, plan, begin, home, env, sent, items, options, advance:ms => { time += ms; } };
+}
+
+test('方向只能由匹配的消息标识确定，未读、敏感、未知或存在歧义的会话不可发送', async t => {
+  const outgoing = raw(1);
+  const entries = [outgoing, raw(2, { incoming:true, text:'可以聊聊。' }), raw(3, { incoming:true, text:'能安排面试吗？' }),
+    raw(4, { incoming:true, text:'发我一份简历' }), { ...raw(5), unreadMsgCount:1 }, { ...raw(6), lastTS:start },
+    { ...raw(7), filtered:true }, raw(8, { time:start - hour }), raw(9), { ...raw(10), encryptBossId:'private-9' }];
+  const { service, plan } = setup(t, entries.map(conversation));
+  const s = await service.sync();
+  assert.deepEqual(s.items.map(e => e.direction).slice(0, 2), ['outgoing', 'incoming']);
+  assert.equal(s.items[5].direction, 'unknown');
+  assert.ok(!JSON.stringify(s).includes('private-'));
+  assert.equal((await plan()).count, 1);
+  assert.equal((await plan({ waitHours:0 }, { includeReplies:true })).count, 3);
+  assert.throws(() => expectLatest([conversation(raw(1, { incoming:true }))], conversation(outgoing)), FollowupSkip);
+  assert.throws(() => expectLatest([conversation(outgoing), conversation(outgoing)], conversation(outgoing)), FollowupSkip);
+});
+
+test('预览和确认不发消息，组合按人逐条执行，重复请求、最短间隔和暂停均受约束', async t => {
+  const { service:f, plan, sent, advance, home } = setup(t, [1,2].map(i => conversation(raw(i))));
+  const p = await plan({ mode:'sequence', templates:['想了解{公司}的招聘进度。','还需要补充材料吗？'], intervalSeconds:3 });
+  assert.equal(p.count, 4);
+  assert.throws(() => f.start({ token:p.token, confirm:'true' }));
+  const r = f.start({ token:p.token, confirm:true });
+  assert.equal(f.config().activeRunId, r.runId);
+  assert.equal(sent.length, 0);
+  const one = await f.next(r);
+  assert.equal(one.entries[0].confirmed, 1);
+  await assert.rejects(f.next(r), /失效/);
+  assert.equal((await f.next(one)).delayMs, 3000);
+  f.control({ runId:r.runId, action:'pause' });
+  await assert.rejects(f.next(one));
+  advance(3000);
+  let state = f.control({ runId:r.runId, action:'resume' });
+  for (let i = 0; i < 3; i++) { state = await f.next(state); advance(3000); }
+  assert.equal(state.state, 'done');
+  assert.equal(state.quota.used, 4);
+  assert.equal(f.config().activeRunId, null);
+  assert.deepEqual(sent, [['公司1','想了解公司1的招聘进度。'],['公司1','还需要补充材料吗？'],
+    ['公司2','想了解公司2的招聘进度。'],['公司2','还需要补充材料吗？']]);
+  assert.equal((await plan({ waitHours:0, templates:['想了解 {公司} 的招聘进度。'] })).count, 0);
+  const file = join(home, 'chats', 'followups', recruiterKey(conversation(raw(1))) + '.json');
+  const log = JSON.parse(readFileSync(file));
+  assert.equal(log.hashes.length, 2);
+  assert.equal(log.pending, false);
+  assert.ok(!JSON.stringify(log).includes('公司1'));
+});
+
+test('按条核算共享上限，剩余不足时不会只发半组', async t => {
+  const { service, plan, env } = setup(t, [1,2].map(i => conversation(raw(i))));
+  recordReplyUsage(37, env, start);
+  const p = await plan({ mode:'sequence', dailyLimit:80 });
+  assert.equal(p.count, 2);
+  assert.equal(p.quota.remaining, 3);
+  assert.match(p.entries[1].reason, /额度/);
+  const r = service.start({ token:p.token, confirm:true });
+  recordReplyUsage(2, env, start);
+  const stopped = await service.next(r);
+  assert.equal(stopped.state, 'stopped');
+  assert.equal(stopped.quota.used, 39);
+});
+
+test('预览后有新消息或本地已标记面试时跳过，不能在请求里替换文案或收件人', async t => {
+  const { items, service, begin, sent, env } = setup(t, [1,2,3].map(i => conversation(raw(i))));
+  const r = await begin({ templates:['请问{公司}目前还在招聘吗？'] });
+  items[0] = conversation(raw(1, { incoming:true, text:'好的' }));
+  writeFileSync(trackerFile(env), JSON.stringify({ jobs:{ 'job-2':{ status:'interview' } } }));
+  const first = await service.next(r);
+  const second = await service.next(first);
+  const last = await service.next({ ...second, text:'其他内容', company:'另一家公司' });
+  assert.deepEqual(last.entries.map(e => e.status), ['skipped','skipped','sent']);
+  assert.deepEqual(sent, [['公司3','请问公司3目前还在招聘吗？']]);
+});
+
+test('发送前停止或会话变化不计数，并发请求不会重复占用', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { begin, service:f, env } = setup(t, undefined, { deliver:async ({ reserve }) => { await gate; reserve(); } });
+  const r = await begin();
+  const pending = f.next(r);
+  await assert.rejects(f.next(r), /正在执行/);
+  f.control({ ...r, action:'stop' });
+  release();
+  const result = await pending;
+  assert.equal(result.state, 'stopped');
+  assert.equal(getDailyUsage(env, start).replies, 0);
+});
+
+test('点击后回执不确定时全批停止，重启后仍保留待核实标记', async t => {
+  const { begin, service:f, options } = setup(t, [1,2].map(i => conversation(raw(i))), {
+    deliver:async ({ reserve, expected }) => { reserve(); return expected; },
+  });
+  const r = await f.next(await begin());
+  assert.equal(r.state, 'stopped');
+  assert.equal(r.quota.used, 1);
+  assert.deepEqual(r.entries.map(e => e.status), ['pending','waiting']);
+  const fresh = createFollowups(options);
+  const sync = await fresh.sync();
+  assert.match(sync.items[0].reason, /待核实/);
+  assert.equal(sync.items[1].reason, '');
+  await assert.rejects(f.next(r));
+});
+
+test('旧 CLI 回复、旧列表、过期预览、配置冲突及无效模板均被拦截', async t => {
+  const { service:f, plan, env, advance } = setup(t);
+  const file = replyLogFile(env);
+  mkdirSync(dirname(file), { recursive:true });
+  writeFileSync(file, JSON.stringify({ bossName:'招聘者1', company:'公司1', text:'之前发过了。' }) + '\n');
+  assert.equal((await plan({ templates:['之前 发过了。'] })).token, null);
+  const c = f.config();
+  const saved = f.save({ ...c, settings:{ ...c.settings, mode:'random', waitHours:2 } });
+  assert.equal(saved.settings.waitHours, 2);
+  assert.throws(() => f.save(c), /其他窗口/);
+  for (const changes of [{ templates:['相同','相 同'] }, { intervalSeconds:2 }, { dailyLimit:81 }, { waitHours:null },
+    { mode:'sequence', templates:['仅一条'] }, { templates:['https://example.com'] }]) {
+    assert.throws(() => followupSettings({ ...c.settings, ...changes }));
+  }
+  const old = await f.sync();
+  const p = await plan();
+  advance(11 * 60000);
+  assert.throws(() => f.start({ token:p.token, confirm:true }));
+  await assert.rejects(f.preview({ keys:[old.items[0].key], settings:c.settings }), /失效/);
+});
+
+test('AI 仅在主动生成时收到岗位、城市和公司，已回复的会话不会调用模型', async t => {
+  const seen = [];
+  const { env, plan, sent } = setup(t, [conversation(raw(1)), conversation(raw(2, { incoming:true, text:'你好' }))], {
+    generate:async job => { seen.push(job); return '请问入职后会参与哪些项目？'; },
+  });
+  await assert.rejects(plan({ mode:'ai' }, { generateAI:true }));
+  env.DEEPSEEK_API_KEY = 'test-only';
+  await assert.rejects(plan({ mode:'ai' }));
+  const p = await plan({ mode:'ai' }, { generateAI:true, includeReplies:true });
+  assert.equal(p.count, 1);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(seen, [{ title:'', company:'公司1', city:'' }]);
+  const msg = await generateFollowup({ ...seen[0], resume:'私人简历', lastMsg:'私密消息', bossName:'招聘者' }, env, async (_, request) => {
+    assert.deepEqual(JSON.parse(JSON.parse(request.body).messages[1].content), seen[0]);
+    return { ok:true, json:async () => ({ choices:[{ finish_reason:'stop', message:{ content:'想了解岗位情况。' } }] }) };
+  });
+  assert.equal(msg, '想了解岗位情况。');
+});
+
+test('实测页面回归：只忽略已知 PK 卡，按钮未启用不点击，启用后只点击一次并核对送达', () => {
+  const item = conversation(raw(1)), text = '请问目前还在招聘吗？';
+  const element = (props = {}) => ({ dataset:{}, isConnected:true, getBoundingClientRect:() => ({ width:1, height:1 }),
+    closest:() => null, querySelector:() => null, getAttribute:() => null, ...props });
+  const label = innerText => ({ innerText });
+  const info = { children:[item.bossName, item.company, '', item.bossTitle].map(label) };
+  const friend = element({ querySelector:sel => sel === '.name-box' ? info : null });
+  let clicks = 0, disabled = true;
+  const btn = element({ innerText:'发送', classList:{ contains:s => s === 'disabled' && disabled }, click:() => clicks++ });
+  const editor = element({ textContent:'', focus() {}, dispatchEvent:e => { if (e.type === 'keyup') disabled = !editor.textContent; } });
+  const row = (mid, msg, card) => element({
+    dataset:{ mid }, classList:{ contains:s => s === (card ? 'item-friend' : 'item-myself') },
+    querySelector:sel => ({ '.text-content':msg && label(msg), '.message-status':label('送达'),
+      '.articles-center .message-card-top-title':card && label(card) })[sel],
+  });
+  const log = [row(item.mid, item.lastMsg), row('card', '', '邀请投递简历')];
+  const root = element({ querySelector:sel => sel === '.base-info' ? info : null,
+    querySelectorAll:sel => sel === '.im-list .message-item' ? log : sel.includes('#chat-input') ? [editor] : [btn] });
+  const document = element({ querySelectorAll:sel => sel.includes('.friend-content') ? [friend] :
+    sel === '.chat-conversation' ? [root] : [] });
+  class Event { constructor(type) { this.type = type; } }
+  const ctx = { document, location:new URL('https://www.zhipin.com/web/geek/chat'), getComputedStyle:() => ({}), Event, KeyboardEvent:Event };
+  const phase = name => runInNewContext(chatExpression(item, name, [text], text), ctx);
+  assert.equal(phase('inspect').status, 'changed');
+  log[1] = row('card', '', '你与该职位竞争者PK情况');
+  assert.equal(phase('inspect').status, 'ready');
+  editor.textContent = '用户自己写的草稿';
+  assert.equal(phase('stage').status, 'draft');
+  assert.equal(editor.textContent, '用户自己写的草稿');
+  editor.textContent = '';
+  assert.equal(phase('stage').status, 'staged');
+  assert.equal(phase('check').status, 'disabled');
+  assert.equal(phase('send').status, 'disabled');
+  assert.equal(clicks, 0);
+  assert.equal(phase('update').status, 'updated');
+  assert.equal(phase('check').status, 'enabled');
+  assert.equal(phase('send').status, 'clicked');
+  assert.notEqual(phase('send').status, 'clicked');
+  assert.equal(clicks, 1);
+  assert.equal(phase('receipt').status, 'waiting');
+  log.push(row('new', text));
+  assert.equal(phase('receipt').mid, 'new');
+});

@@ -1,0 +1,274 @@
+import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
+import { CHAT_URL, INBOX_API_EXPR, normalizeInboxItem } from './chat.mjs';
+import { sessionIdentity } from './auto-contact.mjs';
+import { readRuntime } from './runtime.mjs';
+import { detectRiskState, classifyMessage } from './safety.mjs';
+
+export class FollowupError extends Error {}
+export class FollowupSkip extends FollowupError {}
+const stop = message => { throw new FollowupError(message); };
+const skip = message => { throw new FollowupSkip(message); };
+const validId = n => Number.isSafeInteger(n) && n > 0;
+
+// Do not infer sender from unread count, message wording, or position in the list.
+export function conversation(raw) {
+  const item = normalizeInboxItem(raw);
+  if (!item) return null;
+  const info = raw.lastMessageInfo || {};
+  const from = info.fromId, to = info.toId;
+  const exact = validId(raw.uid) && validId(from) && validId(to) && from !== to &&
+    validId(info.msgId) && validId(info.msgTime) && info.msgTime === raw.lastTS &&
+    item.lastMsg && item.lastMsg === info.showText?.trim?.() &&
+    Number.isInteger(raw.unreadMsgCount) && raw.unreadMsgCount >= 0;
+  const direction = exact && to === raw.uid ? 'outgoing' : exact && from === raw.uid ? 'incoming' : 'unknown';
+  let reason = '';
+  if (!raw.encryptBossId || !raw.encryptJobId || !item.bossName || !item.company || direction === 'unknown') {
+    reason = '无法确认收件人或消息方向';
+  } else if (raw.filtered || raw.isFiltered || raw.itemType !== 0 || raw.chatStatus !== 0) {
+    reason = '会话状态不支持跟进';
+  } else if (direction === 'incoming' && item.triage.category !== 'routine') {
+    reason = item.triage.category === 'resume_request' ? '对方索要简历，需人工处理' : item.triage.reason;
+  } else if (item.unreadCount) reason = '有未读消息，请先在 BOSS 查看';
+  return { ...item, direction, reason, mid: String(info.msgId || ''), time: raw.lastTS, uid: raw.uid };
+}
+
+export function sameThread(a, b) {
+  return a.bossId === b.bossId && a.jobId === b.jobId && a.uid === b.uid &&
+    a.bossName === b.bossName && a.company === b.company && a.bossTitle === b.bossTitle;
+}
+
+export function expectLatest(items, expected) {
+  const hits = items.filter(it => it.bossId === expected.bossId || it.jobId === expected.jobId);
+  const item = hits[0];
+  if (hits.length !== 1 || !sameThread(item, expected) || item.reason || item.mid !== expected.mid ||
+      item.direction !== expected.direction || item.time !== expected.time || item.lastMsg !== expected.lastMsg) {
+    skip('会话已变化或对方已回复，未继续发送');
+  }
+  return item;
+}
+
+async function checkPage(cdp) {
+  const state = await evalJs(cdp, '({href:location.href, body:document.body?.innerText.slice(0,600)})', { timeoutMs: 3500 });
+  const risk = detectRiskState(state || {});
+  if (risk.risk) stop(risk.reason);
+  if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
+}
+
+async function readList(cdp) {
+  await checkPage(cdp);
+  const result = await evalJs(cdp, INBOX_API_EXPR, { timeoutMs: 10000 });
+  if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
+  return result.list.slice(0, 50).map(conversation).filter(Boolean);
+}
+
+async function usingProfile(env, task) {
+  const port = readRuntime(env)?.port;
+  const identity = port && await sessionIdentity(env, port);
+  if (!identity) stop('请先在专用浏览器登录 BOSS');
+  const target = (await listTargets(port)).find(t => t.type === 'page' && t.url.startsWith('https://www.zhipin.com/') &&
+    !t.url.startsWith('https://www.zhipin.com/web/user/'));
+  if (!target) stop('请先打开已登录的 BOSS 网页');
+  const cdp = new CDP();
+  async function verify() {
+    if (readRuntime(env)?.port !== port || await sessionIdentity(env, port) !== identity) stop('登录账号已变化，请重新同步会话');
+  }
+  try {
+    await cdp.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
+    return await task({ cdp, port, identity, verify });
+  } finally { cdp.close(); }
+}
+
+export function readFollowupInbox(env) {
+  return usingProfile(env, async ({ cdp, identity, verify }) => {
+    const items = await readList(cdp);
+    await verify();
+    return { identity, items };
+  });
+}
+
+// Runs in a dedicated BOSS tab. The name is only a lookup hint. Before any
+// send, the active header AND exact last message id must match the API.
+function inChat(target, phase, parts, text) {
+  const visible = el => el?.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 &&
+    getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"],.v-leave-active');
+  const value = node => (node?.innerText || '').trim();
+  const clean = s => s.normalize('NFKC').replace(/\s/g, '');
+  const one = (root, sel) => {
+    const elements = [...root.querySelectorAll(sel)].filter(visible);
+    return elements.length === 1 ? elements[0] : null;
+  };
+  const onPage = () => location.origin === 'https://www.zhipin.com' && location.pathname === '/web/geek/chat' &&
+    !document.querySelector('.header-login-btn') && ![...document.querySelectorAll('.dialog-wrap,[role="dialog"]')].some(visible);
+  if (!onPage()) return { status: 'blocked' };
+  const matching = () => [...document.querySelectorAll('.user-list .friend-content')].filter(el => {
+    const fields = el.querySelector('.name-box')?.children;
+    return visible(el) && value(fields?.[0]) === target.bossName && value(fields?.[1]) === target.company &&
+      value(fields?.[3]) === target.bossTitle;
+  });
+  const matches = matching();
+  if (matches.length !== 1) return { status: matches.length ? 'ambiguous' : 'missing' };
+  const friend = matches[0];
+  if (phase === 'open') {
+    if (value(friend.querySelector('.last-msg-text')) !== target.lastMsg ||
+        friend.querySelector('.notice-badge')?.innerText.trim()) return { status: 'changed' };
+    friend.click();
+    return { status: 'opened' };
+  }
+  const root = one(document, '.chat-conversation');
+  if (!root) return { status: 'missing' };
+  const current = () => {
+    const header = root.querySelector('.base-info')?.children;
+    const title = value(root.querySelector('.position-name'));
+    return onPage() && root.isConnected && one(document, '.chat-conversation') === root &&
+      one(document, '.user-list .friend-content.selected') === friend &&
+      value(header?.[0]) === target.bossName && value(header?.[1]) === target.company &&
+      value(header?.[3]) === target.bossTitle && (!target.title || title === target.title);
+  };
+  // BOSS sometimes appends its own comparison card after a greeting. It is
+  // marked item-friend but is not a chat message in the inbox. Keep all other
+  // cards, including resume requests and interview invitations, in the log.
+  const rows = () => [...root.querySelectorAll('.im-list .message-item')].filter(row =>
+    !(row.classList.contains('item-friend') && !row.querySelector('.text-content') &&
+      value(row.querySelector('.articles-center .message-card-top-title')) === '你与该职位竞争者PK情况'));
+  const body = row => value(row?.querySelector('.text-content'));
+  const own = row => row?.classList.contains('item-myself');
+  const baseline = () => {
+    const log = rows();
+    const last = log.at(-1);
+    return current() && last?.dataset.mid === target.mid && body(last) === target.lastMsg &&
+      (target.direction === 'outgoing' ? own(last) : last.classList.contains('item-friend')) &&
+      !log.some(row => own(row) && parts.some(part => clean(body(row)) === clean(part)));
+  };
+  if (phase === 'receipt') {
+    const log = rows(), last = log.at(-1);
+    const label = value(last?.querySelector('.message-status'));
+    if (!current() || !own(last) || body(last) !== text || !last?.dataset.mid ||
+        log.at(-2)?.dataset.mid !== target.mid || !/^(已发送|已送达|送达|已读)$/.test(label)) return { status: 'waiting' };
+    return { status: 'confirmed', mid: last.dataset.mid };
+  }
+  if (!current()) return { status: 'missing' };
+  if (!baseline()) return { status: 'changed' };
+  const editor = one(root, '.chat-editor #chat-input[contenteditable="true"]');
+  const send = () => one(root, '.chat-editor button.btn-send');
+  if (!editor || editor.querySelector('img,video,a') || !send() || value(send()) !== '发送') return { status: 'draft' };
+  if (phase === 'inspect' || phase === 'stage') {
+    if (editor.textContent || root.dataset.bossFollowup) return { status: 'draft' };
+    const hr = rows().filter(row => row.classList.contains('item-friend') && body(row)).at(-1);
+    if (phase === 'inspect') return { status: 'ready', latestHR: body(hr) };
+    editor.focus();
+    if (!baseline() || editor.textContent) return { status: 'changed' };
+    root.dataset.bossFollowup = 'staged';
+    editor.textContent = text;
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    return { status: 'staged' };
+  }
+  if (root.dataset.bossFollowup !== 'staged' || editor.textContent !== text) return { status: 'changed' };
+  if (phase === 'update') {
+    // This editor updates Send on keyup, after processing the input event.
+    editor.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: '。', code: 'Period' }));
+    return { status: 'updated' };
+  }
+  if (phase === 'clear') {
+    editor.textContent = '';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Backspace', code: 'Backspace' }));
+    delete root.dataset.bossFollowup;
+    return { status: 'cleared' };
+  }
+  const btn = send();
+  if (!btn || btn.disabled || btn.classList.contains('disabled') || btn.classList.contains('disable') ||
+      btn.getAttribute('aria-disabled') === 'true') return { status: 'disabled' };
+  if (phase === 'check') return { status: 'enabled' };
+  if (phase !== 'send') return { status: 'blocked' };
+  root.dataset.bossFollowup = 'attempted';
+  btn.click();
+  return { status: 'clicked' };
+}
+
+export function chatExpression(item, phase, parts = [], text = '') {
+  const { bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
+  const target = { bossName, company, bossTitle, title, mid, direction, lastMsg };
+  return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text]) + ')';
+}
+
+async function verifyChat(tab, expected, parts) {
+  const run = phase => evalJs(tab, chatExpression(expected, phase, parts), { timeoutMs: 4500 });
+  for (let i = 0; i < 30; i++) {
+    await sleep(400);
+    const ready = await evalJs(tab, 'document.readyState === "complete" && !!document.querySelector(".user-list .friend-content")')
+      .catch(() => false);
+    if (ready) break;
+  }
+  await checkPage(tab);
+  const opened = await run('open');
+  if (opened?.status === 'blocked') stop('聊天页面有弹窗或需要验证，已停止');
+  if (opened?.status !== 'opened') skip('无法唯一定位当前会话，或列表已变化');
+  for (let i = 0; i < 12; i++) {
+    await sleep(350);
+    const result = await run('inspect');
+    if (result?.status === 'ready') {
+      if (classifyMessage(result.latestHR).category !== 'routine') skip('最近的 HR 消息需要人工处理');
+      return;
+    }
+    if (result?.status === 'draft') skip('存在草稿或无法确认发送按钮');
+    if (result?.status === 'blocked') stop('聊天页面异常，请核实');
+  }
+  skip('会话记录已变化、文案已发过或无法核实原消息');
+}
+
+// The caller owns the quota and permanent attempt marker. Reservation happens
+// immediately before the only operation capable of clicking Send.
+export function deliverFollowup({ env, identity, expected, parts, text, reserve }) {
+  return usingProfile(env, async ({ cdp, port, identity: current, verify }) => {
+    if (identity !== current) stop('登录账号已变化，请重新同步会话');
+    expectLatest(await readList(cdp), expected);
+    const tab = new CDP();
+    let targetId, clearDraft;
+    try {
+      ({ targetId } = await cdp.send('Target.createTarget', { url: CHAT_URL, background: true }, { timeoutMs: 5000 }));
+      const target = (await listTargets(port)).find(t => t.id === targetId);
+      await tab.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
+      await verifyChat(tab, expected, parts);
+      expectLatest(await readList(tab), expected);
+      await verify();
+      const run = phase => evalJs(tab, chatExpression(expected, phase, parts, text), { timeoutMs: 5500 });
+      if ((await run('stage'))?.status !== 'staged') skip('无法填入文案，未点击发送');
+      clearDraft = () => run('clear');
+      // A newly opened conversation can finish initializing its editor late.
+      // Wait only for the existing draft. Never retry the actual send.
+      let enabled = false;
+      for (let i = 0; i < 4; i++) {
+        await sleep(250);
+        if ((await run('update'))?.status !== 'updated') break;
+        await sleep(400);
+        const state = (await run('check'))?.status;
+        if (state === 'enabled') { enabled = true; break; }
+        if (state !== 'disabled') break;
+      }
+      if (!enabled) skip('会话变化或按钮不可用，未点击发送');
+      expectLatest(await readList(tab), expected);
+      await verify();
+      reserve();
+      clearDraft = null;
+      if ((await run('send'))?.status !== 'clicked') stop('未能核实发送动作，请检查原会话');
+      for (let i = 0; i < 9; i++) {
+        await sleep(500);
+        const receipt = await run('receipt');
+        if (receipt?.status !== 'confirmed') continue;
+        const matches = (await readList(tab)).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
+        const last = matches[0];
+        if (matches.length === 1 && sameThread(last, expected) && last.mid === receipt.mid &&
+            last.direction === 'outgoing' && last.lastMsg === text && !last.reason) {
+          await verify();
+          return last;
+        }
+        if (last?.mid !== expected.mid) break;
+      }
+      stop('未收到一致的消息回执，请在 BOSS 核实，禁止补发');
+    } finally {
+      if (clearDraft) await clearDraft().catch(() => {});
+      tab.close();
+      if (targetId) await cdp.send('Target.closeTarget', { targetId }, { timeoutMs: 2500 }).catch(() => {});
+    }
+  });
+}

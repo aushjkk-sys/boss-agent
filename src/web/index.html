@@ -8,6 +8,7 @@
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/greetings.css">
+  <link rel="stylesheet" href="/followups.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -20,6 +21,7 @@
       <button data-view="favorites"><i data-icon="bookmark"></i>我的收藏<span id="favoriteCount" class="side-count">0</span></button>
       <button data-view="history"><i data-icon="history"></i>搜索历史</button>
       <button data-view="tracker"><i data-icon="send"></i>投递记录</button>
+      <button data-view="followups"><i data-icon="followups"></i>HR 跟进</button>
       <div class="nav-label">个人管理</div>
       <button data-view="resume"><i data-icon="file"></i>我的简历</button>
       <button data-view="greetings"><i data-icon="message"></i>招呼语设置</button>
@@ -61,6 +63,10 @@
     <div class="workspace">
       <div class="page-heading">
         <h1 id="title">岗位筛选</h1>
+        <div id="followActions" class="actions" hidden>
+          <span id="followSyncTime"></span>
+          <button class="btn" id="followSync"><i data-icon="refresh" data-size="16"></i>同步会话</button>
+        </div>
         <div id="greetActions" class="actions" hidden>
           <button class="btn" id="revertGreeting">还原</button>
           <button class="btn primary" id="saveGreeting" disabled><i data-icon="save" data-size="17"></i>保存设置</button>
@@ -139,6 +145,77 @@
         <div id="pager"></div>
       </section>
       <section class="panel subpage" id="history" hidden></section>
+      <section id="followups" aria-label="HR 跟进" hidden>
+        <section class="panel follow-progress" id="followProgress" hidden>
+          <div class="fu-between">
+            <h2 id="followRunTitle">跟进进度</h2>
+            <div class="fu-line">
+              <button class="btn" id="followPause">暂停</button>
+              <button class="btn" id="followStop"><i data-icon="stop" data-size="15"></i>停止</button>
+              <button class="btn" id="followDone" hidden>返回会话列表</button>
+            </div>
+          </div>
+          <progress id="followBar" max="1" value="0" aria-label="跟进进度"></progress>
+          <div class="fu-between fu-stats"><span id="followTally"></span><span id="followCountdown" role="status"></span></div>
+          <p id="followRunReason"></p>
+          <div id="followResults"></div>
+        </section>
+        <div class="follow-layout" id="followLayout">
+          <section class="panel follow-inbox">
+            <div class="fu-inbox-head">
+              <div class="fu-between">
+                <h2>最近会话 <small id="followTotal"></small></h2>
+                <label class="fu-search"><i data-icon="search" data-size="16"></i><input id="followSearch" type="search" placeholder="搜索 HR、公司或岗位" aria-label="搜索 HR、公司或岗位"></label>
+              </div>
+              <div id="followFilters" role="group" aria-label="筛选会话">
+                <button data-fu-filter="all" aria-pressed="true">全部</button>
+                <button data-fu-filter="due">可跟进</button>
+                <button data-fu-filter="waiting" title="最后一条是我发的，包括以前回复过的 HR">未回复</button>
+                <button data-fu-filter="incoming">已回复</button>
+                <button data-fu-filter="manual">需人工</button>
+              </div>
+            </div>
+            <div class="fu-between fu-select"><label><input type="checkbox" id="followAll">全选可跟进</label>
+              <span id="followChosen" role="status"></span><button id="followClear">清空</button>
+            </div>
+            <div id="followRows" aria-label="最近聊天列表"></div>
+            <p id="followListHint"></p>
+          </section>
+          <div class="fu-compose">
+            <section class="panel fu-box">
+              <div class="fu-between"><h2>跟进方案</h2><button id="followSave"><i data-icon="save" data-size="15"></i>保存方案</button></div>
+              <fieldset id="followFields">
+                <label class="fu-after">我发出消息后，HR 未回复满 <input id="followHours" type="number" required min="0" max="720" step="1" aria-label="未回复小时数"> 小时</label>
+                <label class="fu-allow"><input type="checkbox" id="followReplies">允许选择已读的普通 HR 回复</label>
+                <div class="fu-label">发送方式</div>
+                <div class="fu-modes" id="followModes">
+                  <label><input type="radio" name="fuMode" value="fixed">固定模板</label>
+                  <label><input type="radio" name="fuMode" value="random">随机模板</label>
+                  <label><input type="radio" name="fuMode" value="sequence">组合发送</label>
+                  <label><input type="radio" name="fuMode" value="ai">AI 定制</label>
+                </div>
+                <div id="followCopy">
+                  <div class="fu-line fu-vars"><span>插入</span><button data-fu-var="岗位">{岗位}</button><button data-fu-var="公司">{公司}</button><button data-fu-var="城市">{城市}</button></div>
+                  <div id="followTemplates"></div>
+                  <button id="followAdd"><i data-icon="plus" data-size="15"></i>添加文案</button>
+                </div>
+                <p id="followModeHint"></p>
+                <div class="fu-limits">
+                  <label>最短发送间隔<span><input type="number" id="followInterval" required min="3" max="60" step="1" aria-label="最短发送间隔">秒</span></label>
+                  <label>每日消息上限<span><input type="number" id="followLimit" required min="1" max="80" step="1" aria-label="每日消息上限">条</span></label>
+                </div>
+              </fieldset>
+              <div class="fu-between fu-quota"><span id="followQuota"></span><span id="followEstimate"></span></div>
+              <button class="btn primary" id="followPreview" disabled><i data-icon="message" data-size="17"></i><span>预览跟进消息</span></button>
+              <p class="fu-note">预览不会发送。确认名单和文案后，才会逐条发送。</p>
+            </section>
+            <section class="panel fu-box fu-security">
+              <h3><i data-icon="shield" data-size="17"></i>发送前逐条核对</h3>
+              <p>会话变化、HR 新回复或文案重复时跳过。面试、薪资、联系方式和简历请求等请在 BOSS 处理。回执不明时停止，不自动补发。</p>
+            </section>
+          </div>
+        </div>
+      </section>
       <section id="greetings" aria-label="招呼语设置" hidden>
         <fieldset id="greetModes" disabled>
           <legend>首次沟通方式</legend>

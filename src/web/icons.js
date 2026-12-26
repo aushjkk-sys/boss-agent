@@ -1,5 +1,9 @@
 // All icon geometry is local. Only predefined paths are inserted into markup.
 const shapes = {
+  followups: '<path d="M14 20H4a2 2 0 0 1-2-2v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2"/><circle cx="8.5" cy="6" r="3.5"/><path d="M15 4h5a2 2 0 0 1 2 2v6l-3-2h-3"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  play: '<path d="M6 4l13 8-13 8z"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
   sequence: '<rect x="3" y="3" width="14" height="8" rx="2"/><path d="M7 7h6m-6 7v3a2 2 0 0 0 2 2h8l4 3V11a2 2 0 0 0-1-1M11 15h6"/>',
   up: '<path d="m6 15 6-6 6 6"/>',
   message: '<path d="M20 15a4 4 0 0 1-4 4H9l-6 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z"/><path d="M7 9h10M7 13h6"/>',

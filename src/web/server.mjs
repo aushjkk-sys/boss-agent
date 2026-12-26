@@ -6,6 +6,8 @@ import { loadResume, saveResume } from '../core/resume.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
   validateGreetingSettings, prepareGreeting, settingsVersion } from '../core/greetings.mjs';
 import { readPlatformGreeting } from '../core/greeting-guard.mjs';
+import { createFollowups } from '../core/followups.mjs';
+import { FollowupError } from '../core/followup-page.mjs';
 import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
 
 const assets = new Map([
@@ -13,6 +15,8 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript']],
   ['/greetings.js', ['greetings.js', 'text/javascript']],
   ['/greetings.css', ['greetings.css', 'text/css']],
+  ['/followups.js', ['followups.js', 'text/javascript']],
+  ['/followups.css', ['followups.css', 'text/css']],
   ['/icons.js', ['icons.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
@@ -44,8 +48,9 @@ function browserError(error) {
 }
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
-  probe = readPlatformGreeting, generate } = {}) {
+  probe = readPlatformGreeting, generate, followupOptions } = {}) {
   const workspace = createWorkspace(env);
+  const followups = createFollowups({ ...followupOptions, env });
   let busy = false;
   let generating = false;
   async function browser(name, params = {}) {
@@ -61,6 +66,19 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/state': return workspace.state();
       case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
       case '/api/history': return { jobs: workspace.history() };
+      case '/api/followups/config': return followups.config();
+      case '/api/followups/save': return followups.save(data);
+      case '/api/followups/sync': return followups.sync();
+      case '/api/followups/preview': return followups.preview(data);
+      case '/api/followups/start': return followups.start(data);
+      case '/api/followups/status': return followups.status(data);
+      case '/api/followups/control': return followups.control(data);
+      case '/api/followups/next': {
+        if (busy) throw new InputError('专用浏览器忙，请暂停后继续跟进');
+        busy = true;
+        try { return await followups.next(data); }
+        finally { busy = false; }
+      }
       case '/api/greetings': {
         const settings = loadGreetingSettings(env);
         return { settings, version: settingsVersion(settings), defaults: GREETING_DEFAULTS,
@@ -157,7 +175,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {
-      if (err instanceof InputError || err instanceof GreetingError) {
+      if (err instanceof InputError || err instanceof GreetingError || err instanceof FollowupError) {
         return json(400, { error: err.message });
       }
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });

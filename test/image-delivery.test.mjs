@@ -8,6 +8,7 @@ import { chatExpression, FollowupSkip } from '../src/core/followup-page.mjs';
 import { sendPicture } from '../src/core/image-delivery.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
+import { attachAfterContact } from '../src/core/application-image.mjs';
 
 const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const item = {bossId:'boss', jobId:'job', uid:1, company:'两字', bossName:'李老师', bossTitle:'HR',
@@ -89,4 +90,28 @@ test('选取文件之前再次核对本机图片，删除后不再发出',async 
     reserve();
   }}),/更换或删除/);
   assert.equal(getDailyUsage(args.env,Date.now()).replies,0);
+});
+
+test('首次沟通只衔接同账号、同招聘者、同岗位的最新招呼，任何变化都不追加图片',async t=>{
+  const args = make(t);
+  const now = Date.now(), waits = [];
+  const opts = {...args, job:{...item,id:item.jobId,title:'岗位'}, now:()=>now, startedAt:now-2000,
+    draft:{text:'第一条',messages:['第一条',item.lastMsg],intervalSeconds:3},
+    wait:async ms=>waits.push(ms),deliver:()=>assert.fail('会话不符')};
+  const one = {...item,time:now};
+  for (const items of [[],[one,one], ...[{jobId:'other'},{bossId:'other'},{direction:'incoming'},
+    {time:now-50000},{time:now+30000},{lastMsg:'其他'},{company:'其他'},{reason:'未读'},{bossName:'他人'}].map(p=>[{...one,...p}])]) {
+    const result = await attachAfterContact({...opts,inbox:async()=>({identity:args.identity,items})});
+    assert.equal(result.status,'skipped');
+  }
+  const changed = await attachAfterContact({...opts,inbox:async()=>({identity:'other',items:[one]})});
+  assert.equal(changed.status,'failed');
+  assert.match(changed.reason,/账号/);
+  const paused = await attachAfterContact({...opts,canSend:()=>false});
+  assert.equal(paused.status,'skipped');
+  let reads = 0;
+  const sent = await attachAfterContact({...opts,inbox:async()=>({identity:args.identity,items:reads++ ? [one] : []}),
+    deliver:async ({reserve,expected})=>{assert.equal(expected.title,'岗位');reserve();return ack;}});
+  assert.equal(sent.status,'sent');
+  assert.deepEqual(waits.slice(-2),[3000,800]);
 });

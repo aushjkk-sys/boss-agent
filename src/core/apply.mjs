@@ -8,6 +8,8 @@
  *   randomized delay between applications, and immediate platform circuit-breaker.
  */
 import { sleep } from './cdp.mjs';
+import { attachAfterContact } from './application-image.mjs';
+import { requireImage } from './resume-image.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 export { withApplyLock } from './apply-lock.mjs';
 import { loadTracker, markJobStatus, alreadyAttempted, reserveContact, recruiterKey } from './tracker.mjs';
@@ -170,7 +172,7 @@ export function executeApply(options) {
 async function executeApproved({
   cdp, port, candidates = [], jobs = [], env = process.env, now = () => Date.now(),
   delay = sleep, onProgress = () => {}, contact = contactJob, getIdentity = sessionIdentity, generate,
-  verifyScope = () => {}, readSettings = loadGreetingSettings,
+  verifyScope = () => {}, readSettings = loadGreetingSettings, picture,
 } = {}) {
   const results = [], warnings = [];
   const time = () => typeof now === 'function' ? now() : now;
@@ -186,7 +188,7 @@ async function executeApproved({
   let greetedCount = 0;
   let abortReason = '';
   for (const item of candidates) {
-    let reserved = false;
+    let reserved = false, startedAt;
     const job = jobs.find(j => j.id === item.id) || item;
     const { id, title, company } = item;
     try {
@@ -201,6 +203,7 @@ async function executeApproved({
       if (greetedCount > 0) await delay(randomApplyDelayMs());
       const verify = () => {
         verifySettings();
+        if (picture) requireImage(env,picture.id);
         getDailyUsage(env, time(), { warn });
       };
       verify();
@@ -211,6 +214,7 @@ async function executeApproved({
           verify();
           if (reserved) throw new Error('请勿重复沟通');
           const ts = time();
+          startedAt = ts;
           reserveContact(job, env, ts, settings.mode === 'sequence' ? settings.sequence.length : undefined);
           reserved = true;
           recordGreetUsage(1, env, ts, { warn });
@@ -230,10 +234,19 @@ async function executeApproved({
         draft.messages ? '组合发送已确认 ' + draft.messages.length + ' 条' :
         customGreetingSent ? '已发送自定义招呼' : '已通过平台发起沟通' });
       if (!old) greetedCount++;
+      const attachment = !old && picture ? await attachAfterContact({
+        ...picture, env, job, draft, startedAt, now:time, identity, verify,
+      }) : null;
       results.push({ id, title, company, status, customGreetingSent,
+        ...(attachment ? {attachment} : {}),
         ...(!old && draft.messages ? { confirmedCount: draft.messages.length } : {}),
         ...(!old ? { greetingSource: draft.source, reason: draft.note } : {}) });
       onProgress({ index: results.length, total: candidates.length, id, status });
+      if (['pending','failed'].includes(attachment?.status)) {
+        abortReason = attachment.reason;
+        warnings.push(abortReason);
+        break;
+      }
     } catch (err) {
       abortReason = err.message;
       warnings.push(abortReason);

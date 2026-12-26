@@ -35,6 +35,18 @@ test('程序按用户原词拆分方向和性质，不擅自增加搜索词或�
   assert.match(test('销售','在校/应届'),/岗位方向/);
 });
 
+test('本地提取不会自动将 Agent 翻译成智能体，补充中文方向后才会匹配纯中文标题', () => {
+  const config = keywords => taskConfig({...base,keywordSource:'local',prefs:{...base.prefs,keywords}});
+  const english = config(['agent实习']);
+  const both = config(['Agent 实习','智能体 实习']);
+  assert.deepEqual(english.prefs.directions,['agent']);
+  assert.deepEqual(english.prefs.jobTypes,['实习']);
+  assert.deepEqual(both.prefs.directions,['Agent','智能体']);
+  const job = {title:'智能体研发实习生',tags:[],city:'杭州'};
+  assert.match(filterCard(job,english,{city:'全国'}),/岗位方向/);
+  assert.equal(filterCard(job,both,{city:'全国'}),'');
+});
+
 test('快捷模式可以关闭已选 AI 招呼，保留模板选择，支持独立组合', () => {
   for (const preset of ['off','keywords','jd','all']) {
     for (const mode of ['template','platform','sequence','ai']) {

@@ -115,7 +115,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     let hint = ai ? pending ? '仅将搜索关键词发给 DeepSeek，可能产生费用。不会发送简历或 JD。' :
       '提取结果可编辑。预览、翻页、继续和复用不会重复提取关键词。' :
       source() === 'manual' ? '不提取。岗位方向留空时，按完整搜索关键词匹配。' :
-      '自动拆分搜索词中的岗位方向和招聘类型。可直接修改，BOSS 搜索词保持原样。';
+      '按固定规则拆分岗位方向和招聘类型，不自动补充别称。可手动修改，BOSS 搜索词保持原样。';
     if (!pending && source() !== 'manual' && terms().length && !config.prefs.directions.length)
       hint = '请补充具体岗位方向，例如外卖员、配送骑手。';
     if (manualTypes && suggestedTypes.length && keywords(suggestedTypes) !== keywords(types))

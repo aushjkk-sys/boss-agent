@@ -28,6 +28,22 @@ The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 
 
 This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
 
+### Diagnose a failed action locally
+
+Open **使用说明 → 排查日志** in the dashboard. Select a recent issue to inspect its steps, or switch to **全部操作** for filtering reasons and duplicate counts. A pending send may already have reached the recruiter. Check the original chat and the local delivery record before taking any action. An HTTP 200 upload alone does not confirm delivery.
+
+- **复制给本机 AI** copies read-only instructions with the local directory, trace and task identifiers. The dashboard does not send logs to a model. An assistant that uses a remote model may transmit the data it reads.
+- **复制反馈详情** copies the operation timeline, version and error details. Review the text before sharing it. Business names, recruiter information, identifiers, paths and error messages are unmasked. The logger does not collect full network payloads, cookies or résumé files as inputs.
+- Files are stored in `~/.dsh-boss-job/logs/` or `$BOSS_JOB_HOME/logs/`. Each `boss-YYYY-MM-DD.jsonl` file uses the local calendar date and contains one JSON event per line with a UTC timestamp. The first write each day keeps the last 14 calendar days of diagnostic files. This does not change delivery records or reconstruct earlier events.
+
+Run these read-only commands from the project root. Substitute a trace prefix or the complete task ID from the page. Both readers scan up to the latest 4 MiB and return at most 250 records. Open the files directly for older events.
+
+```bash
+node src/cli.mjs logs --errors --limit 20
+node src/cli.mjs logs --trace a1b2c3d4 --json
+node src/cli.mjs logs --run 12345678-1234-1234-1234-123456789abc --limit 250
+```
+
 ### Recruiter activity and résumé images
 
 The fork adds **仅在线** (online now) and **今日活跃** (active today, including online) to the original day-based filter. Open **更多筛选** in job search or the task center to choose a status, 3, 7, 30 or a custom number of days. A missing card badge is checked on the live job page. When a filter is active, unverifiable or out-of-range recruiters are skipped.

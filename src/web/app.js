@@ -652,6 +652,15 @@ function wire() {
 function updateUsage(usage) {
   $('used').textContent = usage.greets;
   $('sendInterval').textContent = usage.applyIntervalSeconds.join('～');
+  const hint = usage.platform;
+  const time = at => new Date(at).toLocaleTimeString('zh-CN',{ hour:'2-digit',minute:'2-digit',hour12:false });
+  $('platformUsage').dataset.kind = hint?.kind || '';
+  $('platformCount').textContent = Number.isSafeInteger(hint?.count) ?
+    hint.count + ' 次 · ' + time(hint.countAt) : '次数未知';
+  const status = { reminder:'收到次数提醒', last:'最后一次沟通', limit:'已达沟通上限' }[hint?.kind];
+  $('platformState').textContent = Number.isSafeInteger(hint?.remaining) ?
+    '提示时还剩 ' + hint.remaining + ' 次' : status ? time(hint.at) + ' ' + status : '暂未收到次数提示';
+  $('platformUsage').title = '仅显示本数据目录今天收到的 BOSS 提示，不根据本机尝试次数推算剩余额度';
 }
 async function init() {
   hydrate();

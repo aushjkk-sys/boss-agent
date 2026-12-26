@@ -35,9 +35,14 @@
     </nav>
     <div class="side-bottom">
       <div class="quota">
-        <div><i data-icon="bolt" data-size="16"></i>今日投递尝试</div>
+        <div><i data-icon="bolt" data-size="16"></i>本机今日投递尝试</div>
         <p><strong id="used">–</strong> 次</p>
         <span>投递间隔 <span id="sendInterval">8～15</span> 秒</span>
+        <div class="platform-usage" id="platformUsage" aria-live="polite">
+          <span>BOSS 今日提示</span>
+          <b id="platformCount">次数未知</b>
+          <small id="platformState">暂未收到次数提示</small>
+        </div>
         <svg class="lines" viewBox="0 0 170 100" fill="none" aria-hidden="true">
           <g stroke="currentColor" stroke-width=".75">
             <path d="M23 106C77 88 78 46 123 47S157 21 181 6"/>
@@ -236,7 +241,7 @@
                   <div class="select-box"><select id="taskMode"><option value="platform">平台默认</option><option value="template">随机模板</option><option value="sequence">组合发送</option><option value="ai">AI 生成 · DeepSeek</option></select><i data-icon="down" data-size="16"></i></div>
                 </div>
                 <div class="field"><label for="taskPages">每组搜索页数</label><input id="taskPages" type="number" min="1" step="1" placeholder="自动翻到末页"></div>
-                <div class="field"><label for="taskLimit">本次投递数量</label><input id="taskLimit" type="number" min="1" step="1" placeholder="不限，直到搜索完成或平台限制"></div>
+                <div class="field"><label for="taskLimit">本次投递数量 <small>按确认沟通计</small></label><input id="taskLimit" type="number" min="1" step="1" placeholder="不限，直到搜索完成或平台限制"></div>
               </div>
               <details id="taskAdvanced"><summary>更多筛选 <span id="taskExtraCount"></span></summary>
                 <div class="tc-fields">
@@ -487,8 +492,9 @@
             <details open><summary>只想投给最近活跃的招聘者，在哪里选？</summary><p>在「岗位筛选」或「任务中心」展开「更多筛选」，选择「招聘者活跃状态」。可选仅在线、今日活跃（含在线）、3 天、7 天、30 天或自定义天数。默认不限。卡片缺少标记时留到详情页核对，投递时仍无法确认就跳过。</p></details>
             <details><summary>沟通已成功，为什么没有收到图片回执？</summary><p>平台没有发出招呼、HR 已回复、图片入口不可用或收件人无法确认时会跳过。聊天连接不稳定时会停止选图。若已看到图片但结果仍待核实，请重新打开原会话，查看图片旁是否显示「送达」或「已读」。上传完成或出现预览都不能单独证明送达。请勿补发。同一张图片向同一招聘者只尝试一次，换岗位或换到跟进页也不会重发。替换图片后需重新预览。</p></details>
             <details open><summary>为什么搜得到，却没投递？</summary><p>先看任务的「执行记录」或一键海投预览中的「跳过或暂缓」。本地规则看标题、标签和招聘类型。选择校招包含春招、秋招，未标明类型的岗位可能被跳过。只支持网申、匿名代招、公司缺失和已联系的招聘者也会跳过。</p></details>
-            <details><summary>怎样设置薪资、页数和投递数量？</summary><p>月薪以千元计。最低填 12，默认按起薪时 10–15K 不通过，选择「区间有交集」则保留。面议保留。任务中心的页数留空会自动翻页，数量留空会处理全部搜索组或停在平台限制处。数量按尝试沟通计，跳过不占用。</p></details>
-            <details><summary>任务中断或出现「待核实」怎么办？</summary><p>先去 BOSS 原会话确认是否发出，避免补发。遇到验证、平台上限或登录变化时，先在专用浏览器处理。已暂停的任务可核对后继续，已停止的任务可复用条件。程序会按岗位和招聘者去重。</p></details>
+            <details><summary>怎样设置薪资、页数和投递数量？</summary><p>月薪以千元计。最低填 12，默认按起薪时 10–15K 不通过，选择「区间有交集」则保留。面议保留。想一次投 150 个岗位，在任务中心填 150，页数留空，按需填写多个城市和关键词，核对后启动一次。程序会自动翻页和切换搜索组，跳过已联系的岗位和招聘者。只把已确认的沟通计入进度。待核实的点击会预留名额，避免超投。数量留空会处理全部搜索组或停在平台限制处。</p></details>
+            <details><summary>为什么本机投递次数和 BOSS 显示的不一样？</summary><p>本机记录尝试次数。手机、其他设备上的沟通和平台未确认的点击都会造成差异。侧栏单独显示 BOSS 今天最近一次明确提示的次数和时间。没有提示时显示未知，不推算剩余额度。遇到可识别的普通次数提醒会关闭提醒并继续。最后一次沟通只核对本岗，确认后计入成功并停止。遇到明确上限立即停止，不会试投下一岗。</p></details>
+            <details><summary>任务中断或出现「待核实」怎么办？</summary><p>未知弹窗会暂停投递。请查看专用浏览器和本机日志目录下的 notices 文件夹，核对弹窗和原会话后再决定是否继续。发起过的沟通会保留防重标记，结果不明确时不会自动补发。遇到验证、平台上限或登录变化时停止任务。</p></details>
             <details><summary>关掉页面后还会投递吗？</summary><p>任务中心在本机后台运行，关掉管理台仍会继续。要中止请点「暂停」或「停止」。重启服务需手动继续。一键海投和 HR 跟进依赖当前页面，离开会暂停后续操作。已发出的消息无法撤回。</p></details>
             <details><summary>「未回复」和「从未回复」有什么区别？</summary><p>「未回复」表示最后一条由你发出。「从未回复」还会核对历史，排除以前回复过或记录无法确认的会话。跟进默认等待 24 小时，可修改。面试、薪资、联系方式和简历请求请本人处理。</p></details>
             <details><summary>简历和记录存在哪里？</summary><p>「我的简历」支持粘贴文字或导入 UTF-8 的 TXT、Markdown。保存只更新本机简历。偏好、任务和记录默认在 <code>~/.dsh-boss-job/</code>，可用 <code>BOSS_JOB_HOME</code> 指定目录。收藏只保存在当前浏览器和端口。开启外部 AI 前请检查资料。</p></details>

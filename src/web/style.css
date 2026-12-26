@@ -39,6 +39,11 @@ nav button[aria-current] svg { stroke-width:2 }
 .quota p { margin:5px 0 3px }
 .quota strong { font-size:23px; color:white; font-weight:600; margin-right:3px }
 .quota > span { position:relative; z-index:1 }
+.quota .platform-usage { display:grid; gap:3px; position:relative; z-index:1; margin-top:12px; padding-top:11px; border-top:1px solid #ffffff24; font-size:13px }
+.platform-usage b { color:#f4fafb; font-size:15px; font-weight:600 }
+.platform-usage small { color:#afc6d4; font-size:12px; line-height:1.5 }
+.platform-usage[data-kind="reminder"] small { color:#77e5ce }
+.platform-usage:is([data-kind="limit"],[data-kind="last"]) small { color:#ffce8b }
 progress::-webkit-progress-bar { background:#3a5162 }
 progress::-webkit-progress-value { background:#3ad4b5 }
 .lines { width:100%; color:#46dcc748; position:absolute; bottom:0; right:0 }

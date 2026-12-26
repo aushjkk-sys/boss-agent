@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { taskProgress } from '../src/web/tasks.js';
 import { startWeb } from '../src/web/server.mjs';
 
-test('投递数量达标时进度满格，搜索提前结束时按实际完成的搜索组显示', () => {
-  const task = { config:{ limit:1 }, total:1, completed:0, counts:{ attempted:1 } };
-  assert.deepEqual(taskProgress(task),{ value:1,max:1,text:'已尝试 1 / 1 次',detail:'第 1 / 1 组' });
+test('进度只计算确认沟通，待核实和搜完全部组都不会虚报达标', () => {
+  const task = { config:{ limit:1 }, total:1, completed:0, counts:{ attempted:1, sent:1 } };
+  assert.deepEqual(taskProgress(task),{ value:1,max:1,text:'已确认沟通 1 / 1 个',detail:'已尝试 1 次 · 第 1 / 1 组' });
+  assert.equal(taskProgress({...task,counts:{attempted:1,sent:0,pending:1}}).value,0);
   const exhausted = { ...task,config:{ limit:10 },completed:1 };
-  assert.deepEqual(taskProgress(exhausted),{ value:1,max:1,text:'已完成 1 / 1 组',detail:'已尝试 1 次' });
+  assert.deepEqual(taskProgress(exhausted),{ value:1,max:10,text:'已确认沟通 1 / 10 个',detail:'已尝试 1 次 · 第 1 / 1 组' });
   assert.equal(taskProgress({ ...task,config:{ limit:null },total:4,completed:2 }).text,'已完成 2 / 4 组');
 });
 

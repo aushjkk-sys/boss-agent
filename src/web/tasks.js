@@ -27,10 +27,10 @@ const keywords = list => (list || []).join('，');
 // A quantity-limited task can finish partway through its first search group.
 export function taskProgress(task) {
   const limit = task.config.limit;
-  if (limit && task.completed < task.total) {
-    const value = task.counts.attempted;
-    return { value, max:limit, text:'已尝试 ' + value + ' / ' + limit + ' 次',
-      detail:'第 ' + (task.completed + 1) + ' / ' + task.total + ' 组' };
+  if (limit) {
+    const value = task.counts.sent;
+    return { value, max:limit, text:'已确认沟通 ' + value + ' / ' + limit + ' 个',
+      detail:'已尝试 ' + task.counts.attempted + ' 次 · 第 ' + Math.min(task.completed + 1,task.total) + ' / ' + task.total + ' 组' };
   }
   return { value:task.completed, max:task.total, text:'已完成 ' + task.completed + ' / ' + task.total + ' 组',
     detail:'已尝试 ' + task.counts.attempted + ' 次' };
@@ -262,7 +262,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('岗位方向',keywords(p.directions) || (config.keywordSource === 'ai' && needsExtraction() ? '待提取' : '待填写')) +
       value('招聘类型',keywords(p.jobTypes) || '不限') + value('薪资范围',salary) +
       value('每组页数',config.pages ? config.pages + ' 页' : '自动翻到末页') +
-      value('投递数量',config.limit ? '最多 ' + config.limit + ' 个' : '不限') +
+      value('投递数量',config.limit ? '确认沟通 ' + config.limit + ' 个' : '不限') +
       value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'DeepSeek + 本地条件' : '本地规则') +
       value('图片简历',withPicture ? '招呼确认后发一张' : '不发送') +
       (p.maxRequiredMonths != null ? value('经验上限',p.maxRequiredMonths + ' 个月') : '') +
@@ -277,7 +277,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskSummaryTitle').textContent = editing ? '执行计划' : '本次设置';
     setHtml('taskSummary',scope(config,editing ? $('taskImage').checked : !!config.imageId) +
       '<div class="tc-footnote">' + icon('shield',17) +
-      '<span>后台自动翻页，按岗位和招聘者去重。投递间隔 8～15 秒，遇到平台限制自动停止。</span></div>');
+      '<span>后台自动翻页，按岗位和招聘者去重。投递间隔 8～15 秒。普通次数提醒自动确认，达到目标或平台上限即停止。</span></div>');
     if (!editing) return;
     const enabled = [...Object.keys(extras),'taskMonths','taskActivity'].filter(id => $(id).value.trim()).length +
       Number($('taskSalary').value === 'overlap');

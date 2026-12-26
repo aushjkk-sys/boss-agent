@@ -1,5 +1,5 @@
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
-import { CHAT_URL, INBOX_API_EXPR, normalizeInboxItem } from './chat.mjs';
+import { CHAT_URL, INBOX_API_EXPR, conversation } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
@@ -9,29 +9,7 @@ export class FollowupError extends Error {}
 export class FollowupSkip extends FollowupError {}
 const stop = message => { throw new FollowupError(message); };
 const skip = message => { throw new FollowupSkip(message); };
-const validId = n => Number.isSafeInteger(n) && n > 0;
-
-// Do not infer sender from unread count, message wording, or position in the list.
-export function conversation(raw) {
-  const item = normalizeInboxItem(raw);
-  if (!item) return null;
-  const info = raw.lastMessageInfo || {};
-  const from = info.fromId, to = info.toId;
-  const exact = validId(raw.uid) && validId(from) && validId(to) && from !== to &&
-    validId(info.msgId) && validId(info.msgTime) && info.msgTime === raw.lastTS &&
-    item.lastMsg && item.lastMsg === info.showText?.trim?.() &&
-    Number.isInteger(raw.unreadMsgCount) && raw.unreadMsgCount >= 0;
-  const direction = exact && to === raw.uid ? 'outgoing' : exact && from === raw.uid ? 'incoming' : 'unknown';
-  let reason = '';
-  if (!raw.encryptBossId || !raw.encryptJobId || !item.bossName || !item.company || direction === 'unknown') {
-    reason = '无法确认收件人或消息方向';
-  } else if (raw.filtered || raw.isFiltered || raw.itemType !== 0 || raw.chatStatus !== 0) {
-    reason = '会话状态不支持跟进';
-  } else if (direction === 'incoming' && item.triage.category !== 'routine') {
-    reason = item.triage.category === 'resume_request' ? '对方索要简历，需人工处理' : item.triage.reason;
-  } else if (item.unreadCount) reason = '有未读消息，请先在 BOSS 查看';
-  return { ...item, direction, reason, mid: String(info.msgId || ''), time: raw.lastTS, uid: raw.uid };
-}
+export { conversation };
 
 export function sameThread(a, b) {
   return a.bossId === b.bossId && a.jobId === b.jobId && a.uid === b.uid &&

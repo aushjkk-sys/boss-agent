@@ -34,12 +34,40 @@
 #taskPresets [data-preset=keywords] { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px 5px }
 .tc-recommended { padding:1px 5px; border-radius:5px; background:var(--mint); color:var(--teal-deep); font-size:11px; font-weight:600; line-height:1.5; white-space:nowrap }
 #taskPresets [aria-pressed=true] .tc-recommended { background:#ffffff26; color:white }
-.tc-extract { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:-9px }
+.tc-source-line,.tc-direction-add { display:flex; align-items:center; gap:9px; min-width:0 }
+.tc-source-line { flex-wrap:wrap }
+.tc-source-line .select-box { min-width:0; flex:1 1 170px }
+.tc-source-line .btn,.tc-direction-add .btn { color:var(--teal-deep); border-color:#a4dbd3; font-weight:600 }
+.tc-source-line .btn { height:42px; background:var(--mint) }
+.tc-source-line .btn:hover,.tc-direction-add .btn:hover { background:#d4f5ee }
+.tc-extract { margin-top:-9px }
 .tc-extract p,.tc-presets p { margin:0; font-size:13px; color:var(--muted); line-height:1.6; overflow-wrap:anywhere }
-.tc-extract p { flex:1 1 240px }
-.tc-extract .btn { height:34px; padding-inline:12px; color:var(--teal-deep); font-size:13px }
 .tc-extract[data-remote=true] p { color:#94601a }
-#taskDirections:disabled { background:#f6f8fa; color:var(--muted) }
+.tc-direction-editor { min-width:0; padding:14px 16px; margin-top:-6px; scroll-margin-block:20px; border:1px solid #bee4de; border-radius:10px; background:#f6fbfa; font-size:13px }
+.tc-direction-editor:focus-visible { outline:2px solid #56b7aa; outline-offset:2px }
+.tc-direction-editor .tc-row { flex-wrap:wrap; gap:4px 12px }
+.tc-direction-editor h3 { display:flex; align-items:center; gap:6px; font-size:14px }
+.tc-direction-editor h3 i,.tc-direction-editor h3 span { color:var(--teal-deep) }
+.tc-direction-editor h3 span { font-size:12px; font-weight:500 }
+.tc-direction-editor .tc-link { font-size:13px }
+#taskDirectionTags,#taskDirectionMissing { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-top:10px }
+#taskDirectionTags:empty { display:none }
+.tc-direction-tag { display:inline-flex; align-items:center; max-width:100%; min-width:0; gap:7px; color:#145e56; background:#dcf4ee; border-radius:7px; padding:2px 3px 2px 10px; font-size:14px; font-weight:600 }
+.tc-direction-tag[data-origin=ai] { color:#594198; background:#eee9ff }
+.tc-direction-tag[data-origin=manual] { color:#245d96; background:#e2efff }
+.tc-direction-tag[data-origin=saved] { color:#42556b; background:#e8eff4 }
+.tc-direction-tag>span:first-child { overflow-wrap:anywhere; min-width:0 }
+.tc-origin { font-size:11px; font-weight:500; white-space:nowrap; padding-left:7px; border-left:1px solid #1831452b }
+.tc-direction-tag button { width:26px; height:26px; border-radius:5px; flex-shrink:0 }
+.tc-direction-tag button:hover { background:#ffffffbd; color:#a63a29 }
+#taskDirectionMissing { color:#905613 }
+#taskDirectionMissing button { gap:3px; text-align:left; max-width:100%; font-size:13px; overflow-wrap:anywhere; white-space:normal; color:#7f4c10; background:#fff4df; padding:4px 9px; border:1px dashed #e5c698; border-radius:6px }
+.tc-direction-add { margin-top:12px }
+.tc-direction-add input { flex:1; border:1px solid #d2e0df; border-radius:8px; height:38px; padding:0 11px }
+.tc-direction-add input:focus { border-color:#32b4a2; box-shadow:0 0 0 3px #00a58c12 }
+.tc-direction-add .btn { height:38px; padding-inline:14px; gap:4px }
+#taskDirectionStatus { color:#536c75; margin-top:7px }
+#taskDirectionStatus[data-warn=true] { color:#915817 }
 #taskTypes { flex-wrap:wrap; gap:8px }
 #taskTypes button { font-size:14px; background:#f3f6f8; border:1px solid transparent; border-radius:7px; color:#54657a; padding:5px 15px }
 #taskTypes button:hover { border-color:#beebe4 }
@@ -106,6 +134,10 @@
 }
 @media(max-width:620px) {
   #taskPresets { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .tc-source-line .btn { flex:1 1 auto }
+  .tc-direction-editor { padding:12px }
+  .tc-direction-add .btn { padding-inline:10px }
+  .tc-direction-tag button { width:30px; height:30px }
   .tc-fields,.tc-side { grid-template-columns:1fr }
   .tc-controls { width:100% }
   #taskTypes button { padding:5px 10px }

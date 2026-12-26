@@ -46,6 +46,7 @@ async function api(route, data = {}) {
 let toastTimer;
 function toast(message) {
   clearTimeout(toastTimer);
+  if (!message) { $('toast').hidden = true; return; }
   $('toast').textContent = message;
   $('toast').hidden = false;
   toastTimer = setTimeout(() => $('toast').hidden = true, message.length > 26 ? 5600 : 3100);

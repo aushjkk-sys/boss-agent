@@ -68,6 +68,20 @@ Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job
 
 ### Agent internships on December 27, 2026
 
+**Live test of the keyword editor.** Both groups searched nationwide for exactly `agent实习`. One DeepSeek request took 396 ms and returned `agent工程师`, `Agent开发工程师`, `智能体开发工程师` and the internship type. Group A kept all suggestions. For B, the tester reused A’s settings, manually added `agent` with the + button and removed the three suggestions. This made no further model calls.
+
+| Role filter | Listings scanned | Confirmed contacts | Task time | Stop reason |
+| --- | --- | --- | --- | --- |
+| A · Unedited suggestions | 90 across 3 pages | 3 | 41 s | Reached page limit |
+| B · Manually kept only `agent` | 30 on page 1 | 5 | 1 min 31 s | Reached contact limit |
+
+Each task started once in the dashboard with a three-page limit, five attempts, local filtering and the platform greeting. There were no attachments, interruptions or unconfirmed sends. Times exclude extraction. The contact counts differ, so the times do not measure relative speed.
+
+- **Same-title replay.** Filtering the same 81 distinct listings from A by title and internship type produced 3 matches for A and 64 for B. The 61 additional matches included `Agent 应用实习生`. In a separate offline replay, adding `agent` while retaining all three suggestions also matched 64 titles. This measures title coverage only. The replay used no tags, experience fields or job descriptions.
+- **Post-run checks.** All five jobs contacted in B appeared in A’s results and were filtered out. All eight conversations had different recruiters. The eight listings were internships with Agent development, product or evaluation work. Two listings from one company had identical titles and descriptions, leaving seven distinct descriptions.
+
+#### Earlier checks and live runs that day
+
 **Single-input dashboard check.** With only `agent实习` entered, local extraction and DeepSeek each returned the role `agent` and the hiring type `实习` on one attempt each. Neither added `智能体`. The AI extraction endpoint took 391 ms. No result was edited and no application task was launched.
 
 **Separate prompt check.** We ran `deepseek-flash` three times per prompt with the same input, `agent实习`. Both the original prompt and a variant requiring common Chinese and English equivalents returned exactly `agent` and `智能体` together once in three attempts. The other two original responses added a development specialization. The other two variant responses returned only `agent`. This small sample does not establish an improvement. These six checks were separate from the dashboard check and live tasks. The production prompt was unchanged.

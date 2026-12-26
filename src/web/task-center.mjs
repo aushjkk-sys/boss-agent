@@ -270,9 +270,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         contactRecruiterKey(job, env);
         return contact(job, { ...options,
           prepareJob:async (cdp, source) => {
-            const live = await detail(cdp, source, config.prefs);
+            const live = await detail(cdp, source, config.prefs, undefined, why => { excluded = why; });
             verify(task);
-            if (!live) { excluded = '岗位详情与指定筛选条件不符'; return null; }
+            if (!live) { excluded ||= '岗位详情与指定筛选条件不符'; return null; }
             if (config.ai) {
               await verifyIdentity(task, session.port);
               let decision;

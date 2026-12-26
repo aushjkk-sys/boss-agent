@@ -5,9 +5,10 @@ import { findChrome } from '../core/chrome.mjs';
 import { openSession } from '../core/session.mjs';
 import { evalJs } from '../core/cdp.mjs';
 import { DETAIL_EXPR, parseDetail } from '../core/detail.mjs';
+import { buildDetailUrl, sameJob } from '../core/contact-page.mjs';
 import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs } from '../core/matching.mjs';
-import { getDailyUsage, dateKey, randomApplyDelayMs } from '../core/safety.mjs';
+import { getDailyUsage, dateKey, randomApplyDelayMs, detectRiskState, PAGE_RISK_EXPR } from '../core/safety.mjs';
 import { loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { loadResume } from '../core/resume.mjs';
 import { contactRecruiterKey } from '../core/tracker.mjs';
@@ -34,18 +35,29 @@ export const safeReason = reason => {
 // Search results use the brand; details can use the full legal company name.
 // Bind the live JD to the exact posting and recruiter before using its fields
 // for the existing atomic check-and-click guard or the optional AI provider.
-export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs) {
+export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs, onSkip) {
   const raw = await evaluate(cdp, DETAIL_EXPR, { timeoutMs: 8000 });
   const { job } = parseDetail(raw);
-  const url = job && URL.canParse(job.url) ? new URL(job.url) : null;
-  check(job?.jd && job.id === card.id && url?.origin === 'https://www.zhipin.com' &&
-    url.pathname === '/job_detail/' + card.id + '.html' &&
-    normalize(job.title) === normalize(card.title) && job.company &&
+  const expectedUrl = buildDetailUrl(card.id);
+  check(job?.jd && job.id === card.id && sameJob(job.url, expectedUrl) &&
+    normalize(job.title) === normalize(card.title) &&
     (!card.bossName || job.bossName === card.bossName) &&
     (!card.city || normalize(job.city) === normalize(card.city)) &&
     (!card.salary || normalize(job.salary) === normalize(card.salary)), '岗位信息或招聘者已变化');
   const brand = normalize(card.company);
-  check(brand && (normalize(job.company) === brand || raw.brands?.some(name => normalize(name) === brand)),
+  const brands = Array.isArray(raw.brands) ? raw.brands : [];
+  // A masked brand can appear verbatim on the agency's page. That is not proof of the employer.
+  const anonymous = /某.*(?:公司|企业|集团|机构|银行|大厂)|^(?:雇主|公司|企业)(?:名称)?(?:匿名|保密|未公开)$/.test(brand);
+  const agency = [job.bossTitle, ...brands].some(name => /猎头|代招/.test(name));
+  if (anonymous || (!job.company && agency)) {
+    const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
+    const risk = detectRiskState(page);
+    check(!risk.risk, risk.reason);
+    check(sameJob(page?.href, expectedUrl), '当前页面与授权岗位不符');
+    onSkip?.('匿名代招，无法核实实际雇主');
+    return null;
+  }
+  check(job.company && brand && (normalize(job.company) === brand || brands.some(name => normalize(name) === brand)),
     '无法核实岗位所属公司或招聘者');
   const complete = { ...job, bossId:card.bossId, verifiedBrand:card.company,
     activeText:job.activeText || card.activeText };
@@ -159,7 +171,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     working = true;
     run.ticket = randomUUID();
     entry.status = 'sending';
-    let session, interrupted = false, reserved = false;
+    let session, interrupted = false, reserved = false, excluded = '';
     const verifyScope = () => {
       expire();
       if (run.state === 'stopped' || (!reserved && run.state === 'paused')) {
@@ -182,7 +194,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
           verifyScope();
           contactRecruiterKey(job, env);
           return contact(job, { ...options,
-            prepareJob:(cdp, card) => readApplicationDetail(cdp, card, run.prefs),
+            prepareJob:(cdp, card) => readApplicationDetail(cdp, card, run.prefs, evalJs, why => { excluded = why; }),
             reserve() {
               options.reserve();
               reserved = true;
@@ -194,7 +206,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (result.aborted) throw new InputError(result.abortReason);
       if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
         entry.status = 'skipped';
-        entry.reason = outcome.reason || 'BOSS 显示此前已经沟通';
+        entry.reason = excluded || outcome.reason || 'BOSS 显示此前已经沟通';
       } else {
         entry.status = 'sent';
         entry.reason = outcome.greetingSource === 'fallback' ? '已使用备用模板' : '';

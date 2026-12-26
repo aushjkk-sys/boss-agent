@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { recordSeen, markJobStatus, loadTracker } from '../src/core/tracker.mjs';
 import { saveGreetingSettings } from '../src/core/greetings.mjs';
-import { getDailyUsage, recordGreetUsage } from '../src/core/safety.mjs';
+import { getDailyUsage, recordGreetUsage, PAGE_RISK_EXPR } from '../src/core/safety.mjs';
+import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
@@ -260,6 +261,59 @@ test('实时读取同一岗位 JD，允许简称、标题空格差异，拒绝�
     { url:'https://www.zhipin.com/job_detail/other.html' },{ url:'https://example.org/job_detail/a.html' },{ jd:'' }]) {
     await assert.rejects(read(patch));
   }
+});
+
+test('一键海投跳过匿名代招，保留原因，继续处理已确认名单中的下一岗', async t => {
+  const data = [{ ...jobs[0],company:'深圳某大型通信/网络设备上市公司' },jobs[1]];
+  const clicks = [];
+  const f = fixture(t,{ data,options:{ contact:async (job,options) => {
+    const url = 'https://www.zhipin.com/job_detail/' + job.id + '.html';
+    const cdp = { send:async (method,{expression}) => {
+      assert.equal(method,'Runtime.evaluate');
+      if (expression === PAGE_RISK_EXPR) return {result:{value:{href:url,body:''}}};
+      assert.equal(expression,DETAIL_EXPR);
+      const employer = job.id === 'a' ? {company:'',brands:['咨询公司','猎头顾问']} : {};
+      return {result:{value:{...job,...employer,url,jd:'服务端开发'}}};
+    }};
+    if (!await options.prepareJob(cdp,job)) return 'filtered';
+    options.reserve();
+    clicks.push(job.id);
+    return 'contacted';
+  }}});
+  const first = await f.app.next(await f.start({ids:['a','b']}));
+  assert.equal(first.state,'running',first.reason);
+  assert.equal(first.entries[0].status,'skipped');
+  assert.match(first.entries[0].reason,/无法核实.*雇主/);
+  assert.equal(first.quota.greets,0);
+  assert.equal(loadTracker(f.env).jobs.a,undefined);
+  f.tick(first.delayMs);
+  const done = await f.app.next(first);
+  assert.equal(done.state,'done');
+  assert.equal(done.quota.greets,1);
+  assert.deepEqual(clicks,['b']);
+});
+
+test('匿名代招仅在岗位和招聘者核对通过后跳过，不能掩盖错误页、资料变化或风控', async () => {
+  const card = { ...jobs[0],company:'某知名互联网公司',salary:'12-20K' };
+  const raw = { ...card,url:'https://www.zhipin.com/job_detail/a.html',jd:'Java 开发',
+    company:'',brands:['猎头顾问'] };
+  const read = (patch = {}, body = '', source = card, href = raw.url) => readApplicationDetail(null,source,prefs,
+    async (_,expr) => expr === PAGE_RISK_EXPR ? {href,body} : {...raw,...patch});
+  assert.equal(await read(),null);
+  assert.equal(await read({company:'示例人才服务有限公司'}),null);
+  assert.equal(await read({company:card.company,brands:[card.company]}),null);
+  assert.equal(await read({brands:[],bossTitle:'猎头顾问'},'',jobs[0]),null);
+  assert.equal((await read({company:jobs[0].company},'',jobs[0])).verifiedBrand,jobs[0].company);
+  for (const patch of [{title:'新职位'},{bossName:'另一位招聘者'},{city:'上海'},{salary:'11-21K'},
+    {url:'https://www.zhipin.com/job_detail/b.html'},{jd:''}]) {
+    await assert.rejects(read(patch),/岗位信息或招聘者已变化/);
+  }
+  await assert.rejects(read({},'今日沟通人数已达上限'),/上限/);
+  await assert.rejects(read({},'请完成验证'),/安全验证/);
+  await assert.rejects(read({},'请先登录'),/登录/);
+  await assert.rejects(read({},'',card,'https://www.zhipin.com/job_detail/b.html'),/授权岗位/);
+  await assert.rejects(read({brands:[]},'',jobs[0]),/岗位|公司/);
+  await assert.rejects(read({company:'其他公司'},'',jobs[0]),/公司/);
 });
 
 test('跟进或其他进程占用投递锁时停止，不触发沟通，不占用当日次数', async t => {

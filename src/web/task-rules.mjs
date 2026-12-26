@@ -89,7 +89,7 @@ export function taskCard(raw) {
 
 export function filterCard(card, config, group) {
   const { prefs, ai } = config;
-  if (cityKey(card.city) !== cityKey(group.city)) return '工作城市不符';
+  if (group.city !== '全国' && cityKey(card.city) !== cityKey(group.city)) return '工作城市不符';
   if (!ai && !directionMatches(card, prefs.directions)) return '标题和标签未匹配岗位方向';
   const types = /实习/.test(card.title) ? ['实习'] : typeHints(card);
   if (!ai && !typeMatches(prefs.jobTypes, types)) return '招聘类型不符或未标明';

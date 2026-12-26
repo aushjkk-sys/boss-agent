@@ -209,8 +209,10 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const { config } = task;
     const { city, query } = pair(task);
     if (!task.cityCodes) {
-      const { resolved, unknown } = await resolve(session.cdp, env, config.prefs.cities);
-      const codes = config.prefs.cities.map(name => resolved.find(c => cityKey(c.name) === cityKey(name))?.code);
+      const names = config.prefs.cities.filter(name => name !== '全国');
+      const { resolved, unknown } = names.length ? await resolve(session.cdp, env, names) : { resolved:[], unknown:[] };
+      const codes = config.prefs.cities.map(name => name === '全国' ? '100010000' :
+        resolved.find(c => cityKey(c.name) === cityKey(name))?.code);
       check(!unknown.length && codes.every(Boolean), '无法识别城市');
       task.cityCodes = codes;
     }
@@ -230,7 +232,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       const card = taskCard(raw);
       if (!card) { task.counts.filtered++; continue; }
       // An out-of-city recommendation may reappear in its own search group.
-      if (cityKey(card.city) !== cityKey(city)) { task.counts.filtered++; continue; }
+      if (city !== '全国' && cityKey(card.city) !== cityKey(city)) { task.counts.filtered++; continue; }
       if (seen.has(card.id)) { task.counts.duplicates++; continue; }
       seen.add(card.id);
       task.ids.push(card.id);

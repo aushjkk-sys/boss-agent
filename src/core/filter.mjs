@@ -78,7 +78,7 @@ export function applyFilters(jobs, prefs = {}) {
     const reasons = [];
     const cityText = String(job.city || '');
     const normalizedJobCity = normalizeCity(cityText);
-    if (cities.length && !cities.some((name) => normalizedJobCity.includes(name) || name.includes(normalizedJobCity) && normalizedJobCity.length > 0)) {
+    if (cities.length && !cities.includes('全国') && !cities.some((name) => normalizedJobCity.includes(name) || name.includes(normalizedJobCity) && normalizedJobCity.length > 0)) {
       reasons.push(`城市不符: ${cityText || '未知'}`);
     }
 

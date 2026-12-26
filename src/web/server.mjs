@@ -1,0 +1,138 @@
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
+import { loadResume, saveResume } from '../core/resume.mjs';
+import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/app.js', ['app.js', 'text/javascript']],
+  ['/icons.js', ['icons.js', 'text/javascript']],
+  ['/style.css', ['style.css', 'text/css']],
+  ['/mark.svg', ['mark.svg', 'image/svg+xml']],
+]);
+
+async function jsonBody(req) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new InputError('请求必须为 JSON');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 1024 * 1024) throw new InputError('请求超过 1 MB');
+    chunks.push(chunk);
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body;
+  } catch { /* Report a generic parse error without echoing local data. */ }
+  throw new InputError('请求格式无效');
+}
+
+function browserError(error) {
+  const msg = String(error?.message || '');
+  if (/登录|cookie/i.test(msg)) return '请打开 BOSS 登录窗口，完成扫码后刷新连接状态';
+  if (/验证|风控|限制/.test(msg)) return '请在专用浏览器中检查 BOSS 的安全提示';
+  if (/无法识别城市/.test(msg)) return '无法识别城市，请检查城市名';
+  if (/未找到 Chrome/.test(msg)) return '请先安装 Chrome 或 Edge';
+  return '未能完成浏览器操作，请检查专用窗口和登录状态后重试';
+}
+
+export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS } = {}) {
+  const workspace = createWorkspace(env);
+  let busy = false;
+  async function browser(name, params = {}) {
+    if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
+    busy = true;
+    try { return await handlers[name](params, { env }); }
+    catch (err) { throw new InputError(browserError(err)); }
+    finally { busy = false; }
+  }
+
+  async function api(route, data) {
+    switch (route) {
+      case '/api/state': return workspace.state();
+      case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
+      case '/api/history': return { jobs: workspace.history() };
+      case '/api/preferences': return { prefs: persistPrefs(data.prefs, env) };
+      case '/api/resume': return { text: loadResume(env) };
+      case '/api/resume/save': {
+        if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 200000) throw new InputError('简历不能为空，最多 20 万字');
+        saveResume(data.text, env);
+        return { text: loadResume(env) };
+      }
+      case '/api/connection':
+      case '/api/login': {
+        const state = await browser(route === '/api/login' ? 'boss_login' : 'boss_doctor');
+        return { loggedIn: !!state.loggedIn, open: !!(state.devtoolsAlive || state.port) };
+      }
+      case '/api/search': {
+        const prefs = validatePrefs(data.prefs);
+        const queries = prefs.keywords.length ? prefs.keywords : prefs.directions;
+        const cities = prefs.cities;
+        if (!queries.length || !cities.length) throw new InputError('请先填写岗位方向和工作城市');
+        if (queries.length * cities.length > 12) throw new InputError('城市和搜索词最多组合成 12 组');
+        const result = await browser('boss_search', { queries, cities, pages: 1, onlyNew: false });
+        const source = workspace.addSearch(result);
+        return { source, warning: result.warnings?.length ? '部分结果未能获取，请检查城市名和浏览器提示' : '' };
+      }
+      case '/api/detail': {
+        const card = workspace.card(data.source, data.id);
+        const result = await browser('boss_detail', { ids: [card.id], limit: 1, jdMaxChars: 0 });
+        const j = result.jobs?.find(item => item.id === card.id);
+        if (!j?.jd) throw new InputError('未读到岗位描述，请检查该岗位是否仍在招聘');
+        const detail = publicJob(j);
+        for (const field of ['jd', 'activeText', 'degree', 'exp', 'area', 'city']) {
+          if (detail[field]) card[field] = detail[field];
+        }
+        return { jd: card.jd };
+      }
+      default: return undefined;
+    }
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    function json(status, data) {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(data));
+    }
+    try {
+      const host = req.headers.host;
+      const port = server.address()?.port;
+      if (!['127.0.0.1:' + port, 'localhost:' + port].includes(host) ||
+          (req.headers.origin && req.headers.origin !== 'http://' + host)) {
+        return json(403, { error: '仅限本机同源访问' });
+      }
+      const route = req.url.split('?')[0];
+      if (req.method === 'GET' && assets.has(route)) {
+        const [file, mime] = assets.get(route);
+        const bytes = readFileSync(new URL(file, import.meta.url));
+        res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8' });
+        return res.end(bytes);
+      }
+      if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
+      if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
+      const result = await api(route, await jsonBody(req));
+      if (result === undefined) return json(404, { error: '接口不存在' });
+      return json(200, result);
+    } catch (err) {
+      if (err instanceof InputError) {
+        return json(400, { error: err.message });
+      }
+      return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });
+    }
+  });
+  return server;
+}
+
+export async function startWeb({ port = 3721, ...options } = {}) {
+  const server = createWebServer(options);
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  return server;
+}

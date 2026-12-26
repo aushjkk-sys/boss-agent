@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>岗位筛选 · Boss Agent</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="shade" hidden></div>
+  <aside id="sidebar">
+    <div class="brand"><img src="/mark.svg" alt="" width="35" height="35"><strong>Boss Agent</strong></div>
+    <nav aria-label="管理导航">
+      <div class="nav-label">工作台</div>
+      <button data-view="jobs" aria-current="page"><i data-icon="search"></i>岗位筛选</button>
+      <button data-view="favorites"><i data-icon="bookmark"></i>我的收藏<span id="favoriteCount" class="side-count">0</span></button>
+      <button data-view="history"><i data-icon="history"></i>搜索历史</button>
+      <button data-view="tracker"><i data-icon="send"></i>投递记录</button>
+      <div class="nav-label">个人管理</div>
+      <button data-view="resume"><i data-icon="file"></i>我的简历</button>
+      <button data-view="prefs"><i data-icon="tune"></i>偏好设置</button>
+    </nav>
+    <div class="side-bottom">
+      <div class="quota">
+        <div><i data-icon="bolt" data-size="16"></i>今日沟通额度</div>
+        <p><strong id="used">–</strong> / <span id="limit">–</span> 次</p>
+        <progress id="usage" value="0" max="30" aria-label="今日沟通用量"></progress>
+        <svg class="lines" viewBox="0 0 170 100" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-width=".75">
+            <path d="M23 106C77 88 78 46 123 47S157 21 181 6"/>
+            <path d="M35 106C85 85 80 50 127 52S164 29 184 14"/>
+            <path d="M46 106C91 85 87 55 132 57S170 33 186 21"/>
+            <path d="M59 106C98 84 94 62 139 63S172 41 188 30"/>
+            <path d="M72 106C104 83 103 67 146 69S180 46 191 38"/>
+            <path d="M85 106C114 81 115 73 151 75S181 53 193 45"/>
+          </g>
+        </svg>
+      </div>
+      <div class="local"><span><i data-icon="monitor" data-size="19"></i></span><div>本地模式<small>配置和记录保存在本机</small></div></div>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <div class="crumbs">
+        <button id="menu" class="icon-btn" aria-label="切换导航" title="切换导航"><i data-icon="panel" data-size="20"></i></button>
+        <span id="section">工作台</span><span class="slash">/</span><b id="crumb">岗位筛选</b>
+      </div>
+      <div class="account">
+        <button id="connect"><span id="dot"></span><span id="connection">正在检测</span></button>
+        <button class="icon-btn" id="check" aria-label="刷新连接状态" title="刷新连接状态"><i data-icon="refresh" data-size="16"></i></button>
+        <span class="line"></span>
+        <button class="icon-btn" id="help" title="使用帮助" aria-label="使用帮助"><i data-icon="help" data-size="21"></i></button>
+        <button class="avatar" data-view="resume" title="我的简历" aria-label="我的简历"><i data-icon="user" data-size="19"></i></button>
+      </div>
+    </header>
+    <div class="workspace">
+      <div class="page-heading">
+        <h1 id="title">岗位筛选</h1>
+        <div id="actions" class="actions">
+          <button class="btn" id="save"><i data-icon="save" data-size="17"></i>保存偏好</button>
+          <button class="btn primary" id="search"><i data-icon="search"></i><span>搜索岗位</span></button>
+        </div>
+      </div>
+      <div id="alert" role="alert" hidden></div>
+      <section class="panel filters" id="filters" aria-label="筛选条件">
+        <div class="primary-fields">
+          <div class="field"><label for="directions">岗位方向</label>
+            <div class="tag-input" data-tags="directions">
+              <i data-icon="briefcase"></i><div class="tag-box"></div>
+              <input id="directions" maxlength="100" autocomplete="off" placeholder="输入方向后回车">
+              <button class="tag-add" aria-label="添加岗位方向" title="输入方向后回车，可添加多个"><i data-icon="plus" data-size="17"></i></button>
+            </div>
+          </div>
+          <div class="field"><label for="cities">工作城市</label>
+            <div class="tag-input" data-tags="cities">
+              <i data-icon="pin"></i><div class="tag-box"></div>
+              <input id="cities" maxlength="60" autocomplete="off" placeholder="输入城市后回车">
+              <button class="tag-add" aria-label="选择城市" title="选择城市"><i data-icon="down" data-size="16"></i></button>
+              <div class="city-list" id="cityList" hidden></div>
+            </div>
+          </div>
+          <div class="field salary-field">
+            <div class="field-label"><label for="floor">月薪范围</label>
+              <button id="salaryHelp" class="muted-icon" aria-label="薪资筛选说明"><i data-icon="info" data-size="15"></i></button>
+            </div>
+            <div class="salary-range">
+              <div class="num"><input type="number" id="floor" aria-label="最低月薪（千元）" min="0" max="100000" step=".1" placeholder="最低"><span>K</span></div>
+              <span>–</span>
+              <div class="num"><input type="number" id="ceiling" aria-label="最高月薪（千元）" min="0" max="100000" step=".1" placeholder="最高"><span>K</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="second-row">
+          <div class="type-field"><span class="field-label">招聘类型</span><div id="types" role="group" aria-label="招聘类型"></div></div>
+          <div class="filter-tools">
+            <button id="advancedButton" aria-controls="advanced" aria-expanded="false"><i data-icon="tune" data-size="16"></i>更多筛选<i data-icon="down" data-size="14"></i></button>
+            <span class="line"></span><button id="reset"><i data-icon="refresh" data-size="15"></i>重置</button>
+          </div>
+        </div>
+        <div class="advanced" id="advanced" hidden>
+          <div class="field"><label for="mode">薪资匹配方式</label>
+            <div class="select-box"><select id="mode"><option value="floor">按岗位起薪</option><option value="overlap">区间有交集</option></select><i data-icon="down" data-size="16"></i></div>
+          </div>
+          <div class="field"><label for="maxRequiredMonths">岗位要求的经验上限（月）</label><input type="number" id="maxRequiredMonths" placeholder="不限" min="0" step="1"></div>
+          <div class="field"><label for="activeDays">招聘者活跃天数</label><input type="number" id="activeDays" placeholder="不限" min="1" step="1"></div>
+          <div class="field"><label for="keywords">搜索词（可替代岗位方向搜索）</label><input id="keywords" placeholder="多个词用逗号分隔"></div>
+          <div class="field"><label for="excludeTitles">排除岗位标题</label><input id="excludeTitles" placeholder="多个词用逗号分隔"></div>
+          <div class="field"><label for="excludeJdKeywords">排除职位描述关键词</label><input id="excludeJdKeywords" placeholder="只对已有岗位描述生效"></div>
+          <div class="field"><label for="avoid">排除标题或标签中的词</label><input id="avoid" placeholder="多个词用逗号分隔"></div>
+          <div class="field"><label for="excludeCategories">排除岗位类目</label><input id="excludeCategories" placeholder="多个词用逗号分隔"></div>
+          <p class="explain" id="salaryNote"></p>
+        </div>
+      </section>
+      <section class="panel" id="results" aria-label="岗位列表">
+        <div class="result-head">
+          <div class="tabs" id="tabs" aria-label="筛选结果">
+            <button data-tab="kept" aria-pressed="true">符合条件<span id="kept">0</span></button>
+            <button data-tab="rejected" aria-pressed="false">已筛除<span id="rejected">0</span></button>
+          </div>
+          <div class="tools">
+            <label class="picker" id="sourceBox"><i data-icon="layers" data-size="17"></i><span id="sourceLabel">本地数据</span><i data-icon="down" data-size="15"></i><select id="source" aria-label="数据来源"></select></label>
+            <label class="picker" id="sortBox"><i data-icon="sort" data-size="18"></i><span id="sortLabel">默认排序</span><i data-icon="down" data-size="15"></i>
+              <select id="sort" aria-label="排序方式"><option value="default">默认排序</option><option value="high">起薪从高到低</option><option value="low">起薪从低到高</option><option value="city">按城市排序</option></select>
+            </label>
+            <span class="line"></span><button id="export" title="导出当前列表（CSV）" aria-label="导出当前列表"><i data-icon="export"></i>导出</button>
+          </div>
+        </div>
+        <div id="resultNote" class="notice" hidden></div>
+        <div id="table"></div>
+        <div id="pager"></div>
+      </section>
+      <section class="panel subpage" id="history" hidden></section>
+      <section class="panel subpage" id="resume" hidden>
+        <div class="resume-heading"><div><h2>本地简历</h2><p>支持粘贴文本或导入 UTF-8 编码的 Markdown、TXT 文件。仅在保存后更新本机简历。</p></div>
+          <button id="import" class="btn"><i data-icon="upload"></i>导入文件</button>
+          <input type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" id="file" hidden>
+        </div>
+        <textarea id="resumeText" maxlength="200000" placeholder="在这里粘贴简历内容…" aria-label="简历正文"></textarea>
+        <div class="resume-footer"><span id="chars"></span><button id="saveResume" class="btn primary"><i data-icon="save"></i>保存简历</button></div>
+      </section>
+      <div id="prefNote" class="notice" hidden>保存后，管理台和命令行会共用这份偏好。留空的条件不会参与筛选。</div>
+    </div>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <div class="dialog-header"><h2 id="dialogTitle"></h2><button class="icon-btn" id="close" aria-label="关闭"><i data-icon="x" data-size="21"></i></button></div>
+    <div id="dialogBody"></div>
+    <div id="dialogFoot"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

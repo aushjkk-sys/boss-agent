@@ -1,0 +1,252 @@
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { dataDir, prefsFile } from '../core/paths.mjs';
+import { DEFAULT_PREFS, loadPrefs, savePrefs } from '../core/prefs.mjs';
+import { JOB_TYPES, broadDecision, filterPrefs } from '../core/matching.mjs';
+import { applyFilters, salaryMinFrom } from '../core/filter.mjs';
+import { readCityCache } from '../core/city.mjs';
+import { getDailyUsage } from '../core/safety.mjs';
+import { listTrackedJobs, loadTracker } from '../core/tracker.mjs';
+
+export class InputError extends Error {}
+const unique = values => [...new Set(values.filter(Boolean))];
+const str = value => typeof value === 'string' ? value.trim() : '';
+const key = value => str(value).normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+const stringList = values => Array.isArray(values) ? unique(values.map(str)) : [];
+const check = (ok, msg) => { if (!ok) throw new InputError(msg); };
+const fields = ['directions', 'cities', 'jobTypes', 'keywords', 'excludeTitles', 'excludeJdKeywords', 'excludeCategories', 'avoid'];
+
+function current(env) {
+  let damaged = false;
+  const value = loadPrefs(env, { warn: () => { damaged = true; } });
+  if (!value || typeof value !== 'object' || Array.isArray(value)) damaged = true;
+  return { prefs: { ...DEFAULT_PREFS, ...value }, damaged };
+}
+
+export function editable(prefs, catalog = []) {
+  const out = {};
+  for (const field of fields) out[field] = stringList(prefs[field]);
+  if (Array.isArray(prefs.cities)) {
+    out.cities = unique(prefs.cities.map(c => str(c) || str(c?.name) ||
+      catalog.find(item => item.code === String(c?.code))?.name || str(c?.code)));
+  }
+  const { floor = null, ceiling = null, mode } = prefs.salary || {};
+  return { ...out, salary: { floor, ceiling, mode: mode === 'overlap' ? 'overlap' : 'floor' },
+    maxRequiredMonths: prefs.maxRequiredMonths ?? null, activeDays: prefs.activeDays ?? null };
+}
+
+export function validatePrefs(data) {
+  check(data && typeof data === 'object' && !Array.isArray(data), '请检查筛选条件');
+  const clean = {};
+  for (const field of fields) {
+    const arr = data[field] ?? [];
+    check(Array.isArray(arr) && arr.length <= 60 && arr.every(s => str(s) && s.length <= 100), '每项最多 60 个词，每个词限 100 个字符');
+    clean[field] = stringList(arr);
+  }
+  check(clean.jobTypes.every(t => JOB_TYPES.includes(t)), '招聘类型无效');
+  const { floor = null, ceiling = null, mode = 'floor' } = data.salary || {};
+  check(['floor', 'overlap'].includes(mode), '薪资匹配方式无效');
+  for (const n of [floor, ceiling, data.activeDays ?? null, data.maxRequiredMonths ?? null]) {
+    check(n === null || (Number.isSafeInteger(n) && n >= 0 && n <= 100000000), '薪资和筛选项需为有效的非负数字');
+  }
+  check(floor === null || ceiling === null || (mode === 'floor' ? ceiling > floor : ceiling >= floor),
+    mode === 'floor' ? '按起薪筛选时，最高值需大于最低值' : '最低薪资不能高于最高薪资');
+  return { ...clean, salary: { floor, ceiling, mode }, maxRequiredMonths: data.maxRequiredMonths ?? null, activeDays: data.activeDays ?? null };
+}
+
+export function persistPrefs(data, env) {
+  const { prefs, damaged } = current(env);
+  check(!damaged, '原有偏好文件无法读取，请先修复 preferences.json，以免覆盖数据');
+  const cache = readCityCache(env)?.cities || [];
+  check(data && typeof data === 'object' && !Array.isArray(data), '请提供要保存的偏好');
+  const base = editable(prefs, cache);
+  const clean = validatePrefs({ ...base, ...data, salary: { ...base.salary, ...data.salary } });
+  const oldNames = base.cities;
+  const cities = clean.cities.map(name => {
+    const prev = prefs.cities?.[oldNames.indexOf(name)];
+    return prev && typeof prev === 'object' ? prev : name;
+  });
+  savePrefs({ ...prefs, ...clean, cities, salary: { ...DEFAULT_PREFS.salary, ...prefs.salary, ...clean.salary } }, env);
+  return clean;
+}
+
+// Discover only files produced by the project. Never accept file paths from the UI.
+function discover(home) {
+  const files = [];
+  function walk(dir, depth, kind) {
+    if (!existsSync(dir)) return;
+    try {
+      if (lstatSync(dir).isSymbolicLink()) return;
+      const entries = readdirSync(dir, { withFileTypes: true });
+      for (const e of entries) {
+        const file = join(dir, e.name);
+        if (e.isDirectory() && depth && !['chrome-profile', 'chats', 'node_modules', 'jobs'].includes(e.name)) {
+          walk(file, depth - 1, kind);
+        } else if (e.isFile() && (kind === 'search' ? /^(?:search-.*|details)\.json$/.test(e.name) : e.name === 'report.json')) {
+          const stat = lstatSync(file);
+          if (stat.size <= 20 * 1024 * 1024) files.push({ file, kind: e.name === 'details.json' ? 'detail' : kind, time: stat.mtimeMs });
+        }
+      }
+    } catch { /* A missing or inaccessible batch does not hide other batches. */ }
+  }
+  walk(join(home, 'reports'), 2, 'report');
+  walk(join(home, 'demo'), 4, 'demo');
+  walk(join(home, 'jobs'), 1, 'search');
+  return files.sort((a, b) => b.time - a.time);
+}
+
+// Keep cookies, profile paths, greetings, recruiter data and interview notes out of the UI.
+export function publicJob(j) {
+  const item = {};
+  for (const field of ['id', 'title', 'company', 'area', 'degree', 'exp', 'jd', 'searchQuery', 'activeText']) item[field] = str(j[field]);
+  item.city = str(j.city) || str(j.searchCity);
+  item.salary = str(j.salaryRaw) || str(j.salary);
+  item.salaryMin = salaryMinFrom(j);
+  item.salaryMax = Number.isFinite(j.salaryMax) ? j.salaryMax : undefined;
+  item.tags = stringList(j.tags);
+  if (!item.activeText && j.bossOnline) item.activeText = '在线';
+  return item;
+}
+
+function batch(id, kind, time, payload) {
+  const analyzed = payload?.matching?.mode === 'broad';
+  const demo = kind === 'demo' || payload?.simulationOnly === true;
+  if (kind === 'demo' && (!analyzed || !payload.simulationOnly)) return;
+  const rows = Array.isArray(payload) ? payload : payload?.jobs;
+  if (!Array.isArray(rows)) return;
+  const jobs = new Map();
+  for (const j of rows) {
+    if (!str(j?.id) || !str(j.title) || jobs.has(j.id)) continue;
+    const job = publicJob(j);
+    const ev = analyzed ? payload.evaluation?.[job.id] : null;
+    if (ev) job.analysis = { matchedDirections: stringList(ev.matchedDirections), jobTypes: stringList(ev.jobTypes),
+      reason: str(ev.reason), shouldApply: ev.shouldApply === true };
+    jobs.set(job.id, job);
+  }
+  const values = [...jobs.values()];
+  const directions = analyzed ? stringList(payload.matching.directions) : unique(values.map(j => j.searchQuery));
+  const cities = unique(values.map(j => j.city));
+  const meta = { id, kind: demo ? 'demo' : kind, time, count: jobs.size, analyzed, directions, cities };
+  return { meta, jobs };
+}
+
+// One conservative local hint for unclassified cards. Never manufacture an AI recommendation.
+function typeHints(job) {
+  const text = [job.title, job.exp, ...job.tags].join(' ');
+  const types = JOB_TYPES.filter(t => text.includes(t));
+  if (/应届|在校|校园招聘/.test(text) && !types.includes('校招')) types.push('校招');
+  if (!types.length && /[1-9]\d*\s*年/.test(job.exp)) types.push('社招');
+  return types;
+}
+
+function reasonFor(job, types, prefs, source) {
+  const { rejected } = applyFilters([job], filterPrefs(prefs, { mode: 'broad' }));
+  if (rejected.length) return rejected[0].reasons.join('，');
+  const { directions, jobTypes } = prefs;
+  if (job.analysis) {
+    return broadDecision(job.analysis, { directions: directions.length ? directions : source.directions, jobTypes });
+  }
+  const queries = prefs.keywords.length ? prefs.keywords : directions;
+  if (queries.length && !queries.some(d => key(job.searchQuery) === key(d) ||
+    key(job.title + ' ' + job.tags.join(' ')).includes(key(d)))) return '岗位标题、标签和搜索词未匹配方向';
+  if (jobTypes.length && !types.some(t => jobTypes.includes(t) || (jobTypes.includes('校招') && ['春招', '秋招'].includes(t)))) {
+    return types.length ? '招聘类型不符' : '职位卡片未标明招聘类型';
+  }
+  return '';
+}
+
+export function createWorkspace(env) {
+  const home = dataDir(env);
+  const sources = new Map();
+  const idFor = file => createHash('sha256').update(relative(home, file)).digest('hex').slice(0, 16);
+  function refresh() {
+    const files = discover(home);
+    const found = [];
+    for (const { file, kind, time } of files.filter(f => f.kind !== 'detail').slice(0, 50)) {
+      const id = idFor(file);
+      if (sources.get(id)?.meta.time !== time) {
+        try {
+          const value = batch(id, kind, time, JSON.parse(readFileSync(file, 'utf8')));
+          if (!value || !value.jobs.size) continue;
+          sources.set(id, value);
+        } catch { continue; }
+      }
+      found.push(id);
+      if (found.length >= 20) break;
+    }
+    for (const id of sources.keys()) if (!found.includes(id)) sources.delete(id);
+    // The CLI stores full JDs separately. Reuse newer details only for the same
+    // live card, and never augment a historical evaluation or simulation.
+    const searches = [...sources.values()].filter(s => s.meta.kind === 'search');
+    for (const { file, time } of files.filter(f => f.kind === 'detail').slice(0, 30)) {
+      if (!searches.some(s => s.meta.time <= time)) break;
+      try {
+        const details = JSON.parse(readFileSync(file, 'utf8'));
+        if (!Array.isArray(details)) continue;
+        for (const j of details) {
+          if (!str(j?.id) || !str(j.jd)) continue;
+          for (const s of searches) {
+            const item = s.jobs.get(j.id);
+            if (item && !item.jd && s.meta.time <= time) item.jd = str(j.jd);
+          }
+        }
+      } catch { /* Leave a card usable if a detail batch is incomplete. */ }
+    }
+    return found.map(id => sources.get(id).meta);
+  }
+  function get(id) {
+    check(sources.has(id), '这批数据已失效，请刷新页面');
+    return sources.get(id);
+  }
+  return {
+    state() {
+      const list = refresh();
+      const { prefs, damaged } = current(env);
+      const catalog = readCityCache(env)?.cities || [];
+      const draft = editable(prefs, catalog);
+      const saved = existsSync(prefsFile(env));
+      if (!saved && list.length) {
+        draft.directions = list[0].directions;
+        draft.cities = list[0].cities;
+      }
+      return { prefs: draft, saved, damaged, sources: list, cities: unique(catalog.map(c => str(c.name))),
+        types: JOB_TYPES, usage: getDailyUsage(env) };
+    },
+    history() {
+      const t = loadTracker(env);
+      return listTrackedJobs(t, { limit: Object.keys(t.jobs).length }).filter(j => j.status !== 'seen').map(j =>
+        ({ ...publicJob(j), status: j.status, updatedAt: j.updatedAt }));
+    },
+    preview(id, data) {
+      const prefs = validatePrefs(data);
+      if (!id) return [];
+      const { meta, jobs } = get(id);
+      const states = loadTracker(env).jobs;
+      return [...jobs.values()].map(job => {
+        const { analysis, ...item } = job;
+        const types = analysis ? analysis.jobTypes : typeHints(job);
+        const excluded = reasonFor(job, types, prefs, meta);
+        return { ...item, types, excluded, reason: analysis?.reason || '', analyzed: !!analysis,
+          status: meta.kind === 'demo' ? '' : states[job.id]?.status || '' };
+      });
+    },
+    addSearch(result) {
+      const id = idFor(result.file);
+      const b = batch(id, 'search', lstatSync(result.file).mtimeMs, result.jobs);
+      b.meta.directions = result.queries;
+      b.meta.cities = result.cities;
+      sources.set(id, b);
+      while (sources.size > 20) {
+        const oldest = [...sources.values()].filter(s => s !== b).sort((a,c) => a.meta.time - c.meta.time)[0];
+        sources.delete(oldest.meta.id);
+      }
+      return b.meta;
+    },
+    card(source, id) {
+      const b = get(source);
+      check(b.meta.kind === 'search' && b.jobs.has(id), '只能读取当前搜索结果中的岗位详情');
+      return b.jobs.get(id);
+    },
+  };
+}

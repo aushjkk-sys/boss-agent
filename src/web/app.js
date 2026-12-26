@@ -1,0 +1,618 @@
+import { icon, hydrate } from './icons.js';
+
+const $ = id => document.getElementById(id);
+const all = selector => [...document.querySelectorAll(selector)];
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
+const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
+const date = time => new Date(time).toLocaleDateString('zh-CN');
+const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历' };
+const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
+const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
+const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
+const favoriteKey = 'boss-agent.favorites.v1';
+const size = 10;
+const state = {
+  view:'jobs', tab:'kept', source:'', sources:[], rows:[], history:[], selected:new Set(),
+  page:1, tags:{ directions:[], cities:[] }, types:[], cities:[], jobTypes:[], savedResume:null,
+  favorites:[], connected:false, busy:false, advanced:false, expanded:false,
+};
+try {
+  const saved = JSON.parse(localStorage.getItem(favoriteKey) || '[]');
+  if (Array.isArray(saved)) state.favorites = saved.filter(j => typeof j?.id === 'string');
+} catch { /* Storage may be unavailable in a private browser. */ }
+
+async function api(route, data = {}) {
+  const res = await fetch('/api/' + route, {
+    method:'POST', headers:{ 'Content-Type':'application/json', 'X-Boss-Local':'1' }, body:JSON.stringify(data),
+  });
+  const payload = await res.json();
+  if (!res.ok) throw new Error(payload.error || '操作失败');
+  return payload;
+}
+let toastTimer;
+function toast(message) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => $('toast').hidden = true, 3100);
+}
+function alertUser(message = '') {
+  $('alert').hidden = !message;
+  $('alert').textContent = message;
+}
+function onError(err) {
+  const message = err instanceof TypeError ? '无法连接管理台，请确认本地服务正在运行' : err.message;
+  if ($('dialog').open) {
+    let box = $('dialogBody').querySelector('.dialog-error');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'notice warn dialog-error';
+      $('dialogBody').append(box);
+    }
+    box.textContent = message;
+    box.scrollIntoView({ block:'nearest' });
+  } else alertUser(message);
+}
+function listen(node, type, fn) {
+  node.addEventListener(type, event => Promise.resolve().then(() => fn(event)).catch(onError));
+}
+function click(id, fn) { listen($(id), 'click', fn); }
+function modal(title, html, foot = '', drawer = false) {
+  $('dialogTitle').textContent = title;
+  $('dialogBody').innerHTML = html;
+  $('dialogFoot').innerHTML = foot;
+  $('dialog').classList.toggle('drawer', drawer);
+  $('dialog').showModal();
+  $('dialogBody').scrollTop = 0;
+}
+function closeDialog() { $('dialog').close(); }
+function source() { return state.sources.find(s => s.id === state.source); }
+function sourceTitle(s) {
+  return [...s.cities, ...s.directions].join(' · ') || sourceNames[s.kind];
+}
+function fillSources() {
+  $('source').innerHTML = state.sources.map(s => '<option value="' + esc(s.id) + '">' + esc(sourceNames[s.kind] + ' · ' + sourceTitle(s) + ' · ' + s.count + ' 条 · ' + fmt(s.time)) + '</option>').join('');
+  $('source').value = state.source;
+  $('sourceBox').hidden = !source() || state.view !== 'jobs';
+  $('sourceLabel').textContent = source() ? sourceNames[source().kind] + ' · ' + source().count + ' 条' : '本地数据';
+  $('sourceBox').title = source() ? sourceTitle(source()) + ' · ' + fmt(source().time) + '，点击切换批次' : '';
+}
+function setAdvanced(open) {
+  state.expanded = open;
+  $('advanced').hidden = !open;
+  $('advancedButton').setAttribute('aria-expanded', String(open));
+}
+function drawTags(field) {
+  const input = $(field);
+  const values = state.tags[field];
+  input.placeholder = values.length ? '' : field === 'cities' ? '输入城市后回车' : '输入方向后回车';
+  input.closest('.tag-input').querySelector('.tag-box').innerHTML = values.map((value,i) =>
+    '<span class="tag">' + esc(value) + '<button aria-label="移除' + esc(value) + '" data-remove="' + i + '">' + icon('x',13) + '</button></span>').join('');
+}
+function addTag(field, value = $(field).value) {
+  if (!value.trim()) return;
+  state.tags[field] = [...new Set([...state.tags[field], ...split(value)])];
+  $(field).value = '';
+  drawTags(field);
+  schedulePreview();
+}
+function cityHints() {
+  const typed = $('cities').value.trim();
+  const popular = ['杭州','上海','北京','深圳','广州','成都','南京','苏州','武汉','西安','重庆','长沙'];
+  const cities = [...new Set([...popular, ...state.cities])].filter(c => !state.tags.cities.includes(c) && c.includes(typed)).slice(0,12);
+  $('cityList').innerHTML = cities.map(c => '<button data-city="' + esc(c) + '">' + esc(c) + '</button>').join('');
+  $('cityList').hidden = !cities.length;
+}
+function drawTypes() {
+  $('types').innerHTML = ['', ...state.types].map(type =>
+    '<button data-type="' + esc(type) + '" aria-pressed="' + (type ? state.jobTypes.includes(type) : !state.jobTypes.length) + '">' + esc(type || '不限') + '</button>').join('');
+}
+function populate(p) {
+  for (const field of ['directions','cities']) {
+    state.tags[field] = [...(p[field] || [])];
+    $(field).value = '';
+    drawTags(field);
+  }
+  state.jobTypes = [...(p.jobTypes || [])];
+  drawTypes();
+  for (const field of ['floor','ceiling']) $(field).value = p.salary?.[field] == null ? '' : p.salary[field] / 1000;
+  $('mode').value = p.salary?.mode || 'floor';
+  for (const field of ['maxRequiredMonths','activeDays']) $(field).value = p[field] ?? '';
+  for (const field of advancedWords) $(field).value = (p[field] || []).join('，');
+  updateAdvanced();
+}
+function updateAdvanced() {
+  $('salaryNote').textContent = $('mode').value === 'floor' ? '起薪须达到最低值，且低于最高值。面议岗位保留。' : '岗位薪资与期望区间有交集即保留，含端点。面议岗位保留。';
+  state.advanced = $('mode').value !== 'floor' || [...advancedWords,'activeDays','maxRequiredMonths'].some(id => $(id).value.trim());
+  $('advancedButton').classList.toggle('active', state.advanced);
+}
+function number(id, factor = 1) {
+  const field = $(id);
+  if (field.validity.badInput || field.validity.rangeUnderflow || field.validity.rangeOverflow) throw new Error('请检查薪资、经验和活跃天数');
+  if (!field.value) return null;
+  return factor === 1 ? Number(field.value) : Math.round(Number(field.value) * factor);
+}
+function prefs() {
+  const p = { ...state.tags, jobTypes:state.jobTypes, salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
+    maxRequiredMonths:number('maxRequiredMonths'), activeDays:number('activeDays') };
+  for (const key of advancedWords) p[key] = split($(key).value);
+  return p;
+}
+function commitTags() { addTag('directions'); addTag('cities'); }
+let timer;
+let revision = 0;
+function resetPage(tab = 'kept') {
+  state.page = 1;
+  state.tab = tab;
+  state.selected.clear();
+}
+function schedulePreview() {
+  clearTimeout(timer);
+  revision++;
+  updateAdvanced();
+  if (state.view === 'jobs') timer = setTimeout(() => preview().catch(onError), 140);
+}
+async function preview(keepPosition = false) {
+  clearTimeout(timer);
+  const stamp = ++revision;
+  alertUser();
+  try {
+    const result = await api('preview', { source:state.source, prefs:prefs() });
+    if (stamp !== revision) return;
+    state.rows = result.jobs.map(j => ({ ...j, source:state.source, kind:source()?.kind }));
+    if (!keepPosition) resetPage();
+    if (state.view === 'jobs') display();
+  } catch (err) {
+    if (stamp !== revision) return;
+    state.rows = [];
+    if (state.view === 'jobs') display();
+    throw err;
+  }
+}
+async function selectBatch(id, reset = false) {
+  state.source = id;
+  fillSources();
+  if (reset && source()) populate({ directions:source().directions, cities:source().cities });
+  await preview();
+}
+async function refreshConnection(show = false) {
+  if (state.busy) return;
+  $('check').classList.add('spinning');
+  $('check').disabled = true;
+  try {
+    const result = await api('connection');
+    state.connected = result.loggedIn;
+    $('connection').textContent = state.connected ? 'BOSS 已登录' : '登录 BOSS';
+    $('dot').classList.toggle('on', state.connected);
+    if (show) toast(state.connected ? 'BOSS 登录状态正常' : '尚未登录，请点击「登录 BOSS」');
+  } finally {
+    $('check').disabled = false;
+    $('check').classList.remove('spinning');
+  }
+}
+async function login() {
+  if (state.connected) return refreshConnection(true);
+  if (state.busy) return;
+  $('connect').disabled = true;
+  try {
+    const result = await api('login');
+    if (result.loggedIn) return await refreshConnection(true);
+    modal('登录 BOSS 直聘', '<p>请在打开的专用浏览器窗口中扫码登录。完成后回到这里刷新连接状态。</p>',
+      '<button class="btn primary" id="retry">我已登录，刷新状态</button>');
+    click('retry', () => { closeDialog(); return refreshConnection(true); });
+  } finally { $('connect').disabled = false; }
+}
+async function search() {
+  if (state.busy) return;
+  commitTags();
+  const draft = prefs();
+  if (!draft.cities.length || (!draft.directions.length && !draft.keywords.length)) throw new Error('请先填写岗位方向和工作城市');
+  if (!state.connected) { await refreshConnection(); if (!state.connected) return login(); }
+  state.busy = true;
+  alertUser();
+  $('search').disabled = true;
+  $('search').querySelector('span').textContent = '搜索中…';
+  $('search').classList.add('spinning');
+  try {
+    const result = await api('search', { prefs:draft });
+    state.sources = [result.source,...state.sources.filter(s => s.id !== result.source.id)].slice(0,20);
+    if (state.view === 'jobs') await selectBatch(result.source.id);
+    else if (state.view === 'history') renderHistory();
+    if (result.warning) alertUser(result.warning);
+    toast('本次搜索获取 ' + result.source.count + ' 个岗位');
+  } finally {
+    state.busy = false;
+    $('search').disabled = false;
+    $('search').classList.remove('spinning');
+    $('search').querySelector('span').textContent = '搜索岗位';
+  }
+}
+// Decorative company identicons are generated locally, without third-party logos.
+const marks = [
+  '<path d="M12 2 22 8l-5 3-5-3-8 5V7Z"/><path d="m2 16 10-6 5 3-10 6Z" opacity=".76"/><path d="m9 20 13-8v5l-8 5Z"/>',
+  '<path d="M3 5h8l6 6-5 5Z"/><path d="m12 17 9-11v8l-9 8L2 11V6Z" opacity=".72"/>',
+  '<path d="M5 18V8l5-3v13l-5 3Zm7 2V4l5-3v16Zm7-3V7l3-2v10Z"/>',
+  '<path d="M12 20C3 15 2 10 4 5c4 2 6 5 8 15Zm0 0C21 15 22 10 20 5c-4 2-6 5-8 15Zm0-5C8 8 9 5 12 1c3 4 4 7 0 14ZM2 13l9 8H6c-3 0-5-3-4-8Zm20 0-9 8h5c3 0 5-3 4-8Z"/>',
+  '<path d="m12 2 10 6-10 6L2 8Z"/><path d="m2 11 9 5v6l-9-5Zm20 0-9 5v6l9-5Z" opacity=".7"/>',
+  '<path d="M3 4h18l-3 5H6ZM7 11h10l-5 10Z"/><path d="M2 7h4l5 13H8Z" opacity=".6"/>',
+  '<path d="M3 4h8v8H3Zm10 0h8v8h-8ZM3 14h8v7H3Z"/><circle cx="17" cy="17" r="4" opacity=".66"/>',
+  '<path d="M12 2a10 10 0 1 0 10 10H12Z"/><path d="M14 1v9h9a10 10 0 0 0-9-9Z" opacity=".56"/>',
+];
+function emblem(j) {
+  const name = j.company || j.title || '';
+  const i = [...name].reduce((sum,c) => (sum * 72 + c.codePointAt(0)) % 213, 0) % marks.length;
+  return '<span class="emblem e' + i + '"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + marks[i] + '</svg></span>';
+}
+function keyOf(j) { return (j.kind === 'demo' ? 'demo:' : 'job:') + j.id; }
+function starred(j) { return state.favorites.some(f => keyOf(f) === keyOf(j)); }
+function toggleFavorite(j) {
+  const old = starred(j);
+  const next = old ? state.favorites.filter(f => keyOf(f) !== keyOf(j)) : [j,...state.favorites];
+  try { localStorage.setItem(favoriteKey, JSON.stringify(next)); }
+  catch { throw new Error('当前浏览器无法保存收藏，请检查本地存储空间'); }
+  state.favorites = next;
+  $('favoriteCount').textContent = next.length;
+  display();
+  if (!$('dialog').open) toast(old ? '已取消收藏' : '已加入我的收藏');
+}
+function chips(j) {
+  if (state.view === 'tracker') return '<span class="chip ' + (j.status === 'pending' ? 'negative' : 'social') + '">' +
+    esc(statuses[j.status]) + '</span>';
+  if (!j.types?.length) return '<span class="chip">未标明</span>';
+  return j.types.map(t => '<span class="chip ' + (t === '社招' ? 'social' : t === '实习' ? 'intern' : 'campus') + '">' + esc(t) + '</span>').join('');
+}
+function locationOf(j) {
+  const parts = (j.area || j.city || '').split(/[·•]/);
+  if (j.city && !parts[0].includes(j.city)) parts.unshift(j.city);
+  return parts.filter(Boolean).slice(0,2).join(' · ') || '未标明';
+}
+function qualifications(j) { return [j.exp,j.degree].filter(Boolean).join(' / ') || '未标明'; }
+function salary(j) { return '<span class="salary">' + esc(j.salary || '面议') + '</span>'; }
+function row(j, index) {
+  const star = starred(j);
+  const title = j.title || '未命名岗位';
+  const checked = state.selected.has(keyOf(j));
+  const tracker = state.view === 'tracker';
+  const second = tracker ? date(j.updatedAt) : qualifications(j);
+  return '<tr data-index="' + index + '" class="' + (checked ? 'selected' : '') + '">' +
+    '<td class="check-cell"><input type="checkbox" aria-label="选择' + esc(title) + '" ' + (checked ? 'checked' : '') + '></td>' +
+    '<td class="job-cell"><div class="job-main">' + emblem(j) + '<div class="job-copy"><button class="job-name" title="' + esc(title) + '">' + esc(title) + '</button>' +
+    '<div class="company" title="' + esc(j.company) + '">' + esc(j.company || '公司未标明') + '</div>' +
+    '<div class="mobile-meta">' + salary(j) + chips(j) + '<small>' + esc(locationOf(j) + ' · ' + second) + '</small></div></div></div></td>' +
+    '<td class="salary-cell">' + salary(j) + '</td><td class="area-cell"><span class="truncate" title="' + esc(j.area) + '">' + esc(locationOf(j)) + '</span></td>' +
+    '<td class="exp-cell"><span class="truncate" title="' + esc(second) + '">' + esc(second) + '</span></td><td class="type-cell">' + chips(j) + '</td>' +
+    '<td class="action-cell"><div class="action-pair"><button class="bookmark' + (star ? ' active' : '') + '" aria-label="' + (star ? '取消收藏' : '收藏') + esc(title) + '" aria-pressed="' + star + '" title="' + (star ? '取消收藏' : '收藏岗位') + '">' + icon('bookmark',18) + '</button>' +
+    '<button class="detail-link">详情</button></div></td></tr>';
+}
+function empty(title, text, action = '') {
+  return '<div class="empty">' + icon('briefcase',35) + '<h3>' + esc(title) + '</h3><p>' + esc(text) + '</p>' + action + '</div>';
+}
+function renderPages(total, count) {
+  const page = state.page;
+  let pages = '';
+  let gap = false;
+  for (let i = 1; i <= count; i++) {
+    if (count > 6 && Math.abs(page-i) > 1 && i !== 1 && i !== count) {
+      if (!gap) pages += '<span>…</span>';
+      gap = true;
+    } else {
+      gap = false;
+      pages += '<button data-page="' + i + '" ' + (i === page ? 'aria-current="page"' : '') + '>' + i + '</button>';
+    }
+  }
+  const chosen = state.selected.size;
+  $('pager').innerHTML = '<span>共 ' + total + ' 个岗位' + (chosen ? ' · 已选 ' + chosen + ' 个' : '') + '</span>' +
+    (count > 1 ? '<div class="pages"><button data-page="' + (page-1) + '" ' + (page === 1 ? 'disabled' : '') + '>上一页</button>' + pages + '<button data-page="' + (page+1) + '" ' + (page >= count ? 'disabled' : '') + '>下一页</button></div>' : '');
+}
+function display() {
+  const jobs = state.view === 'jobs';
+  const tracker = state.view === 'tracker';
+  const kept = state.rows.filter(j => !j.excluded);
+  const hidden = state.rows.filter(j => j.excluded);
+  $('kept').textContent = kept.length;
+  $('rejected').textContent = hidden.length;
+  $('tabs').hidden = !jobs;
+  for (const tab of all('[data-tab]')) tab.setAttribute('aria-pressed', String(tab.dataset.tab === state.tab));
+  $('sourceBox').hidden = !jobs || !source();
+  const note = jobs && source() && !source().analyzed ? '关键词初筛 · 当前未使用 AI 判断。招聘类型根据岗位卡片估计，详情中可查看已有的 JD。' :
+    jobs && source()?.analyzed && state.tags.directions.length && !state.tags.directions.some(t => source().directions.some(d => d.replace(/\s+/g,'').toLowerCase() === t.replace(/\s+/g,'').toLowerCase())) ?
+      '当前报告只评估过「' + source().directions.join('、') + '」。请点击「搜索岗位」查询新方向。' : '';
+  $('resultNote').textContent = note;
+  $('resultNote').hidden = !note;
+  const rows = jobs ? (state.tab === 'kept' ? kept : hidden) : tracker ? [...state.history] : [...state.favorites];
+  const mode = $('sort').value;
+  if (mode === 'high' || mode === 'low') rows.sort((a,b) => {
+    if (a.salaryMin == null || b.salaryMin == null) return (a.salaryMin == null) - (b.salaryMin == null);
+    return (a.salaryMin - b.salaryMin) * (mode === 'high' ? -1 : 1);
+  });
+  if (mode === 'city') rows.sort((a,b) => locationOf(a).localeCompare(locationOf(b),'zh-CN'));
+  state.visible = rows;
+  state.selected = new Set(rows.map(keyOf).filter(k => state.selected.has(k)));
+  $('export').disabled = !rows.length;
+  $('export').innerHTML = icon('export') + (state.selected.size ? '导出已选 (' + state.selected.size + ')' : '导出');
+  $('pager').hidden = !rows.length;
+  if (!rows.length) {
+    const msg = tracker ? ['暂无投递记录','使用项目进行沟通或更新状态后，记录会显示在这里。'] :
+      !jobs ? ['还没有收藏岗位','在岗位列表中点击书签，即可保存在当前浏览器。'] :
+      !source() ? ['还没有搜索记录','填写岗位方向和工作城市，点击「搜索岗位」开始。'] :
+      state.tab === 'rejected' ? ['没有筛除岗位','这批岗位都符合当前条件。'] :
+      ['没有符合条件的岗位','可以放宽筛选条件、查看已筛除岗位，或重新搜索。'];
+    $('table').innerHTML = empty(...msg, !jobs ? '<button class="btn" id="backToJobs">浏览岗位</button>' : '');
+    if ($('backToJobs')) click('backToJobs', () => navigate('jobs'));
+    return;
+  }
+  const pages = Math.ceil(rows.length / size);
+  state.page = Math.min(state.page, pages);
+  state.chunk = rows.slice((state.page-1)*size, state.page*size);
+  const count = state.chunk.filter(j => state.selected.has(keyOf(j))).length;
+  $('table').innerHTML = '<table><thead><tr><th class="check-cell"><input type="checkbox" id="allRows" aria-label="全选本页"></th>' +
+    '<th class="job-cell">岗位 / 公司</th><th class="salary-cell">薪资待遇</th><th class="area-cell">工作地点</th><th class="exp-cell">' + (tracker ? '更新时间' : '经验 / 学历') + '</th><th class="type-cell">' + (tracker ? '当前状态' : '招聘类型') + '</th><th class="action-cell">操作</th></tr></thead><tbody>' +
+    state.chunk.map(row).join('') + '</tbody></table>';
+  $('allRows').checked = count === state.chunk.length;
+  $('allRows').indeterminate = count > 0 && count < state.chunk.length;
+  renderPages(rows.length, pages);
+}
+function exportRows() {
+  const rows = state.visible.filter(j => !state.selected.size || state.selected.has(keyOf(j)));
+  if (!rows.length) return;
+  const cell = value => {
+    let s = String(value ?? '');
+    if (/^\s*[=+\-@]/.test(s)) s = "'" + s;
+    return '"' + s.replaceAll('"','""') + '"';
+  };
+  const data = [['岗位','公司','薪资','工作地点','经验','学历','招聘类型','来源','筛选说明','岗位链接'],
+    ...rows.map(j => [j.title,j.company,j.salary,j.area || j.city,j.exp,j.degree,(j.types || []).join(' / '),sourceNames[j.kind] || '投递记录',j.excluded || j.reason || statuses[j.status] || '',jobUrl(j)])];
+  const blob = new Blob(['\ufeff' + data.map(line => line.map(cell).join(',')).join('\r\n')], { type:'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = names[state.view] + '-' + rows.length + '条.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('已导出 ' + rows.length + ' 条岗位记录');
+}
+function jobUrl(job) { return 'https://www.zhipin.com/job_detail/' + encodeURIComponent(job.id) + '.html'; }
+function detail(j) {
+  const star = starred(j);
+  const lead = j.excluded ? '筛除原因' : j.analyzed ? '岗位匹配依据' : '筛选说明';
+  const explanation = j.excluded || j.reason || (j.kind ? '仅根据搜索结果和职位卡片初筛，未使用 AI 判断。' : '本地投递记录');
+  const canFetch = !j.jd && j.kind === 'search' && state.sources.some(s => s.id === j.source);
+  modal('岗位详情',
+    '<div class="job-main">' + emblem(j) + '<div class="job-copy"><h2 class="job-name">' + esc(j.title) + '</h2><div class="company">' + esc(j.company) + '</div></div></div>' +
+    '<div class="salary">' + esc(j.salary || '面议') + '</div><div class="meta">' + esc([j.area || j.city,j.exp,j.degree,j.activeText].filter(Boolean).join(' · ')) + '</div>' +
+    chips(j) + (j.kind === 'demo' ? '<span class="chip">仅供回测</span>' : '') +
+    '<div class="notice ' + (j.excluded ? 'warn' : '') + '"><strong>' + lead + '</strong>' + esc(explanation) +
+    (j.excluded && j.reason ? '<br>' + esc(j.reason) : '') + '</div>' +
+    (j.tags?.length ? '<h3>岗位标签</h3>' + j.tags.map(t => '<span class="chip">' + esc(t) + '</span>').join('') : '') +
+    '<h3>职位描述</h3>' + (j.jd ? '<p>' + esc(j.jd.replace(/^职位描述\s*[：:]?\s*/,'')) + '</p>' : canFetch ? '<button class="btn" id="fetchDetail">' + icon('file') + '从 BOSS 读取完整 JD</button>' : '<p>本地没有保存这条岗位的完整描述。</p>'),
+    '<button class="btn" id="starDetail">' + icon('bookmark',17) + (star ? '取消收藏' : '收藏岗位') + '</button>' +
+    '<a class="btn primary" target="_blank" rel="noreferrer noopener" href="' + esc(jobUrl(j)) + '">' + icon('link',17) + '查看 BOSS 原岗位</a>', true);
+  click('starDetail', () => {
+    toggleFavorite(j);
+    $('starDetail').innerHTML = icon('bookmark',17) + (starred(j) ? '取消收藏' : '收藏岗位');
+  });
+  if (canFetch) click('fetchDetail', async () => {
+    const btn = $('fetchDetail');
+    btn.disabled = true;
+    btn.textContent = '正在读取…';
+    try {
+      const result = await api('detail', { source:j.source, id:j.id });
+      j.jd = result.jd;
+      if (state.view === 'jobs' && state.source === j.source) await preview(true);
+      if ($('dialog').open && btn.isConnected) detail(state.rows.find(row => row.id === j.id && row.source === j.source) || j);
+    } finally { btn.disabled = false; btn.textContent = '从 BOSS 读取完整 JD'; }
+  });
+}
+function renderHistory() {
+  $('history').innerHTML = state.sources.length ? state.sources.map(s =>
+    '<div class="batch"><div><span class="emblem e1">' + icon(s.kind === 'search' ? 'search' : 'file',21) + '</span><div><strong>' + esc(sourceTitle(s)) +
+    '</strong><small>' + esc(sourceNames[s.kind] + ' · ' + s.count + ' 个岗位 · ' + fmt(s.time)) + '</small></div></div>' +
+    '<button class="btn" data-batch="' + esc(s.id) + '">查看岗位</button></div>').join('') : empty('暂无搜索历史','搜索过的岗位和本地报告会显示在这里。');
+}
+function resumeCount() { $('chars').textContent = $('resumeText').value.length.toLocaleString('zh-CN') + ' 字'; }
+async function saveResume() {
+  const text = $('resumeText').value;
+  if (!text.trim()) throw new Error('请先填写简历');
+  const result = await api('resume/save', { text });
+  state.savedResume = result.text;
+  $('resumeText').value = result.text;
+  resumeCount();
+  toast('已保存到本机简历');
+}
+function menuClose() { document.body.classList.remove('menu-open'); $('shade').hidden = true; }
+async function navigate(view, batchId) {
+  menuClose();
+  clearTimeout(timer);
+  revision++;
+  alertUser();
+  state.view = view;
+  resetPage();
+  const jobs = view === 'jobs';
+  const settings = view === 'prefs';
+  for (const el of all('nav [data-view]')) {
+    if (el.dataset.view === view) el.setAttribute('aria-current','page');
+    else el.removeAttribute('aria-current');
+  }
+  $('section').textContent = settings || view === 'resume' ? '个人管理' : '工作台';
+  $('crumb').textContent = $('title').textContent = names[view];
+  document.title = names[view] + ' · Boss Agent';
+  $('filters').hidden = $('actions').hidden = !jobs && !settings;
+  $('prefNote').hidden = !settings;
+  $('search').hidden = !jobs;
+  $('results').hidden = !['jobs','tracker','favorites'].includes(view);
+  $('history').hidden = view !== 'history';
+  $('resume').hidden = view !== 'resume';
+  $('advancedButton').hidden = settings;
+  setAdvanced(settings || state.advanced);
+  window.scrollTo(0,0);
+  if (view === 'resume') {
+    if (state.savedResume === null) {
+      $('resumeText').disabled = true;
+      try {
+        const result = await api('resume');
+        state.savedResume = result.text;
+        $('resumeText').value = result.text;
+      } finally { $('resumeText').disabled = false; }
+    }
+    resumeCount();
+  }
+  if (view === 'history') renderHistory();
+  if (view === 'tracker') {
+    $('table').innerHTML = '';
+    state.history = (await api('history')).jobs;
+  }
+  if (view === 'tracker' || view === 'favorites') display();
+  if (jobs) await selectBatch(batchId || state.source, !!batchId);
+}
+
+function wireTags(field) {
+  const input = $(field);
+  const holder = input.closest('.tag-input');
+  const city = field === 'cities';
+  input.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (['Enter',',','，'].includes(e.key)) {
+      e.preventDefault();
+      addTag(field);
+      if (city) $('cityList').hidden = true;
+    } else if (e.key === 'Backspace' && !input.value && state.tags[field].length) {
+      state.tags[field].pop();
+      drawTags(field);
+      schedulePreview();
+    } else if (e.key === 'Escape') $('cityList').hidden = true;
+  });
+  input.addEventListener('blur', e => {
+    if (!e.relatedTarget?.closest('[data-city]')) addTag(field);
+  });
+  holder.addEventListener('click', e => {
+    const remove = e.target.closest('[data-remove]');
+    const cityButton = e.target.closest('[data-city]');
+    if (remove) {
+      state.tags[field].splice(Number(remove.dataset.remove),1);
+      drawTags(field);
+      schedulePreview();
+    } else if (cityButton) {
+      addTag('cities', cityButton.dataset.city);
+      $('cityList').hidden = true;
+    } else {
+      input.focus();
+      if (city) cityHints();
+      else if (e.target.closest('.tag-add')) addTag(field);
+    }
+  });
+  if (city) {
+    input.addEventListener('focus', cityHints);
+    input.addEventListener('input', cityHints);
+    document.addEventListener('click', e => { if (!holder.contains(e.target)) $('cityList').hidden = true; });
+    holder.addEventListener('focusout', e => {
+      if (!holder.contains(e.relatedTarget)) $('cityList').hidden = true;
+    });
+  }
+}
+function wire() {
+  for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view));
+  click('menu', () => {
+    if (matchMedia('(max-width:1000px)').matches) {
+      document.body.classList.add('menu-open');
+      $('shade').hidden = false;
+    } else document.body.classList.toggle('folded');
+  });
+  click('shade', menuClose);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') menuClose(); });
+  click('check', () => refreshConnection(true));
+  click('connect', login);
+  click('close', closeDialog);
+  click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
+  click('help', () => modal('使用帮助',
+    '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
+    '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合查一页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
+    '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
+    '<h3>数据保存位置</h3><p>偏好、简历和历史记录保存在项目本机数据目录。收藏仅保存在当前浏览器和端口。沟通额度来自项目的本地计数。</p>'));
+  click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
+  wireTags('directions');
+  wireTags('cities');
+  click('types', e => {
+    const type = e.target.closest('[data-type]')?.dataset.type;
+    if (type === undefined) return;
+    state.jobTypes = !type ? [] : state.jobTypes.includes(type) ? state.jobTypes.filter(t => t !== type) : [...state.jobTypes,type];
+    drawTypes();
+    schedulePreview();
+  });
+  for (const field of ['floor','ceiling','mode','activeDays','maxRequiredMonths',...advancedWords]) $(field).addEventListener('input',schedulePreview);
+  click('advancedButton', () => setAdvanced(!state.expanded));
+  click('reset', () => { populate({}); alertUser(); schedulePreview(); });
+  click('save', async () => {
+    commitTags();
+    await api('preferences', { prefs:prefs() });
+    alertUser();
+    toast('偏好已保存到本机');
+  });
+  click('search', search);
+  listen($('source'),'change', () => selectBatch($('source').value));
+  listen($('sort'),'change', () => { $('sortLabel').textContent = $('sort').selectedOptions[0].textContent; state.page = 1; display(); });
+  click('tabs', e => {
+    const tab = e.target.closest('[data-tab]');
+    if (tab) { resetPage(tab.dataset.tab); display(); }
+  });
+  click('table', e => {
+    const row = e.target.closest('tr[data-index]');
+    if (e.target.id === 'allRows' || (row && e.target.closest('.check-cell'))) {
+      const jobs = row ? [state.chunk[Number(row.dataset.index)]] : state.chunk;
+      const checked = row ? !state.selected.has(keyOf(jobs[0])) : e.target.checked;
+      for (const job of jobs) checked ? state.selected.add(keyOf(job)) : state.selected.delete(keyOf(job));
+      display();
+    } else if (row) {
+      const job = state.chunk[Number(row.dataset.index)];
+      if (e.target.closest('.bookmark')) toggleFavorite(job);
+      else detail(job);
+    }
+  });
+  click('pager', e => {
+    const page = e.target.closest('[data-page]');
+    if (page) { state.page = Number(page.dataset.page); display(); $('results').scrollIntoView({block:'start'}); }
+  });
+  click('export', exportRows);
+  click('history', e => {
+    const batch = e.target.closest('[data-batch]');
+    if (batch) return navigate('jobs', batch.dataset.batch);
+  });
+  click('import', () => $('file').click());
+  listen($('file'), 'change', async () => {
+    const file = $('file').files[0];
+    if (!file) return;
+    $('file').value = '';
+    if (!/\.(txt|md|markdown)$/i.test(file.name) || file.size > 1000000) throw new Error('请导入不超过 1 MB 的 .md 或 .txt 文件');
+    const text = await file.text();
+    if (text.length > 200000 || text.includes('\0')) throw new Error('请使用 20 万字以内的纯文本简历');
+    $('resumeText').value = text;
+    resumeCount();
+    toast('已载入草稿，点击「保存简历」后生效');
+  });
+  $('resumeText').addEventListener('input',resumeCount);
+  click('saveResume', () => {
+    if (!state.savedResume?.trim()) return saveResume();
+    modal('更新本地简历', '<p>保存后将替换本机已有简历，不会同步到 BOSS 直聘。</p>',
+      '<button class="btn" id="cancelResume">取消</button><button class="btn primary" id="confirmResume">确认保存</button>');
+    click('cancelResume',closeDialog);
+    click('confirmResume', () => { closeDialog(); return saveResume(); });
+  });
+}
+async function init() {
+  hydrate();
+  const data = await api('state');
+  state.sources = data.sources;
+  state.source = data.sources[0]?.id || '';
+  state.types = data.types;
+  state.cities = data.cities;
+  $('favoriteCount').textContent = state.favorites.length;
+  $('used').textContent = data.usage.greets;
+  $('limit').textContent = data.usage.maxDailyGreets;
+  $('usage').max = data.usage.maxDailyGreets || 1;
+  $('usage').value = data.usage.greets;
+  populate(data.prefs);
+  wire();
+  refreshConnection().catch(onError);
+  await navigate('jobs');
+  if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
+}
+init().catch(onError);

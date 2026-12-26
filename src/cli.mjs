@@ -722,6 +722,20 @@ export const COMMANDS = {
       return 0;
     },
   },
+  web: {
+    describe: '启动本地 Web 管理台（仅本机，默认端口 3721）',
+    run: async (args, io) => {
+      const flags = parseFlags(args);
+      const port = Number(flags.port ?? 3721);
+      if (flags.port === true || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('请指定 1 到 65535 之间的端口');
+      }
+      const { startWeb } = await import('./web/server.mjs');
+      const server = await startWeb({ port, env: io.env });
+      io.stdout(`本地管理台已启动  http://127.0.0.1:${server.address().port}/  （按 Ctrl+C 停止）\n`);
+      return 0;
+    },
+  },
   mcp: {
     describe: '以 MCP stdio server 方式运行（给宿主 agent 用）',
     run: async () => {
@@ -743,6 +757,7 @@ export function helpText() {
     ...Object.entries(COMMANDS).map(([name, c]) => `  ${name.padEnd(width)}  ${c.describe}`),
     '',
     '示例：dsh-boss-job setup --host claude && dsh-boss-job login',
+    '      dsh-boss-job web --port 3721',
     '      dsh-boss-job resume import --file my-resume.md',
     '      dsh-boss-job search --queries "关键词A,关键词B" --cities "杭州,上海" --only-new',
     '      dsh-boss-job export --input details.json --evaluation eval.json --mode broad --directions Java后端 --job-types 校招,社招 --simulation-only',

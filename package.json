@@ -18,7 +18,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "node src/cli.mjs"
+    "start": "node src/cli.mjs",
+    "web": "node src/cli.mjs web"
   },
   "files": [
     "src",

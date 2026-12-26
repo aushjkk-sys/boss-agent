@@ -1,6 +1,20 @@
 # Changelog
 
-All notable changes to **boss-job-agent** (npm: `dsh-boss-job`) are documented in this file.
+The first two entries cover the **cccrobin/boss-agent** fork. The upstream history follows below.
+
+## [1.0.1] - 2026-12-27
+
+- Watch BOSS dialogs and brief notifications during first contact. Acknowledge recognized reminders, check the final contact and stop on platform limits.
+- Count confirmed contacts toward Web task targets. Keep uncertain sends reserved and show actual progress when searches run out.
+- Add an optional one-contact-per-company setting for each Web task. Wait for page initialization before clicking and recheck delayed receipts without resending.
+- Display the latest count and time reported by BOSS separately from local attempts. No fixed daily threshold is used.
+- Pause for unknown dialogs. Keep local evidence for 14 days and check the original conversation on manual resume without sending a second greeting.
+
+## [1.0.0] - 2026-12-27
+
+The first tagged fork release includes the local Web dashboard, application tasks, editable AI keyword suggestions, per-job screening, greeting templates, résumé images and recruiter follow-ups. The tag retained the upstream package version. The fork's package version starts at 1.0.1.
+
+# Upstream boss-job-agent
 
 ## [0.8.1] - 2026-11-29
 

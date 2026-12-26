@@ -316,6 +316,23 @@ test('匿名代招仅在岗位和招聘者核对通过后跳过，不能掩盖�
   await assert.rejects(read({company:'其他公司'},'',jobs[0]),/公司/);
 });
 
+test('跳过改名和缺少公司信息前仍核实页面、招聘者与风控，具名公司冲突不放行', async () => {
+  const card = { ...jobs[0],salary:'12-20K' };
+  const raw = { ...card,url:'https://www.zhipin.com/job_detail/a.html',jd:'职位正文' };
+  const notes = [];
+  const read = (patch,body='',href=raw.url) => readApplicationDetail(null,card,prefs,
+    async (_,expr) => expr === PAGE_RISK_EXPR ? {href,body} : {...raw,...patch}, why => notes.push(why));
+  for (const patch of [{title:'新职位'},{company:''}]) {
+    assert.equal(await read(patch),null);
+    await assert.rejects(read({...patch,bossName:'其他人'}),/招聘者/);
+    await assert.rejects(read({...patch,salary:'9-11K'}),/岗位信息/);
+    await assert.rejects(read(patch,'请完成验证'),/安全验证/);
+    await assert.rejects(read(patch,'','https://www.zhipin.com/job_detail/other.html'),/授权岗位/);
+  }
+  await assert.rejects(read({title:'改名',company:'其他公司'}),/公司/);
+  assert.equal(notes.length,2);
+});
+
 test('跟进或其他进程占用投递锁时停止，不触发沟通，不占用当日次数', async t => {
   const f = fixture(t);
   const run = await f.start();

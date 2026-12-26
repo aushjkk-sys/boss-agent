@@ -40,7 +40,7 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   const { job } = parseDetail(raw);
   const expectedUrl = buildDetailUrl(card.id);
   check(job?.jd && job.id === card.id && sameJob(job.url, expectedUrl) &&
-    normalize(job.title) === normalize(card.title) &&
+    !!normalize(job.title) &&
     (!card.bossName || job.bossName === card.bossName) &&
     (!card.city || normalize(job.city) === normalize(card.city)) &&
     (!card.salary || normalize(job.salary) === normalize(card.salary)), '岗位信息或招聘者已变化');
@@ -49,16 +49,25 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   // A masked brand can appear verbatim on the agency's page. That is not proof of the employer.
   const anonymous = /某.*(?:公司|企业|集团|机构|银行|大厂)|^(?:雇主|公司|企业)(?:名称)?(?:匿名|保密|未公开)$/.test(brand);
   const agency = [job.bossTitle, ...brands].some(name => /猎头|代招/.test(name));
-  if (anonymous || (!job.company && agency)) {
+  // Only a verified job page can be skipped. Other identity changes and
+  // ambiguous page states must still stop the batch before any click.
+  const skip = async reason => {
     const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
     const risk = detectRiskState(page);
     check(!risk.risk, risk.reason);
     check(sameJob(page?.href, expectedUrl), '当前页面与授权岗位不符');
-    onSkip?.('匿名代招，无法核实实际雇主');
+    onSkip?.(reason);
     return null;
+  };
+  const titleChanged = normalize(job.title) !== normalize(card.title);
+  check(!titleChanged || onSkip, '岗位信息或招聘者已变化');
+  if (anonymous || (!job.company && agency)) {
+    return skip('匿名代招，无法核实实际雇主');
   }
+  if (onSkip && !job.company) return skip('详情页缺少公司信息，无法核实雇主');
   check(job.company && brand && (normalize(job.company) === brand || brands.some(name => normalize(name) === brand)),
     '无法核实岗位所属公司或招聘者');
+  if (titleChanged) return skip('详情页与搜索卡片的岗位标题不一致');
   const complete = { ...job, bossId:card.bossId, verifiedBrand:card.company,
     activeText:job.activeText || card.activeText };
   if (applyFilters([complete], filterPrefs(prefs, { mode:'broad' })).rejected.length) return null;

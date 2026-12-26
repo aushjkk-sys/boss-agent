@@ -395,7 +395,7 @@ test('失效锁只按进程存活状态判断，配置损坏后仍能查看任�
 
 test('模拟浏览器贯通搜索、跳过匿名代招、实时 JD 过滤、点击前预留与沟通回执', async t => {
   let url, clicked = false, clicks = 0;
-  const apiJobs = ['agency','a','b','c'].map(id => ({encryptJobId:id,encryptBossId:'boss-'+id,jobName:'Java 开发 '+id,
+  const apiJobs = ['agency','online','renamed','missing','a','b','c'].map(id => ({encryptJobId:id,encryptBossId:'boss-'+id,jobName:'Java 开发 '+id,
     salaryDesc:'13-20K',cityName:'杭州',brandName:id === 'agency' ? '深圳某大型ICT公司' : '示例科技',
     bossName:'招聘专员',jobValidStatus:1}));
   const cdp = { close(){}, async send(method,args) {
@@ -407,10 +407,10 @@ test('模拟浏览器贯通搜索、跳过匿名代招、实时 JD 过滤、点�
     if (expr.includes('joblist.json')) return ret({code:0,hasMore:false,list:apiJobs});
     if (expr === "!!document.querySelector('.header-login-btn')") return ret(false);
     const id = new URL(url).pathname.match(/\/(\w+)\.html$/)[1];
-    if (expr === INSPECT_STARTCHAT_EXPR) return ret({href:url,hasJd:true,found:true,
+    if (expr === INSPECT_STARTCHAT_EXPR) return ret({href:url,hasJd:true,found:id!=='online',onlineOnly:id==='online',
       label:clicked || id==='c' ? '继续沟通' : '立即沟通',body:''});
-    if (expr === DETAIL_EXPR) return ret({url,title:'Java 开发 '+id,salary:'13-20K',
-      ...(id === 'agency' ? {company:'',brands:['人力资源服务','猎头顾问']} : {company:'示例科技'}),
+    if (expr === DETAIL_EXPR) return ret({url,title:id==='renamed' ? 'Java 新职位' : 'Java 开发 '+id,salary:'13-20K',
+      ...(id === 'agency' ? {company:'',brands:['人力资源服务','猎头顾问']} : {company:id==='missing'?'':'示例科技'}),
       city:'杭州',bossName:'招聘专员',jd:id === 'a' ? '需驻场' : '服务端开发'});
     assert.match(expr,/btn\.click\(\)/);
     assert.equal(id,'b');
@@ -429,7 +429,11 @@ test('模拟浏览器贯通搜索、跳过匿名代招、实时 JD 过滤、点�
   const done = await f.drain();
   assert.equal(done.state,'done',done.reason);
   assert.equal(clicks,1);
-  assert.deepEqual(done.counts,{pages:1,scanned:4,filtered:2,duplicates:1,sent:1,attempted:1,pending:0});
+  assert.deepEqual(done.counts,{pages:1,scanned:7,filtered:5,duplicates:1,sent:1,attempted:1,pending:0});
+  for (const [id,reason] of [['online','立即网申'],['renamed','标题不一致'],['missing','缺少公司信息']]) {
+    assert.ok(done.log.some(e => e.kind === 'skip' && e.title.includes(id) && e.note.includes(reason)));
+    assert.equal(loadTracker(f.env).jobs[id].status,'seen');
+  }
   assert.ok(done.log.some(e => e.kind === 'skip' && e.title.includes('agency') && /无法核实.*雇主/.test(e.note)));
   assert.equal(loadTracker(f.env).jobs.agency.status,'seen');
   assert.equal(getDailyUsage(f.env,f.now()).greets,1);

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { dataDir } from './paths.mjs';
 import { recruiterKey } from './tracker.mjs';
@@ -76,11 +76,22 @@ export function resumeImage(env, includeData = false) {
   return bytes ? { ...metadata(bytes), ...(includeData ? {base64:bytes.toString('base64')} : {}) } : null;
 }
 
-export function requireImage(env, id, includeData = false) {
+function approvedBytes(env, id) {
   if (!imageId(id)) return null;
   const bytes = readBytes(env);
   if (!bytes || digest(bytes) !== id) fail('图片简历已更换或删除，请重新预览');
+  return bytes;
+}
+
+export function requireImage(env, id, includeData = false) {
+  const bytes = approvedBytes(env,id);
+  if (!bytes) return null;
   return includeData ? { ...metadata(bytes), base64:bytes.toString('base64') } : { id };
+}
+
+export function deliveryImage(env, id) {
+  const bytes = approvedBytes(env,id);
+  return bytes && metadata(bytes);
 }
 
 function replaceFile(file, bytes) {
@@ -106,6 +117,31 @@ export function saveResumeImage(env, { base64, previous }) {
 export function removeResumeImage(env, id) {
   if (!requireImage(env,id)) fail('请选择要删除的图片简历');
   rmSync(pathFor(env));
+}
+
+// Chrome derives the File MIME type from its extension. Pin the exact approved
+// version under a neutral name for the duration of this upload. The dashboard
+// replaces resume-image.bin atomically, so a replacement cannot swap the file.
+export function stageResumeFile(env, id) {
+  const bytes = approvedBytes(env,id);
+  if (!bytes) fail('请选择图片简历');
+  const info = metadata(bytes);
+  const dir = mkdtempSync(join(resolve(dataDir(env)), 'image-upload-'));
+  let file;
+  const close = () => {
+    if (file) rmSync(file,{force:true});
+    rmdirSync(dir);
+  };
+  try {
+    file = join(dir, info.type === 'image/png' ? 'resume.png' : 'resume.jpg');
+    try { linkSync(pathFor(env),file); }
+    catch (err) {
+      if (!['EPERM','ENOTSUP','EOPNOTSUPP','ENOSYS','EXDEV'].includes(err.code)) throw err;
+      writeFileSync(file,bytes,{flag:'wx',mode:0o600});
+    }
+    if (digest(readFileSync(file)) !== id) fail('图片简历已变化，请重新预览');
+    return {file,close};
+  } catch (err) { close(); throw err; }
 }
 
 // A single recruiter/image marker is shared by first contacts and follow-ups.

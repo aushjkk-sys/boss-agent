@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageAttempted, reserveImage, resumeImage, saveResumeImage, requireImage, removeResumeImage } from '../src/core/resume-image.mjs';
+import { imageAttempted, reserveImage, resumeImage, saveResumeImage, requireImage, removeResumeImage, stageResumeFile } from '../src/core/resume-image.mjs';
 import { startWeb } from '../src/web/server.mjs';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -29,6 +29,19 @@ test('图片简历只存本机固定文件，按内容核对版本，拒绝伪�
   removeResumeImage(env,info.id);
   assert.equal(resumeImage(env),null);
   assert.throws(()=>requireImage(env,info.id),/删除/);
+});
+
+test('浏览器只拿到核准图片的固定扩展名文件，本机版本变化不会替换选中的内容，结束时清理', t=>{
+  const env=home(t), {id}=saveResumeImage(env,{base64:png});
+  assert.throws(()=>stageResumeFile(env,'a'.repeat(64)),/更换/);
+  const staged=stageResumeFile(env,id);
+  try {
+    assert.equal(staged.file.endsWith('resume.png'),true);
+    removeResumeImage(env,id);
+    assert.equal(readFileSync(staged.file).toString('base64'),png);
+    assert.throws(()=>requireImage(env,id),/删除/);
+  } finally {staged.close();}
+  assert.deepEqual(readdirSync(env.BOSS_JOB_HOME),[]);
 });
 
 test('同一招聘者跨入口按图片内容去重，未确认和已确认记录均禁止再次发送', t => {

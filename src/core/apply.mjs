@@ -212,7 +212,7 @@ async function executeApproved({
         getDailyUsage(env, time(), { warn });
       };
       verify();
-      const { status: outcome, greeting: draft } = await contactWithGreeting(contact, job, {
+      const { status: outcome, greeting: draft, stopReason } = await contactWithGreeting(contact, job, {
         settings, draft: item.greetingSource === 'fallback' ? '' : item.greeting, generate,
         env, session: { cdp, port }, identity, getIdentity, verifySettings,
         reserve() {
@@ -241,14 +241,20 @@ async function executeApproved({
         customGreetingSent ? '已发送自定义招呼' : '已通过平台发起沟通' });
       if (!old) greetedCount++;
       record('apply.receipt',old ? 'skip' : 'ok',{result:status,sourceType:draft?.source,confirmed:draft?.messages?.length});
-      const attachment = !old && picture ? await attachAfterContact({
+      const attachment = !old && picture && !stopReason ? await attachAfterContact({
         ...picture, env, job, draft, startedAt, now:time, identity, verify,
       }) : null;
       results.push({ id, title, company, status, customGreetingSent,
+        ...(stopReason ? { stopReason } : {}),
         ...(attachment ? {attachment} : {}),
         ...(!old && draft.messages ? { confirmedCount: draft.messages.length } : {}),
         ...(!old ? { greetingSource: draft.source, reason: draft.note } : {}) });
       onProgress({ index: results.length, total: candidates.length, id, status });
+      if (stopReason) {
+        abortReason = stopReason;
+        warnings.push(stopReason);
+        break;
+      }
       if (['pending','failed'].includes(attachment?.status)) {
         abortReason = attachment.reason;
         warnings.push(abortReason);

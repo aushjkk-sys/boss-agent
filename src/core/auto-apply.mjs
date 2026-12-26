@@ -183,7 +183,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
           const remaining = nextAllowed - now();
           if (remaining > 0) await wait(remaining);
           verifyScope();
-          const { status, greeting: draft } = await contactWithGreeting(contact, job, {
+          const { status, greeting: draft, stopReason } = await contactWithGreeting(contact, job, {
             env, identity: run.identity, settings: run.settings, draft: decision.greeting, generate,
             verifySettings: () => {
               if (now() >= run.expires || dateKey(now()) !== run.day) fail('本次授权已到期');
@@ -203,6 +203,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
             fail('页面内容变化或无法确认结果，已停止');
           }
           if (status === 'contacted') {
+            if (stopReason) entry.stopReason = stopReason;
             entry.greetingSource = draft.source;
             if (draft.messages) entry.confirmedCount = draft.messages.length;
             if (draft.note) entry.greetingNote = draft.note;
@@ -217,6 +218,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
       run.results.push(entry);
       record('agent.decision','ok',{result:entry.status,reason:entry.reason});
       run.index++;
+      if (entry.stopReason) return summary(entry.stopReason);
       return advance();
     } catch (error) {
       failure('agent.decision',error,{pending:reserved,confirmed:error.confirmedCount});

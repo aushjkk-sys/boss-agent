@@ -40,6 +40,20 @@ function fixture(jobs = ['a', 'b', 'c'].map(posting), overrides = {}) {
   return { home, env, input, options, run, start, step, calls, waits, tick: ms => { time += ms; }, now: () => time };
 }
 
+test('逐岗 Agent 核实了最后一次发送后直接结束，不再给出下一岗',async()=>{
+  const f=fixture(undefined,{contact:async(_,o)=>{
+    o.reserve();
+    o.stopAfterContact('今日最后一次沟通');
+    return 'contacted';
+  }});
+  const done=await f.step(await f.start());
+  assert.equal(done.done,true);
+  assert.equal(done.stopReason,'今日最后一次沟通');
+  assert.equal(done.last.status,'contacted');
+  assert.equal(done.next,undefined);
+  assert.equal(loadTracker(f.env).jobs.a.status,'applied');
+});
+
 test('自动任务默认预演，字符串确认或后续 confirm 不能升级为真实执行', async () => {
   const f = fixture(undefined, { getIdentity: fail, contact: fail });
   function fail() { throw new Error('预演不应连接浏览器'); }

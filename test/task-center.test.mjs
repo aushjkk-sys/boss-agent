@@ -14,6 +14,7 @@ import { searchTaskPage } from '../src/core/search.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
 import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
+import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
 const params = { name:'杭州 Java 海投', prefs:{ cities:['杭州'], directions:['Java'], jobTypes:[] }, mode:'platform' };
 const raw = (id, patch = {}) => ({ id, bossId:'private-id-' + id, bossName:'内部招聘者', company:'示例科技',
@@ -69,6 +70,49 @@ function fixture(t, overrides = {}) {
   };
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
+
+const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('后台图片随预览确认、恢复时再核对，文件不写入任务，删除后无法启动',async t=>{
+  const f = fixture(t);
+  const imageId = picture(f.env);
+  const {token} = await f.center.preview({...params,imageId});
+  await assert.rejects(f.center.start({token,confirm:true}),/核对图片/);
+  const {id} = await f.center.start({token,confirm:true,imageId});
+  await f.center.control({id,action:'pause'});
+  await assert.rejects(f.center.control({id,action:'resume',confirm:true}),/核对图片/);
+  const stored = readFileSync(join(f.home,'tasks',id+'.json'),'utf8');
+  assert.ok(stored.includes(imageId));
+  assert.doesNotMatch(stored,/base64|iVBOR/);
+  removeResumeImage(f.env,imageId);
+  await assert.rejects(f.center.control({id,action:'resume',confirm:true,imageId}),/更换或删除/);
+  assert.equal(f.sent.length,0);
+});
+test('后台图片核对原账号、收件人和最后消息，分开统计已沟通与图片回执，图片不明即停',async t=>{
+  for (const mode of ['sent','skipped','pending','failed']) {
+    const f = fixture(t,{imageOptions:{
+      inbox:async()=>({identity:mode==='failed' ? 'changed' : f.actor.id,items:[{
+        ...raw('a'),jobId:'a',uid:5,mid:'new',time:f.now(),lastMsg:'您好',
+        direction:mode==='skipped' ? 'incoming' : 'outgoing'}]}),
+      deliver:async ({reserve,identity,expected})=>{
+        assert.equal(identity,f.actor.id);
+        reserve();
+        if (mode==='pending') throw Error('timeout');
+        return {...expected,mid:'sent',lastMsg:'[图片]'};
+      }
+    }});
+    const imageId = picture(f.env);
+    const {token} = await f.center.preview({...params,imageId,limit:1});
+    await f.center.start({token,confirm:true,imageId});
+    const result = await f.drain();
+    assert.equal(result.counts.sent,1);
+    assert.equal(result.counts.pictures[mode],1);
+    assert.equal(result.state,['pending','failed'].includes(mode)?'stopped':'done');
+    assert.equal(f.sent.length,1);
+    assert.equal(result.pending,undefined);
+    assert.equal(result.counts.pending,0);
+    assert.equal(loadTracker(f.env).jobs.a.status,'applied');
+  }
+});
 
 test('后台连续搜索所有城市和关键词，支持三页以上，重复页、空页和末页分别切组', async t => {
   const f = fixture(t, { search:async ({ city,query,page:p }) => {

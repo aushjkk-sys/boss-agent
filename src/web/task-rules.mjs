@@ -2,6 +2,7 @@ import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
 import { loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { loadResume } from '../core/resume.mjs';
+import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
 import { programKeywords, uniqueTerms } from './task-keywords.js';
 
@@ -44,10 +45,13 @@ export function taskConfig(input) {
   }
   check(['platform','template','sequence','ai'].includes(input.mode), '请选择招呼语模式');
   check(input.ai == null || typeof input.ai === 'boolean', '请检查 AI 判断选项');
-  return { name, prefs, mode:input.mode, keywordSource, ai:input.ai === true, limit:input.limit ?? null, pages:input.pages ?? null };
+  const picture = imageId(input.imageId);
+  return { name, prefs, mode:input.mode, keywordSource, ai:input.ai === true, limit:input.limit ?? null,
+    pages:input.pages ?? null, ...(picture ? {imageId:picture} : {}) };
 }
 
 export function settingsFor(config, env) {
+  requireImage(env,config.imageId);
   const base = loadGreetingSettings(env);
   if (config.mode === 'sequence') check(base.sequence, '请先在招呼语设置中保存组合模板');
   if (config.mode === 'ai' || config.ai) check(env.DEEPSEEK_API_KEY?.trim(), '启用 AI 需要配置 DEEPSEEK_API_KEY');

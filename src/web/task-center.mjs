@@ -7,6 +7,7 @@ import { searchTaskPage } from '../core/search.mjs';
 import { getDailyUsage, randomApplyDelayMs } from '../core/safety.mjs';
 import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { contactRecruiterKey, recordSeen } from '../core/tracker.mjs';
+import { imageId } from '../core/resume-image.mjs';
 import { InputError } from './workspace.mjs';
 import { connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
 import { check, cityKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, allowDecision } from './task-rules.mjs';
@@ -38,7 +39,7 @@ const pair = (task) => groupAt(task.config, task.group);
 
 export function createTaskCenter({ env = process.env, now = Date.now, random = Math.random,
   getIdentity = sessionIdentity, connect = connectBrowser, resolve = resolveCities, search = searchTaskPage,
-  contact = contactJob, detail = readApplicationDetail, judge = classifyTaskJob, generate,
+  contact = contactJob, detail = readApplicationDetail, judge = classifyTaskJob, generate, imageOptions,
   schedule = normalTimer, port = () => 0, available = () => true } = {}) {
   const store = createTaskStore(env, now);
   let plan, current, lease, cancel, working = false, starting = false, closed = false;
@@ -87,10 +88,11 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       templates:settings.mode === 'platform' ? [] : settings.mode === 'sequence'
         ? settings.sequence.map(i => settings.templates[i]) : settings.templates };
   }
-  async function start({ token, confirm }) {
+  async function start({ token, confirm, imageId:approved }) {
     checkAvailable();
     check(confirm === true && token && plan?.token === token && plan.expires > now(), '请重新核对任务后确认启动');
     const { config, version, account } = plan;
+    check(imageId(approved) === imageId(config.imageId),'请重新核对图片简历');
     plan = null;
     const task = { schema:1, id:randomUUID(), config, version, account, created:now(), group:0, page:1,
       counts:initialCounts(), queue:[], ids:[], signatures:[], log:[], nextAt:0, nextSearch:0,
@@ -130,12 +132,13 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     } catch (err) { release(); throw err; }
     finally { starting = false; }
   }
-  async function control({ id, action, confirm }) {
+  async function control({ id, action, confirm, imageId:approved }) {
     check(!starting && ['pause','resume','stop'].includes(action), '任务状态正在变化或操作无效');
     if (action === 'resume') {
       checkAvailable();
       const paused = store.read(id);
       check(paused.state === 'paused' && confirm === true, '请确认继续原任务');
+      check(imageId(approved) === imageId(paused.config.imageId),'请重新核对图片简历');
       return launch(paused);
     }
     if (id !== current?.id || !current) {
@@ -266,6 +269,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const outcome = await executeApply({
       cdp:session.cdp, port:session.port, env, now, jobs:[card], candidates:result.selected,
       generate, lease, readSettings, verifyScope:() => verify(task),
+      picture:config.imageId ? {...imageOptions,id:config.imageId,accountKey:settingsVersion,
+        canSend:()=>current === task && task.state === 'running'} : null,
       getIdentity:(_, p) => verifyIdentity(task, p),
       contact:async (job, options) => {
         verify(task);
@@ -299,7 +304,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       },
     });
     const entry = outcome.results[0];
-    if (outcome.aborted) {
+    if (outcome.aborted && !entry?.attachment) {
       if (entry?.status === 'pending') { task.pending = true; task.counts.pending = 1; }
       if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
       throw new Error(outcome.abortReason);
@@ -312,7 +317,14 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       task.counts.sent++;
       const note = entry.confirmedCount ? '已确认 ' + entry.confirmedCount + ' 条组合消息' :
         entry.greetingSource === 'fallback' ? '已使用备用模板' : '已确认沟通';
-      log(task, now, label(card), note, 'ok');
+      const picture = entry.attachment;
+      log(task, now, label(card), picture ? note + '。' + picture.reason : note,
+        !picture || picture.status === 'sent' ? 'ok' : picture.status === 'skipped' ? 'skip' : 'warn');
+      if (picture) {
+        task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
+        task.counts.pictures[picture.status]++;
+        if (outcome.aborted) finish(task,'stopped','首次沟通已确认。' + picture.reason);
+      }
     }
     task.pending = false;
     task.counts.pending = 0;
@@ -330,7 +342,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       await verifyIdentity(task, session.port);
       if (task.queue.length) await applyOne(task, session);
       else await fetchPage(task, session);
-      advance(task);
+      if (task.state !== 'stopped') advance(task);
     } catch (err) {
       if (err !== interrupted || task.pending) {
         const why = reasonFor(err);

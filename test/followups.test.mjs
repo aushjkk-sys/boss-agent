@@ -10,6 +10,7 @@ import { generateFollowup } from '../src/core/greetings.mjs';
 import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
 import { replyLogFile, trackerFile } from '../src/core/paths.mjs';
 import { recruiterKey } from '../src/core/tracker.mjs';
+import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
 const start = new Date(2026, 11, 26, 12).getTime();
 const hour = 3600000;
@@ -27,10 +28,11 @@ function setup(t, items = [conversation(raw(1))], inject = {}) {
   const sent = [];
   let time = start;
   const options = { env, now:() => time, inbox:async () => ({ identity:'account', items }),
-    deliver:async ({ identity, expected, text, reserve }) => {
+    deliver:async ({ identity, expected, text, image, reserve }) => {
       assert.equal(identity, 'account');
       expectLatest(items, expected);
       reserve();
+      if (image) text = '[图片]';
       sent.push([expected.company, text]);
       const latest = { ...expected, mid:'receipt-' + sent.length, direction:'outgoing', time, lastMsg:text };
       items[items.findIndex(e => e.jobId === expected.jobId)] = latest;
@@ -44,6 +46,43 @@ function setup(t, items = [conversation(raw(1))], inject = {}) {
   const begin = async changes => service.start({ token:(await plan(changes)).token, confirm:true });
   return { service, plan, begin, home, env, sent, items, options, advance:ms => { time += ms; } };
 }
+
+const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('跟进可只发图片，不生成 AI 文案，确认绑定预览版本，全流程禁止重复',async t=>{
+  const {service,env,sent,plan} = setup(t);
+  const imageId = picture(env);
+  const p = await plan({mode:'ai',templates:[]},{imageId,imageOnly:true});
+  assert.equal(p.count,1);
+  assert.equal(p.entries[0].hasImage,true);
+  assert.deepEqual(p.entries[0].messages,[]);
+  assert.throws(()=>service.start({token:p.token,confirm:true}),/核对图片/);
+  const job = service.start({token:p.token,confirm:true,imageId});
+  assert.equal((await service.next(job)).state,'done');
+  assert.deepEqual(sent,[['公司1','[图片]']]);
+  const second = await plan({waitHours:0},{imageId});
+  assert.equal(second.count,0);
+  assert.match(second.entries[0].reason,/尝试/);
+});
+test('组合文字完成后按跟进间隔追加一张图片，删除图片后停止',async t=>{
+  for (const removed of [true,false]) {
+    const {service,env,advance,sent,plan} = setup(t);
+    const imageId = picture(env);
+    const p = await plan({mode:'sequence',templates:['第一条','第二条']},{imageId});
+    assert.equal(p.count,3);
+    let job = service.start({token:p.token,confirm:true,imageId});
+    for (const n of [1,2]) {
+      job = await service.next(job);
+      assert.equal(job.entries[0].confirmed,n);
+      assert.equal(job.entries[0].total,3);
+      assert.equal((await service.next(job)).entries[0].confirmed,n);
+      advance(10000);
+    }
+    if (removed) removeResumeImage(env,imageId);
+    job = await service.next(job);
+    assert.equal(job.state,removed ? 'stopped' : 'done');
+    assert.deepEqual(sent.map(x=>x[1]),removed ? ['第一条','第二条'] : ['第一条','第二条','[图片]']);
+  }
+});
 
 test('方向只能由匹配的消息标识确定，未读、敏感、未知或存在歧义的会话不可发送', async t => {
   const outgoing = raw(1);

@@ -7,6 +7,8 @@ import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
+import { imageId, imageAttempted, requireImage, ResumeImageError } from './resume-image.mjs';
+import { sendPicture } from './image-delivery.mjs';
 
 const defaults = {
   mode: 'fixed', waitHours: 24, intervalSeconds: 10,
@@ -20,7 +22,8 @@ const logFile = (env, item) => join(dataDir(env), 'chats', 'followups', recruite
 const fail = message => { throw new FollowupError(message); };
 const check = (ok, message) => { if (!ok) fail(message); };
 const between = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
-const safeMessage = err => err instanceof FollowupError ? err.message : '浏览器或本地记录异常，请核实原会话';
+const safeMessage = err => err instanceof FollowupError || err instanceof ResumeImageError
+  ? err.message : '浏览器或本地记录异常，请核实原会话';
 const minute = 60000;
 
 export function followupSettings(input) {
@@ -155,7 +158,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         if (['pending', 'ignored', 'interview'].includes(job?.status)) reason = '该岗位待核实、已忽略或已进入面试';
         if (log?.pending) reason = '上次发送待核实，不会补发';
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
-        return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!log?.hashes.length };
+        return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!(log?.hashes.length || log?.picture) };
       });
       snapshot = { identity, list, until: now() + 30 * minute };
       return { items: list.map(publicItem), now: now(), quota: counts(env, now()) };
@@ -165,11 +168,15 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     } finally { working = false; }
   }
 
-  async function preview({ keys, settings: raw, includeReplies = false, generateAI = false, neverRepliedOnly = false }) {
+  async function preview({ keys, settings: raw, includeReplies = false, generateAI = false, neverRepliedOnly = false,
+    imageId:requested, imageOnly = false }) {
     idle();
     plan = null;
     check(snapshot && now() < snapshot.until, '会话列表已过期，请重新同步');
-    const settings = followupSettings(raw);
+    const picture = imageId(requested);
+    check(typeof imageOnly === 'boolean' && (!imageOnly || picture), '只发送图片时需要选择图片简历');
+    requireImage(env,picture);
+    const settings = followupSettings(imageOnly ? {...raw,mode:'fixed',templates:defaults.templates} : raw);
     check(Array.isArray(keys) && between(keys.length, 1, 50) && keys.length === new Set(keys).size, '请选择 1～50 个不同的会话');
     const selected = keys.map(key => snapshot.list.find(i => i.key === key));
     check(selected.every(Boolean), '会话选择已失效，请重新同步');
@@ -185,19 +192,21 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       for (const item of selected) {
         let reason = dueReason(item, settings, now(), includeReplies === true);
         let messages = [];
+        if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
         if (!reason) {
-          messages = await draft(item, settings, generate, env);
+          if (!imageOnly) messages = await draft(item, settings, generate, env);
           reason = duplicate(item, messages, history(env, item), previous);
         }
-        if (!reason) count += messages.length;
-        entries.push({ item, neverRepliedOnly:item.replyHistory === 'never',
+        const total = reason ? 0 : messages.length + Number(!!picture);
+        count += total;
+        entries.push({ item, total, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
       }
       const token = count ? randomUUID() : null;
-      plan = { token, entries, settings, identity: snapshot.identity, day: dateKey(now()), version: settingsVersion(load()),
+      plan = { token, entries, settings, picture, identity: snapshot.identity, day: dateKey(now()), version: settingsVersion(load()),
         until: Math.min(snapshot.until, now() + 10 * minute) };
-      return { token, count, quota: q, intervalSeconds: settings.intervalSeconds,
-        entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, reason: e.reason })) };
+      return { token, count, quota: q, intervalSeconds: settings.intervalSeconds, imageId:picture,
+        entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, hasImage:!!picture && !e.reason, reason: e.reason })) };
     } finally { working = false; }
   }
 
@@ -207,12 +216,14 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     return { runId: run.id, state: run.state, reason: run.reason, ticket: run.ticket, working,
       delayMs: Math.max(0, run.nextAt - now()), quota: counts(env, now()),
       entries: run.entries.map(e => ({ key: e.item.key, bossName: e.item.bossName, company: e.item.company,
-        confirmed: e.confirmed, total: e.messages.length, status: e.status, reason: e.reason })) };
+        confirmed: e.confirmed, total:e.total, hasImage:!!run.picture && !!e.total, status: e.status, reason: e.reason })) };
   }
-  function start({ token, confirm }) {
+  function start({ token, confirm, imageId:approved }) {
     idle();
     check(confirm === true && token && token === plan?.token && !expired(plan), '需要确认当前有效的跟进预览');
     check(plan.version === settingsVersion(load()), '设置已变化，请重新预览');
+    check(imageId(approved) === plan.picture,'请重新核对图片简历');
+    requireImage(env,plan.picture);
     run = { ...plan, id: randomUUID(), state: 'running', ticket: randomUUID(), reason: '', nextAt: 0, until: now() + 30 * minute };
     plan = snapshot = null;
     return status({ runId: run.id });
@@ -235,16 +246,20 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     run.ticket = randomUUID();
     const current = run.ticket;
     const expected = entry.item, text = entry.messages[entry.confirmed];
+    const imageStep = !!run.picture && entry.confirmed === entry.messages.length;
     let reserved = false;
     const verify = () => {
       expire();
       check(run.state === 'running' && run.ticket === current, '任务已暂停或停止');
       check(run.version === settingsVersion(load()), '跟进设置已变化，请重新预览');
+      requireImage(env,run.picture);
       counts(env, now());
       const job = loadTracker(env, { warn: fail }).jobs[expected.jobId];
       if (['pending', 'ignored', 'interview'].includes(job?.status) ||
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');
       const log = history(env, expected);
+      if (imageStep && reserved) return log; // Only this in-flight image may confirm its own dialog.
+      if (run.picture && imageAttempted(env,expected,run.picture)) throw new FollowupSkip('图片已发送或尝试过，已跳过');
       const reason = duplicate(expected, entry.messages.slice(entry.confirmed), log, previousReplies(env));
       if (reason) throw new FollowupSkip(reason);
       return log;
@@ -253,7 +268,12 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     try {
       await withApplyLock(env, async () => {
         verify();
-        const latest = await deliver({ env, identity: run.identity, expected, neverRepliedOnly:entry.neverRepliedOnly,
+        const common = {env, identity:run.identity, expected, neverRepliedOnly:entry.neverRepliedOnly};
+        const latest = imageStep ? await sendPicture({...common, id:run.picture, verify, now, deliver,
+          onReserve() {
+            reserved = true;
+            write(logFile(env,expected),{...history(env,expected), pending:true, picture:true, time:now()});
+          }}) : await deliver({ ...common,
           parts: entry.messages.slice(entry.confirmed), text, reserve() {
             check(!reserved, '重复发送已拦截');
             const log = verify();
@@ -262,19 +282,19 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
             recordReplyUsage(1, env, now());
           } });
         check(reserved && latest && sameThread(latest, expected) && latest.mid && latest.mid !== expected.mid &&
-          latest.direction === 'outgoing' && !latest.reason && latest.lastMsg === text, '发送结果未确认，请到原会话核实');
+          latest.direction === 'outgoing' && !latest.reason && (imageStep || latest.lastMsg === text), '发送结果未确认，请到原会话核实');
         const log = history(env, expected);
         write(logFile(env, expected), { ...log, pending: false });
         entry.item = { ...expected, ...latest, key: expected.key, title: expected.title, city: expected.city };
         entry.confirmed++;
-        entry.status = entry.confirmed === entry.messages.length ? 'sent' : 'waiting';
+        entry.status = entry.confirmed === entry.total ? 'sent' : 'waiting';
       });
     } catch (err) {
       if (reserved) {
         entry.status = 'pending';
         run.state = 'stopped';
         const why = err instanceof FollowupError && /上限|安全验证|操作频繁/.test(err.message) ? err.message + '。' : '';
-        run.reason = entry.reason = why + '发送结果待核实，已停止且不会补发';
+        run.reason = entry.reason = why + (imageStep ? '图片简历' : '') + '发送结果待核实，已停止且不会补发';
       } else if (run.ticket !== current || run.state !== 'running') {
         entry.status = 'waiting';
       } else if (err instanceof FollowupSkip) {

@@ -1,5 +1,5 @@
-import { defaultInspectDetail, buildDetailUrl, sameJob } from './contact-page.mjs';
-import { checkGreetingInbox, requireManualGreeting, sendInitialGreeting } from './greeting-guard.mjs';
+import { defaultInspectDetail, buildDetailUrl, sameJob, DETAIL_READY_EXPR } from './contact-page.mjs';
+import { checkGreetingInbox, requireManualGreeting, sendInitialGreeting, inboxReceipt } from './greeting-guard.mjs';
 import { cleanDraft, prepareGreeting, validateSequence } from './greetings.mjs';
 import { contactRecruiterKey, markJobStatus, reserveGreetingPart } from './tracker.mjs';
 import { loginCookieValue, readCookies } from './auth.mjs';
@@ -8,7 +8,9 @@ import { createHash } from 'node:crypto';
 import { evalJs, sleep } from './cdp.mjs';
 import { findChrome } from './chrome.mjs';
 import { DETAIL_EXPR } from './detail.mjs';
-import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
+import { PAGE_RISK_EXPR } from './safety.mjs';
+import { WATCH_NOTICES_EXPR } from './platform-notice.mjs';
+import { contactGuard, checkLateNotice } from './contact-guard.mjs';
 import { openSession } from './session.mjs';
 import { record } from './diagnostics.mjs';
 
@@ -21,7 +23,7 @@ export function guardedClick(job, click = true, partial = false) {
       .map(key => [key, String(job[key] ?? '').trim()]),
   );
   return `(() => {
-    if (location.origin !== 'https://www.zhipin.com' ||
+    if (!${DETAIL_READY_EXPR} || location.origin !== 'https://www.zhipin.com' ||
         location.pathname !== ${JSON.stringify('/job_detail/' + job.id + '.html')})
       return { status: 'changed' };
     const actual = ${DETAIL_EXPR};
@@ -43,15 +45,10 @@ export function guardedClick(job, click = true, partial = false) {
         document.querySelector('.header-login-btn'))
       return { status: 'blocked' };
     if (!${click === true}) return { status: 'ready' };
+    ${WATCH_NOTICES_EXPR};
     btn.click();
     return { status: 'clicked' };
   })()`;
-}
-
-function checkRisk(state) {
-  const risk = detectRiskState(state || {});
-  if (risk.risk) record('platform.stop','warn',{code:risk.type,reason:risk.reason});
-  if (risk.risk) throw new Error(risk.reason);
 }
 
 // Keep only a session fingerprint in the process, never expose cookies to MCP.
@@ -75,15 +72,16 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
   if (greeting?.source === 'sequence') {
     message.sequence = { messages: greeting.messages, intervalSeconds: greeting.intervalSeconds };
   }
-  const status = await contact(job, { ...options, ...message });
+  let stopReason = '';
+  const status = await contact(job, { ...options, ...message, stopAfterContact:reason => { stopReason = reason; } });
   if (status === 'contacted' && !greeting) throw new Error('无法核实招呼语来源，请核实沟通结果');
-  return { status, greeting };
+  return { status, greeting, stopReason };
 }
 
 // Both batch and incremental runs use this single, guarded initial-contact path.
 export async function contactJob(job, { env, reserve, identity, connect = openSession, getIdentity = sessionIdentity,
   inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep, greeting = '', resolveGreeting, probe, session: existing,
-  sequence, verifySettings = () => {}, prepareJob, onSkip } = {}) {
+  sequence, verifySettings = () => {}, prepareJob, onSkip, onNotice, stopAfterContact } = {}) {
   if (sequence) {
     validateSequence(sequence.messages, sequence.intervalSeconds);
     if (resolveGreeting || greeting !== sequence.messages[0]) throw new Error('组合发送的首条文案不一致');
@@ -95,17 +93,23 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
   try {
     if (!identity || await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
     const url = buildDetailUrl({ id: job.id });
+    const verify = async () => {
+      if (await getIdentity(env,session.port) !== identity) throw new Error('登录已失效或账号已变化');
+      verifySettings();
+    };
+    const guard = contactGuard({ cdp, env, url, evaluate, wait, verify, onNotice });
+    await checkLateNotice(cdp,env,evaluate,wait,onNotice);
     record('job.detail','start');
     const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
     if (nav?.errorText) throw new Error('岗位页面导航失败');
     const state = await inspect(cdp, 14000, url);
-    checkRisk(state);
+    await guard.check(state);
     record('job.detail','ok',{result:state?.label,reason:state?.onlineOnly ? '仅支持网申' : undefined});
     if (onSkip && state?.onlineOnly && !state.found && state.hasJd && sameJob(state.href, url)) {
       onSkip('仅支持立即网申，无法在 BOSS 发起沟通');
       return 'filtered';
     }
-    if (!state?.found || !state.hasJd || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
+    if (!state?.found || state.ready === false || !state.hasJd || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
     if (isContacted(state)) return 'already_greeted';
     if (state.label !== '立即沟通') throw new Error('沟通按钮状态异常');
     if (prepareJob) {
@@ -134,16 +138,44 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     // Record pending before a potentially irreversible click, including CDP timeouts.
     reserve();
     record('contact.click','start',{attempted:true});
+    const clickedAt = Date.now();
     const click = await evaluate(cdp, guardedClick(job, true, partial), { timeoutMs: 8000 });
     record('contact.click',click?.status === 'clicked' ? 'ok' : 'warn',{result:click?.status});
     if (click?.status === 'changed' || click?.status === 'blocked') return click.status;
     if (click?.status !== 'clicked') throw new Error('无法确认点击结果');
     // Short-lived limit notices may disappear by the normal receipt check.
     await wait(500);
-    checkRisk(await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 }));
+    await guard.check(await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 }),'clicked');
     await wait(2000);
     let after = await inspect(cdp, 3000);
-    checkRisk(after);
+    const previouslyDismissed = guard.dismissed;
+    await guard.check(after,'clicked');
+    if (guard.dismissed !== previouslyDismissed) {
+      // A late "continue" can create the chat. Discard the pre-dialog
+      // button state and read the original job again without replaying it.
+      await wait(1200);
+      after = await inspect(cdp,3000);
+      await guard.check(after,'clicked');
+    }
+    // A delayed reply or reminder can arrive after the initial status read.
+    // Never repeat the contact click, including when the button is unchanged.
+    for (const delay of [1000,2000,4000]) {
+      if (greeting || guard.terminal === 'limit' || !after?.found || !sameJob(after.href,url) ||
+          after.label !== '立即沟通' || isContacted(after)) break;
+      await wait(delay);
+      await verify();
+      after = await inspect(cdp,3000);
+      await guard.check(after,'clicked');
+      record('contact.recheck','info',{result:after?.label,delayMs:delay});
+    }
+    if (guard.terminal === 'limit') {
+      // A limit dialog alone is neither a successful send nor a failed one.
+      // Only an independent, fresh outbound receipt can settle this conflict.
+      if (greeting || !after?.found || !sameJob(after.href,url) || !isContacted(after) ||
+          !job.bossId || !await inboxReceipt(cdp,evaluate,job,contactRecruiterKey(job,env),null,clickedAt).catch(()=>false)) {
+        throw new Error(guard.reason);
+      }
+    }
     if (greeting) {
       if (!after?.found || !sameJob(after.href, url) || !['立即沟通', '继续沟通'].includes(after.label) ||
           (isContacted(after) && !recipientKey)) {
@@ -151,11 +183,15 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       }
       record('greeting.send','start',{total:sequence?.messages?.length || 1});
       await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait,
+        checkPage:page => guard.check(page,'receipt'),
         verifyAccount:async () => {
           if (await getIdentity(env, session.port) !== identity) throw new Error('确认回执时账号已变化');
         },
         beforeMessage: text => {
           verifySettings();
+          if (guard.terminal === 'limit' || (guard.terminal && sequence && text !== sequence.messages[0])) {
+            throw new Error(guard.reason);
+          }
           if (sequence) reserveGreetingPart(job, text, env);
         },
         onConfirmed: (count, total) => {
@@ -171,7 +207,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
           if (inline) await requireManualGreeting(env, probe);
           if (sequence) {
             const state = await inspect(cdp, 3000);
-            checkRisk(state);
+            await guard.check(state,'receipt');
             if (!state?.found || !sameJob(state.href, url) || !isContacted(state)) throw new Error('原岗位沟通状态已变化');
           }
           if (await getIdentity(env, session.port) !== identity) throw new Error('发送前账号已变化');
@@ -179,10 +215,14 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
         },
       });
       after = await inspect(cdp, 3000);
-      checkRisk(after);
+      await guard.check(after,'receipt');
     }
     if (!after?.found || !sameJob(after.href, url) || !isContacted(after)) {
-      throw new Error('未能在原岗位确认「继续沟通」，请人工核实');
+      throw new Error(guard.reason || '未能在原岗位确认「继续沟通」，请人工核实');
+    }
+    if (guard.terminal) {
+      await verify();
+      stopAfterContact?.(guard.reason);
     }
     return 'contacted';
   } finally {

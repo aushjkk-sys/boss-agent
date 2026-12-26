@@ -2,6 +2,7 @@ import { evalJs, sleep } from './cdp.mjs';
 import { LoginRequiredError } from './auth.mjs';
 import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 import { record, failure } from './diagnostics.mjs';
+import { checkLateNotice } from './contact-guard.mjs';
 
 export function buildSearchUrl({ query, city, page = 1 }) {
   if (!city) throw new Error('city is required: finish the preference interview or pass --city');
@@ -157,7 +158,8 @@ async function pageShowsGuestHeader(cdp) {
 
 // An unattended search needs an unambiguous page boundary and recruiter IDs.
 // Never substitute cards from another page or continue after a platform warning.
-export async function searchTaskPage({ cdp, query, city, page, evaluate = evalJs, ready = waitForCards }) {
+export async function searchTaskPage({ cdp, query, city, page, env, evaluate = evalJs, ready = waitForCards }) {
+  if (env) await checkLateNotice(cdp,env,evaluate,sleep);
   const url = buildSearchUrl({ query, city, page });
   const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
   if (nav?.errorText) throw new Error('搜索页加载失败');

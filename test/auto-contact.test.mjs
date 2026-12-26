@@ -2,6 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { INBOX_API_EXPR } from '../src/core/chat.mjs';
+import { getDailyUsage, PAGE_RISK_EXPR } from '../src/core/safety.mjs';
+import { LAST_REASON, LIMIT_REASON } from '../src/core/contact-guard.mjs';
+import { pausedPlatformReceipt } from '../src/core/greeting-guard.mjs';
+import { recruiterKey } from '../src/core/tracker.mjs';
 import { join } from 'node:path';
 import { contactJob, contactWithGreeting } from '../src/core/auto-contact.mjs';
 import { defaultInspectDetail } from '../src/core/apply.mjs';
@@ -56,6 +62,31 @@ function page(overrides = {}) {
   };
   return { events, options, fields, context, run: () => contactJob(job, options) };
 }
+
+test('按钮先出现也要等页面完成初始化，加载中不预留、不点击', async () => {
+  let reads=0;
+  const cdp={send:async()=>({result:{value:reads++ ? initial : {...initial,ready:false}}})};
+  assert.equal(await defaultInspectDetail(cdp,3000,href),initial);
+  assert.equal(reads,2);
+  for (const state of ['loading','interactive','complete']) {
+    const p=page();
+    p.context.document.readyState=state;
+    p.context.performance={getEntriesByType:()=>[{domContentLoadedEventEnd:0}]};
+    if (state==='complete') assert.equal(await p.run(),'contacted');
+    else {
+      await assert.rejects(p.run(),/按钮已变化/);
+      assert.deepEqual(p.events,['navigate','close']);
+    }
+  }
+});
+
+test('平台回执晚到时只读原岗位，确认后不再次点击',async()=>{
+  let reads=0;
+  const p=page({options:{inspect:async()=>++reads<4 ? initial : after}});
+  assert.equal(await p.run(),'contacted');
+  assert.equal(reads,4);
+  assert.deepEqual(p.events,['navigate','reserve','click','close']);
+});
 
 test('只有核对通过的网申页可跳过，未知按钮、登录失效和验证仍会停止', async () => {
   const base = { found:false,onlineOnly:true,hasJd:true,href };
@@ -222,5 +253,78 @@ test('已沟通、页面跳走、点击无结果或出现平台上限不记新�
     const p = page({ options: { inspect: async () => reads++ ? result : initial } });
     await assert.rejects(p.run(), /上限|核实/);
     assert.deepEqual(p.events, ['navigate', 'reserve', 'click', 'close']);
+  }
+});
+
+test('平台提示本次为最后一次沟通，仅在原岗从立即沟通变成继续沟通后确认',async t=>{
+  const home=mkdtempSync(join(tmpdir(),'last-contact-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  for (const result of [initial,after]) {
+    let reads=0, reason;
+    const p=page({options:{env:{BOSS_JOB_HOME:home},stopAfterContact:value=>reason=value,
+      inspect:async()=>reads++ ? {...result,live:[{text:'这是今天最后一次沟通机会'}]} : initial}});
+    if (result===initial) {
+      await assert.rejects(p.run(),{message:LAST_REASON});
+      assert.equal(reason,undefined);
+    } else {
+      assert.equal(await p.run(),'contacted');
+      assert.equal(reason,LAST_REASON);
+    }
+    assert.equal(getDailyUsage(p.options.env).platform.kind,'last');
+    assert.equal(p.events.filter(e=>e==='click').length,1);
+  }
+});
+
+test('上限与沟通状态同时出现，仅唯一且时间匹配的同岗同人发出回执可以消除待核实',async t=>{
+  const home=mkdtempSync(join(tmpdir(),'limit-contact-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const item={...job,bossId:'hr-a',bossName:'招聘负责人'};
+  for (const scenario of ['success','other-job','other-hr','old','incoming','duplicate','timeout']) {
+    let reason,verified=0;
+    const p=page({fields:{'.job-boss-info':item.bossName},options:{
+      env:{BOSS_JOB_HOME:home},stopAfterContact:message=>reason=message,
+    }});
+    const evaluate=p.options.evaluate;
+    const action=contactJob(item,{...p.options,evaluate:async(cdp,expr)=>{
+      if (expr===PAGE_RISK_EXPR && p.events.includes('click')) {
+        return {href,history:[{text:'今日主动沟通人数已达上限'}]};
+      }
+      if (expr!==INBOX_API_EXPR) return evaluate(cdp,expr);
+      verified++;
+      if (scenario==='timeout') throw Error('timeout');
+      const ts=Date.now()-(scenario==='old'?60000:0);
+      const row={uid:8,lastTS:ts,unreadMsgCount:0,itemType:0,chatStatus:0,name:item.bossName,brandName:item.company,
+        encryptJobId:scenario==='other-job'?'b':item.id,encryptBossId:scenario==='other-hr'?'hr-b':item.bossId,
+        lastMsg:'测试招呼',lastMessageInfo:{msgTime:ts,msgId:42,showText:'测试招呼',
+          fromId:scenario==='incoming'?8:6,toId:scenario==='incoming'?6:8}};
+      return {code:0,list:scenario==='duplicate'?[row,row]:[row]};
+    }});
+    if (scenario==='success') {
+      assert.equal(await action,'contacted');
+      assert.equal(reason,LIMIT_REASON);
+    } else {
+      await assert.rejects(action,{message:LIMIT_REASON});
+      assert.equal(reason,undefined);
+    }
+    assert.equal(verified,1);
+    assert.equal(p.events.filter(e=>e==='click').length,1);
+    assert.equal(getDailyUsage(p.options.env).platform.kind,'limit');
+  }
+});
+
+test('长时间暂停后确认提醒触发的发出消息，必须同时符合原岗成功弹窗与会话原文',async()=>{
+  const item={...job,bossId:'hr-a',bossName:'招聘负责人'};
+  const ts=Date.now();
+  const row={uid:8,lastTS:ts,unreadMsgCount:0,itemType:0,chatStatus:0,name:item.bossName,brandName:item.company,
+    encryptJobId:item.id,encryptBossId:item.bossId,lastMsg:'简短的测试招呼',
+    lastMessageInfo:{msgTime:ts,msgId:42,showText:'简短的测试招呼',fromId:6,toId:8}};
+  for (const mode of ['ok','changed','wrong-page','no-dialog','before']) {
+    const evaluate=async(_,expr)=>expr===INBOX_API_EXPR ? {code:0,list:[row]} : {
+      ...after,href:mode==='wrong-page'?href.replace('demo','other'):href,
+      live:mode==='no-dialog'?[]:[{modal:true,receipt:true,text:'已向BOSS发送消息\n'+
+        (mode==='changed'?'另一条消息':'简短的测试招呼')+'\n留在此页继续沟通'}],
+    };
+    const at=mode==='before'?ts+60000:ts-60000;
+    assert.equal(await pausedPlatformReceipt({},item,recruiterKey(item),at,evaluate),mode==='ok');
   }
 });

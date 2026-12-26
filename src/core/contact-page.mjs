@@ -11,6 +11,12 @@ export function buildDetailUrl(job) {
   return u.href;
 }
 
+// The server-rendered button can be visible before BOSS has bound its
+// handlers. "interactive" alone can still precede DOMContentLoaded.
+export const DETAIL_READY_EXPR = `(document.readyState !== 'loading' &&
+  (document.readyState !== 'interactive' ||
+    globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.domContentLoadedEventEnd > 0))`;
+
 export const INSPECT_STARTCHAT_EXPR = `(function () {
   const btns = Array.from(document.querySelectorAll('a.btn.btn-startchat, .btn-startchat'));
   const visible = btns.find((el) => {
@@ -19,6 +25,7 @@ export const INSPECT_STARTCHAT_EXPR = `(function () {
   }) || btns[0] || null;
   return {
     ...${PAGE_RISK_EXPR},
+    ready: ${DETAIL_READY_EXPR},
     hasJd: Boolean(document.querySelector('.job-sec-text')),
     found: Boolean(visible),
     onlineOnly: !btns.length && !document.querySelector('.header-login-btn') &&
@@ -45,7 +52,8 @@ export async function defaultInspectDetail(cdp, timeoutMs = 14000, expectedUrl) 
       last = await evalJs(cdp, INSPECT_STARTCHAT_EXPR, { timeoutMs: 5000 });
       const risk = detectRiskState(last);
       if (risk.risk) return last;
-      if ((last.found || last.onlineOnly) && last.hasJd && (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
+      if (last.ready !== false && (last.found || last.onlineOnly) && last.hasJd &&
+          (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
     } catch {
       // navigation in flight
     }

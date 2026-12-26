@@ -4,7 +4,7 @@ import { readRuntime } from './runtime.mjs';
 import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 import { cleanDraft, GreetingError, validateSequence } from './greetings.mjs';
 import { INBOX_API_EXPR, normalizeInboxItem, conversation } from './chat.mjs';
-import { buildDetailUrl, sameJob } from './contact-page.mjs';
+import { buildDetailUrl, sameJob, INSPECT_STARTCHAT_EXPR } from './contact-page.mjs';
 import { recruiterKey } from './tracker.mjs';
 
 const settingsUrl = 'https://www.zhipin.com/web/geek/notify-set';
@@ -209,7 +209,7 @@ export async function checkGreetingInbox(cdp, job, recipientKey, evaluate = eval
 
 // A slow popup can lag behind the inbox. Accept only a fresh outbound
 // message in the unique matching conversation, never a generic chat status.
-async function inboxReceipt(cdp, evaluate, job, recipientKey, text, clickedAt) {
+export async function inboxReceipt(cdp, evaluate, job, recipientKey, text, clickedAt) {
   const recent = await evaluate(cdp, INBOX_API_EXPR, { timeoutMs:6000 });
   if (recent?.code !== 0 || !Array.isArray(recent.list)) return false;
   const hits = recent.list.map(conversation).filter(item => item &&
@@ -217,12 +217,26 @@ async function inboxReceipt(cdp, evaluate, job, recipientKey, text, clickedAt) {
   const row = hits[0];
   return hits.length === 1 && !row.reason && row.direction === 'outgoing' &&
     recruiterKey(row) === recipientKey && row.jobId === job.id && row.bossName === job.bossName &&
-    companyNames(job).includes(row.company) && row.lastMsg === text &&
-    row.time >= clickedAt - 5000 && row.time <= Date.now() + 5000;
+    companyNames(job).includes(row.company) && (text === null || row.lastMsg === text) &&
+    row.time >= clickedAt - 5000 && row.time <= Date.now() + 5000 &&
+    (text !== null || row.time <= clickedAt + 30000);
+}
+
+// A manual pause can leave an informational dialog open for longer than
+// the usual delivery window. Only accept a later send if the exact text
+// is visible in the original job's success dialog and matches the inbox.
+export async function pausedPlatformReceipt(cdp,job,key,at,evaluate = evalJs) {
+  if (await inboxReceipt(cdp,evaluate,job,key,null,at)) return true;
+  const page = await evaluate(cdp,INSPECT_STARTCHAT_EXPR,{timeoutMs:3000});
+  if (!sameJob(page?.href,buildDetailUrl(job.id)) || page.label !== '继续沟通' ||
+      !['true','1'].includes(page.isFriend) || page.live?.length !== 1 || !page.live[0].receipt ||
+      detectRiskState(page).risk) return false;
+  const text = page.live[0].text.split('\n').slice(1).map(line=>line.trim()).find(Boolean);
+  return !!text && inboxReceipt(cdp,evaluate,job,key,text,at);
 }
 
 async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, evaluate = evalJs, wait = sleep,
-  verify, beforeMessage, verifyAccount }, step) {
+  verify, beforeMessage, verifyAccount, checkPage }, step) {
   if (!cleanDraft(text)) throw new GreetingError('招呼语无效，已停止');
   const run = phase => evaluate(cdp, composerExpression(job.id, text, phase, job, !!recipientKey, step), { timeoutMs: 5000 });
   const first = await run('inspect');
@@ -238,8 +252,16 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   const clickedAt = Date.now();
   if (await run(inline ? 'send-inline' : 'send') !== 'clicked') throw new GreetingError('招呼框状态发生变化，已停止，请核实');
   await wait(500);
-  const risk = detectRiskState(await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 }));
-  if (risk.risk) throw new GreetingError(risk.reason);
+  const checkNotice = async () => {
+    const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 });
+    if (checkPage) await checkPage(page);
+    else {
+      const risk = detectRiskState(page);
+      if (risk.risk) throw new GreetingError(risk.reason);
+    }
+    return page;
+  };
+  await checkNotice();
   await wait(700);
   let receipt = await run('confirm');
   // Poll reads only. The original click is never replayed. A confirmed
@@ -248,9 +270,7 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   for (const [i,delay] of pauses.entries()) {
     if (!inline || receipt !== 'pending') break;
     await wait(delay);
-    const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs:2500 });
-    const risk = detectRiskState(page);
-    if (risk.risk) throw new GreetingError(risk.reason);
+    const page = await checkNotice();
     if (!sameJob(page?.href, buildDetailUrl(job.id))) throw new GreetingError('当前岗位已变化，无法确认招呼语发送结果');
     await verifyAccount?.();
     receipt = await run('confirm');

@@ -97,7 +97,7 @@ test('后台图片核对原账号、收件人和最后消息，分开统计已�
         assert.equal(identity,f.actor.id);
         reserve();
         if (mode==='pending') throw Error('timeout');
-        return {...expected,mid:'sent',lastMsg:'[图片]'};
+        return {...expected,mid:'sent',lastMsg:'[图片]',imageSaved:true};
       }
     }});
     const imageId = picture(f.env);

@@ -69,7 +69,7 @@ test('一键海投逐人追加图片，图片回执丢失时保留已确认的�
         assert.equal(image.id,imageId);
         reserve();
         images++;
-        return confirmed ? {...expected,mid:'2',lastMsg:'[图片]'} : null;
+        return confirmed ? {...expected,mid:'2',lastMsg:'[图片]',imageSaved:true} : null;
       },
     }}});
     const imageId = picture(f.env);

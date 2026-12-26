@@ -35,6 +35,7 @@ function setup(t, items = [conversation(raw(1))], inject = {}) {
       if (image) text = '[图片]';
       sent.push([expected.company, text]);
       const latest = { ...expected, mid:'receipt-' + sent.length, direction:'outgoing', time, lastMsg:text };
+      if (image) latest.imageSaved = true;
       items[items.findIndex(e => e.jobId === expected.jobId)] = latest;
       return latest;
     }, ...inject };

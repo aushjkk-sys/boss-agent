@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { chatExpression, FollowupSkip } from '../src/core/followup-page.mjs';
+import { chatExpression, FollowupSkip, openImagePicker, waitForImageConnection } from '../src/core/followup-page.mjs';
 import { sendPicture } from '../src/core/image-delivery.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
@@ -13,7 +13,7 @@ import { attachAfterContact } from '../src/core/application-image.mjs';
 const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const item = {bossId:'boss', jobId:'job', uid:1, company:'两字', bossName:'李老师', bossTitle:'HR',
   direction:'outgoing', mid:'12', lastMsg:'您好'};
-const ack = {...item,mid:'13',lastMsg:'[图片]'};
+const ack = {...item,mid:'13',lastMsg:'[图片]',imageSaved:true};
 function make(t) {
   const home = mkdtempSync(join(tmpdir(),'boss-picture-'));
   t.after(()=>rmSync(home,{recursive:true,force:true}));
@@ -28,14 +28,21 @@ test('图片只交给当前会话的图片控件，禁用、草稿和重复触�
   const info = {children:[item.bossName,item.company,'',item.bossTitle].map(label)};
   const friend = el({querySelector:s=>s === '.name-box' ? info : null});
   const editor = el({textContent:''});
-  const reports = [];
-  const field = el({disabled:true,accept:'image/jpeg,image/png',closest:s=>s === '.btn-sendimg' ? el() : null,
-    dispatchEvent:e=>reports.push(e.type)});
-  const row = (mid, body, picture=false) => el({dataset:{mid},classList:{contains:s=>s==='item-myself'},
-    querySelector:s=>s.includes('.image-content') ? picture && el() : s==='.message-status' ? label('已发送') :
+  let onFile;
+  let clicks = 0, connected = true;
+  const button = el({click:()=>clicks++});
+  const field = el({disabled:true,accept:'image/jpeg,image/png',closest:s=>s === '.btn-sendimg' ? button : null,
+    addEventListener:(type,callback,opts)=>{
+      assert.equal(type,'change');
+      assert.ok(opts.capture && opts.once);
+      onFile=callback;
+    }});
+  const row = (mid, body, picture=false, status='') => el({dataset:{mid},classList:{contains:s=>s==='item-myself'},
+    querySelector:s=>s.includes('.image-content') ? picture && el() : s==='.message-status' ?
+      {...label('已发送'),classList:{contains:name=>name===status}} :
       s==='.text-content' ? label(body) : null});
   const log = [row(item.mid,item.lastMsg)];
-  const root = el({querySelector:s=>s==='.base-info'?info:null,querySelectorAll:s=>{
+  const root = el({contains:n=>n===field,querySelector:s=>s==='.base-info'?info:null,querySelectorAll:s=>{
     if (s === '.im-list .message-item') return log;
     if (s.includes('#chat-input')) return [editor];
     if (s === '.chat-editor button.btn-send') return [el({innerText:'发送',click:()=>assert.fail()})];
@@ -43,27 +50,55 @@ test('图片只交给当前会话的图片控件，禁用、草稿和重复触�
     return [];
   }});
   const document = el({querySelectorAll:s=>s.includes('.friend-content')?[friend]:s==='.chat-conversation'?[root]:[]});
-  class Transfer { files = []; items = {add:file=>this.files.push(file)}; }
   const ctx = {document,location:new URL('https://www.zhipin.com/web/geek/chat'),getComputedStyle:()=>({}),
-    Event,File,atob,DataTransfer:Transfer};
-  const run = phase => runInNewContext(chatExpression(item,phase,[],'',{base64,size:atob(base64).length,type:'image/png'}),ctx);
+    window:{ChatWebsocket:{client:{isConnected:()=>connected}}}};
+  const run = (phase, picker='ticket') => runInNewContext(chatExpression(item,phase,[],'',{size:atob(base64).length,type:'image/png',picker}),ctx);
   assert.equal(run('image-check').status,'disabled');
   field.disabled = false;
   editor.textContent = '草稿';
-  assert.equal(run('image-send').status,'draft');
+  assert.equal(run('image-arm').status,'draft');
   editor.textContent = '';
   assert.equal(run('image-check').status,'enabled');
-  assert.deepEqual(reports,[]);
-  assert.equal(run('image-send').status,'selected');
-  assert.equal(field.files[0].name,'resume.png');
-  assert.equal(field.files[0].size,atob(base64).length);
-  assert.notEqual(run('image-send').status,'selected');
-  assert.deepEqual(reports,['change']);
+  assert.equal(run('image-arm').status,'blocked');
+  connected = false;
+  assert.equal(run('image-choose').status,'offline');
+  assert.equal(clicks,0);
+  connected = true;
+  assert.equal(run('image-choose').status,'opening');
+  assert.equal(run('image-choose').status,'blocked');
+  assert.equal(clicks,1);
+  assert.equal(run('image-arm','other').status,'blocked');
+  connected = false;
+  assert.equal(run('image-arm').status,'offline');
+  connected = true;
+  assert.equal(onFile,undefined);
+  for (const mode of ['change-thread','draft','offline','synthetic','size','ok']) {
+    delete root.dataset.bossFollowup;
+    field.files=[];
+    assert.equal(run('image-arm').status,'armed');
+    assert.notEqual(run('image-arm').status,'armed');
+    field.files=[{type:'image/png',size:mode==='size'?0:atob(base64).length}];
+    connected=mode!=='offline';
+    if(mode==='change-thread') log[0].dataset.mid='99';
+    if(mode==='draft') editor.textContent='草稿';
+    let blocked=false;
+    onFile({isTrusted:mode!=='synthetic',stopImmediatePropagation:()=>{blocked=true}});
+    assert.equal(blocked,mode!=='ok');
+    assert.equal(root.dataset.bossFollowup,mode==='ok'?'image-attempted':'image-rejected');
+    if (mode !== 'ok') assert.equal(run('image-receipt').status,'rejected');
+    log[0].dataset.mid=item.mid;
+    editor.textContent='';
+    connected=true;
+  }
   log.push(row('13','[图片]',true));
   assert.equal(run('image-receipt').status,'waiting');
   const nextText = () => runInNewContext(chatExpression(ack,'inspect',['下一条跟进']),ctx).status;
   delete root.dataset.bossFollowup;
   assert.equal(nextText(),'changed');
+  log[1] = row('13','',true,'status-loading');
+  assert.equal(run('image-receipt').status,'loading');
+  log[1] = row('13','',true,'status-error');
+  assert.equal(run('image-receipt').status,'error');
   log[1] = row('13','',true);
   assert.equal(run('image-receipt').mid,'13');
   assert.equal(nextText(),'ready');
@@ -73,12 +108,53 @@ test('图片只交给当前会话的图片控件，禁用、草稿和重复触�
   log.splice(1,0,row('other','新消息'));
   assert.equal(run('image-receipt').status,'waiting');
 });
+test('图片发送须等待聊天连接连续就绪，重连期间重新计时，持续断线则停止', async () => {
+  let reads = 0;
+  const tab = {send:async method=>{
+    assert.equal(method,'Runtime.evaluate');
+    reads++;
+    return {result:{value:reads!==6}};
+  }};
+  await waitForImageConnection(tab,async()=>{});
+  assert.equal(reads,17);
+  await assert.rejects(waitForImageConnection({send:async()=>({result:{value:false}})},async()=>{}),/聊天连接尚未稳定/);
+});
+test('只接收当前会话图片控件触发的单文件选择器，平台拦截、错控件及重复事件均不放行',async()=>{
+  for (const mode of ['ok','denied','multiple','wrong','duplicate','risk']) {
+    let notify, picker, closed = false, off = false;
+    const tab = {
+      on(name,cb) {assert.equal(name,'Page.fileChooserOpened'); notify=cb; return ()=>{off=true};},
+      async send(method,params) {
+        if (method==='Page.setInterceptFileChooserDialog') closed=!params.enabled;
+        if (method==='Runtime.evaluate') {
+          if (!params.userGesture) return {result:{value:{href:'https://www.zhipin.com/web/geek/chat',body:mode==='risk'?'安全验证':''}}};
+          picker = params.expression.match(/"picker":"([0-9a-f-]+)"/)[1];
+          const event = {mode:mode==='multiple'?'selectMultiple':'selectSingle',backendNodeId:47};
+          if (mode!=='denied') notify(event);
+          if (mode==='duplicate') notify(event);
+          return {result:{value:{status:'opening'}}};
+        }
+        if (method==='DOM.describeNode') {
+          assert.equal(params.backendNodeId,47);
+          return {node:{nodeName:'INPUT',attributes:['type','file','data-boss-picker',mode==='wrong'?'other':picker]}};
+        }
+      },
+    };
+    const open = openImagePicker(tab,item,'image/png',async()=>{});
+    if (mode==='ok') assert.deepEqual(await open,{picker,backendNodeId:47});
+    else await assert.rejects(open,/选择|安全验证/);
+    assert.ok(closed && off);
+  }
+});
 test('图片版本锁定，结果不明、错误收件人和成功回执都不允许重复尝试',async t=>{
-  for (const receipt of [null,{...ack,bossId:'another'},ack]) {
+  for (const receipt of [null,{...ack,bossId:'another'},{...ack,imageSaved:false},{...ack,imageSaved:undefined},ack]) {
     const args = make(t);
     let calls = 0;
     const send = () => sendPicture({...args,deliver:async ({image,reserve})=>{
-      assert.equal(image.base64,base64);
+      assert.equal(image.id,args.id);
+      assert.equal(image.type,'image/png');
+      assert.equal(image.size,Buffer.from(base64,'base64').length);
+      assert.ok(!('base64' in image));
       reserve();
       calls++;
       return receipt;

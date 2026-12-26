@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { CHAT_URL, INBOX_API_EXPR, conversation } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
-import { inspectReplyHistory } from './reply-history.mjs';
+import { inspectReplyHistory, inspectSavedImage } from './reply-history.mjs';
+import { stageResumeFile } from './resume-image.mjs';
 
 export class FollowupError extends Error {}
 export class FollowupSkip extends FollowupError {}
@@ -37,7 +39,7 @@ async function checkPage(cdp) {
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
 }
 
-async function readList(cdp, historyFor = false) {
+async function readList(cdp, historyFor = false, imageReceipt = null) {
   await checkPage(cdp);
   const result = await evalJs(cdp, INBOX_API_EXPR, { timeoutMs: 10000 });
   if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
@@ -45,6 +47,15 @@ async function readList(cdp, historyFor = false) {
   for (const raw of result.list.slice(0, 50)) {
     const item = conversation(raw);
     if (!item) continue;
+    if (imageReceipt && item.bossId === imageReceipt.bossId && item.mid === imageReceipt.mid &&
+        item.direction === 'outgoing' && !item.reason && imageMessage(item.lastMsg)) {
+      const target = {bossId:item.bossId,uid:item.uid,mid:item.mid,time:item.time,
+        self:raw.lastMessageInfo.fromId,source:raw.friendSource,securityId:raw.securityId};
+      const query = '(' + inspectSavedImage.toString() + ')(' + JSON.stringify(target) + ')';
+      const saved = await evalJs(cdp,query,{timeoutMs:10000});
+      if (saved === 'blocked') stop('无法读取 BOSS 图片消息历史，已停止核对');
+      item.imageSaved = saved === 'saved';
+    }
     if (item.direction === 'incoming') item.replyHistory = 'replied';
     else if ((historyFor === true || historyFor === item.bossId) && item.direction === 'outgoing' && !item.reason) {
       const { bossId, jobId, uid, mid, time } = item;
@@ -124,7 +135,9 @@ function inChat(target, phase, parts, text, picture) {
     const compact = header?.length === 2 && header[0].classList?.contains('name-content') &&
       header[1].classList?.contains('base-title') && value(header[1]) === target.bossTitle;
     const title = value(root.querySelector('.position-name'));
+    const bossId = root.querySelector('.chat-record')?.__vue__?.boss?.encryptBossId;
     return onPage() && root.isConnected && one(document, '.chat-conversation') === root &&
+      (!bossId || bossId === target.bossId) &&
       one(document, '.user-list .friend-content.selected') === friend && matching()[0] === friend &&
       value(header?.[0]) === target.bossName && (full || compact) && (!target.title || title === target.title);
   };
@@ -137,7 +150,8 @@ function inChat(target, phase, parts, text, picture) {
   const body = row => value(row?.querySelector('.text-content'));
   const own = row => row?.classList.contains('item-myself');
   const photo = row => !body(row) && row?.querySelector(
-    ':scope .image-content img,:scope .image-message img,:scope .img-content img,:scope .message-content img:not(.emoji,.avatar)');
+    ':scope .image-content img,:scope .image-message img,:scope .img-content img,:scope .item-image .message-image-content img.message-image');
+  const connected = () => window.ChatWebsocket?.client?.isConnected?.() === true;
   const baseline = () => {
     const log = rows();
     const last = log.at(-1);
@@ -147,9 +161,15 @@ function inChat(target, phase, parts, text, picture) {
       !log.some(row => own(row) && parts.some(part => clean(body(row)) === clean(part)));
   };
   if (phase === 'receipt' || phase === 'image-receipt') {
+    if (phase === 'image-receipt' && root.dataset.bossFollowup === 'image-rejected') return { status:'rejected' };
     const log = rows(), last = log.at(-1);
-    const label = value(last?.querySelector('.message-status'));
+    const indicator = last?.querySelector('.message-status');
+    const label = value(indicator);
     const content = phase === 'image-receipt' ? photo(last) : body(last) === text;
+    if (phase === 'image-receipt' && own(last) && content && last.dataset.mid !== target.mid) {
+      if (indicator?.classList?.contains('status-error')) return {status:'error'};
+      if (indicator?.classList?.contains('status-loading')) return {status:'loading'};
+    }
     if (!current() || !own(last) || !content || !last?.dataset.mid || last.dataset.mid === target.mid ||
         log.at(-2)?.dataset.mid !== target.mid || !/^(已发送|已送达|送达|已读)$/.test(label)) return { status: 'waiting' };
     return { status: 'confirmed', mid: last.dataset.mid };
@@ -159,7 +179,7 @@ function inChat(target, phase, parts, text, picture) {
   const editor = one(root, '.chat-editor #chat-input[contenteditable="true"]');
   const send = () => one(root, '.chat-editor button.btn-send');
   if (!editor || editor.querySelector('img,video,a') || !send() || value(send()) !== '发送') return { status: 'draft' };
-  if (phase === 'image-check' || phase === 'image-send') {
+  if (phase === 'image-check' || phase === 'image-choose' || phase === 'image-arm') {
     if (editor.textContent || root.dataset.bossFollowup) return { status:'draft' };
     // Never touch the online-resume, PDF or avatar upload controls.
     const fields = root.querySelectorAll('.chat-editor .chat-controls .btn-sendimg input[type="file"]');
@@ -169,14 +189,33 @@ function inChat(target, phase, parts, text, picture) {
         !['image/png','image/jpeg'].includes(picture?.type) ||
         !field.accept.split(',').some(t => [picture.type,'image/*'].includes(t.trim()))) return { status:'disabled' };
     if (phase === 'image-check') return { status:'enabled' };
-    const bytes = Uint8Array.from(atob(picture.base64), c => c.charCodeAt(0));
-    if (!bytes.length || bytes.length !== picture.size || !baseline()) return { status:'changed' };
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([bytes], picture.type === 'image/png' ? 'resume.png' : 'resume.jpg', {type:picture.type}));
-    root.dataset.bossFollowup = 'image-attempted';
-    field.files = transfer.files;
-    field.dispatchEvent(new Event('change', {bubbles:true}));
-    return { status:'selected' };
+    if (!connected()) return { status:'offline' };
+    if (!picture.picker) return { status:'blocked' };
+    if (phase === 'image-choose') {
+      // The real toolbar runs BOSS's eligibility checks before requesting a
+      // file. Never substitute a change event if that request does not arrive.
+      if (field.dataset.bossPicker) return { status:'blocked' };
+      field.dataset.bossPicker = picture.picker;
+      field.closest('.btn-sendimg').click();
+      return { status:'opening' };
+    }
+    if (field.dataset.bossPicker !== picture.picker) return { status:'blocked' };
+    // DOM.setFileInputFiles will dispatch the browser's native change. Check
+    // again in that same event so switching threads cannot redirect an upload.
+    root.dataset.bossFollowup = 'image-armed';
+    field.addEventListener('change', event => {
+      const file = field.files?.[0];
+      if (!event.isTrusted || field.files?.length !== 1 || file.type !== picture.type || file.size !== picture.size ||
+          field.dataset.bossPicker !== picture.picker || root.dataset.bossFollowup !== 'image-armed' ||
+          !root.contains(field) || !editor.isConnected || editor.textContent || editor.querySelector('img,video,a') ||
+          !baseline() || !connected()) {
+        event.stopImmediatePropagation();
+        root.dataset.bossFollowup = 'image-rejected';
+        return;
+      }
+      root.dataset.bossFollowup = 'image-attempted';
+    },{capture:true,once:true});
+    return { status:'armed' };
   }
   if (phase === 'image-confirm') {
     // Some clients send immediately. A preview can only be confirmed when
@@ -184,7 +223,7 @@ function inChat(target, phase, parts, text, picture) {
     const modal = one(document,'.dialog-wrap,[role="dialog"]');
     const img = modal && one(modal,'img');
     const button = modal && one(modal,'button.btn-sure,button.btn-primary,button[type="submit"]');
-    const ready = () => root.dataset.bossFollowup === 'image-attempted' && !editor.textContent && baseline() &&
+    const ready = () => root.dataset.bossFollowup === 'image-attempted' && !editor.textContent && connected() && baseline() &&
       modal && one(document,'.dialog-wrap,[role="dialog"]') === modal && /发送图片|图片预览/.test(value(modal)) &&
       img && one(modal,'img') === img && button && modal.contains(button) && visible(button) &&
       !button.disabled && button.getAttribute('aria-disabled') !== 'true' && value(button) === '发送';
@@ -235,9 +274,59 @@ function inChat(target, phase, parts, text, picture) {
 }
 
 export function chatExpression(item, phase, parts = [], text = '', picture) {
-  const { bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
-  const target = { bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
+  const { bossId, bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
+  const target = { bossId, bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
   return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text, picture]) + ')';
+}
+
+// The inbox and editor can be ready while the chat transport is still
+// connecting. BOSS may render an outgoing image even with no live socket.
+const chatConnected = tab => evalJs(tab,
+  'window.ChatWebsocket?.client?.isConnected?.() === true', {timeoutMs:2000});
+
+export async function waitForImageConnection(tab, wait = sleep) {
+  let streak = 0;
+  for (let i = 0; i < 60; i++) {
+    streak = await chatConnected(tab) ? streak + 1 : 0;
+    if (streak >= 11) return;
+    await wait(150);
+  }
+  stop('BOSS 聊天连接尚未稳定，未选择图片，请在专用浏览器检查连接');
+}
+
+// Intercept the native file dialog in this temporary tab only. A matching
+// browser event, not a visible upload icon, authorizes this particular field.
+export async function openImagePicker(tab, expected, type, wait = sleep) {
+  const picker = randomUUID();
+  const requests = [];
+  const send = (method, params = {}) => tab.send(method, params, {timeoutMs:4500});
+  await send('Page.enable');
+  await send('Page.setInterceptFileChooserDialog',{enabled:true});
+  const off = tab.on('Page.fileChooserOpened', event => requests.push(event));
+  try {
+    const result = await send('Runtime.evaluate', {
+      expression:chatExpression(expected,'image-choose',[],'',{type,picker}), userGesture:true, returnByValue:true,
+    });
+    if (result.exceptionDetails || result.result?.value?.status !== 'opening') {
+      stop('会话或聊天连接已变化，未打开图片选择器');
+    }
+    for (let i = 0; i < 40 && !requests.length; i++) await wait(125);
+    await checkPage(tab);
+    const event = requests[0];
+    if (requests.length !== 1 || event.mode !== 'selectSingle' || !event.backendNodeId) {
+      stop('BOSS 未允许选择单张图片，请检查平台提示，未发送图片');
+    }
+    const {node} = await send('DOM.describeNode', {backendNodeId:event.backendNodeId});
+    const attrs = node?.attributes || [];
+    const index = attrs.findIndex((name,i) => i % 2 === 0 && name === 'data-boss-picker');
+    if (node?.nodeName !== 'INPUT' || index < 0 || attrs[index+1] !== picker || requests.length !== 1) {
+      stop('图片选择器与当前会话不一致，未发送图片');
+    }
+    return {picker,backendNodeId:event.backendNodeId};
+  } finally {
+    off();
+    await send('Page.setInterceptFileChooserDialog',{enabled:false}).catch(()=>{});
+  }
 }
 
 async function verifyChat(tab, expected, parts) {
@@ -272,9 +361,10 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
     if (identity !== current) stop('登录账号已变化，请重新同步会话');
     expectLatest(await readList(cdp), expected);
     const tab = new CDP();
-    let targetId, clearDraft;
+    let targetId, clearDraft, picker, stagedFile;
     try {
-      ({ targetId } = await cdp.send('Target.createTarget', { url: CHAT_URL, background: true }, { timeoutMs: 5000 }));
+      // Keep the native picker and the page's upload callbacks in an active tab.
+      ({ targetId } = await cdp.send('Target.createTarget', { url: CHAT_URL, background: !image }, { timeoutMs: 5000 }));
       const target = (await listTargets(port)).find(t => t.id === targetId);
       await tab.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
       await verifyChat(tab, expected, parts);
@@ -283,6 +373,9 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
       const run = (phase, picture) => evalJs(tab, chatExpression(expected, phase, parts, text, picture), { timeoutMs: 5500 });
       if (image) {
         if ((await run('image-check',{type:image.type}))?.status !== 'enabled') skip('会话变化或图片入口不可用，未发送图片');
+        await waitForImageConnection(tab);
+        verifyImage();
+        picker = await openImagePicker(tab,expected,image.type);
       } else {
         if ((await run('stage'))?.status !== 'staged') skip('无法填入文案，未点击发送');
         clearDraft = () => run('clear');
@@ -300,16 +393,25 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
       }
       expectLatest(await readList(tab, neverRepliedOnly && expected.bossId), expected, { neverRepliedOnly });
       await verify();
-      reserve();
-      clearDraft = null;
+      if (image && !(await chatConnected(tab))) stop('BOSS 聊天连接中断，未发送图片');
       if (image) {
-        if ((await run('image-send',image))?.status !== 'selected') stop('未能核实图片发送动作，请检查原会话');
-      } else if ((await run('send'))?.status !== 'clicked') stop('未能核实发送动作，请检查原会话');
-      let confirmedDialog = false;
-      for (let i = 0; i < (image ? 24 : 9); i++) {
+        stagedFile = stageResumeFile(env,image.id);
+        const armed = await run('image-arm',{type:image.type,size:image.size,picker:picker.picker});
+        if (armed?.status !== 'armed') skip('发送前会话或图片入口已变化，未发送图片');
+        reserve();
+        await tab.send('DOM.setFileInputFiles',{backendNodeId:picker.backendNodeId,files:[stagedFile.file]},{timeoutMs:6500});
+      } else {
+        reserve();
+        clearDraft = null;
+        if ((await run('send'))?.status !== 'clicked') stop('未能核实发送动作，请检查原会话');
+      }
+      let confirmedDialog = false, historyReads = 0;
+      for (let i = 0; i < (image ? 60 : 9); i++) {
         await sleep(500);
         await checkPage(tab);
         const receipt = await run(image ? 'image-receipt' : 'receipt');
+        if (image && receipt?.status === 'rejected') stop('选图时聊天状态已变化，已拦截上传，请检查原会话');
+        if (image && receipt?.status === 'error') stop('BOSS 显示图片发送异常，请检查原会话，禁止补发');
         if (image && receipt?.status === 'blocked' && !confirmedDialog) {
           expectLatest(await readList(tab, neverRepliedOnly && expected.bossId), expected, {neverRepliedOnly});
           await verify();
@@ -319,20 +421,24 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
           confirmedDialog = true;
         }
         if (receipt?.status !== 'confirmed') continue;
-        const matches = (await readList(tab)).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
+        if (image && ++historyReads > 3) break;
+        const proof = image ? {bossId:expected.bossId,mid:receipt.mid} : null;
+        const matches = (await readList(tab,false,proof)).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
         const last = matches[0];
         if (matches.length === 1 && sameThread(last, expected) && last.mid === receipt.mid &&
-            last.direction === 'outgoing' && (image ? imageMessage(last.lastMsg) : last.lastMsg === text) && !last.reason) {
+            last.direction === 'outgoing' && (image ? last.imageSaved === true : last.lastMsg === text) && !last.reason) {
           await verify();
           return last;
         }
-        if (last?.mid !== expected.mid) break;
+        if (last?.mid !== expected.mid && !(image && last?.mid === receipt.mid && last.imageSaved === false)) break;
+        if (image) await sleep(1000);
       }
       stop('未收到一致的消息回执，请在 BOSS 核实，禁止补发');
     } finally {
       if (clearDraft) await clearDraft().catch(() => {});
       tab.close();
       if (targetId) await cdp.send('Target.closeTarget', { targetId }, { timeoutMs: 2500 }).catch(() => {});
+      stagedFile?.close();
     }
   });
 }

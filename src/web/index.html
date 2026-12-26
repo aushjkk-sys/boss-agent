@@ -59,7 +59,7 @@
         <button id="connect"><span id="dot"></span><span id="connection">正在检测</span></button>
         <button class="icon-btn" id="check" aria-label="刷新连接状态" title="刷新连接状态"><i data-icon="refresh" data-size="16"></i></button>
         <span class="line"></span>
-        <button class="icon-btn" id="help" title="使用帮助" aria-label="使用帮助"><i data-icon="help" data-size="21"></i></button>
+        <button class="icon-btn" id="help" title="使用说明" aria-label="使用说明"><i data-icon="help" data-size="21"></i></button>
         <button class="avatar" data-view="resume" title="我的简历" aria-label="我的简历"><i data-icon="user" data-size="19"></i></button>
       </div>
     </header>
@@ -176,10 +176,29 @@
                 <h2>新建海投任务</h2>
                 <button type="button" class="tc-link" id="taskImport"><i data-icon="tune" data-size="16"></i>带入筛选条件</button>
               </div>
+              <div class="tc-presets">
+                <div class="tc-row"><strong>AI 使用方式</strong></div>
+                <div id="taskPresets" role="group" aria-label="AI 使用方式">
+                  <button type="button" data-preset="off">不用 AI</button>
+                  <button type="button" data-preset="keywords">AI 只提关键词</button>
+                  <button type="button" data-preset="jd">AI 逐岗读 JD</button>
+                  <button type="button" data-preset="all">全程 AI</button>
+                </div>
+                <div class="tc-guidance"><small id="taskAiStatus"></small><p id="taskPresetHint"></p></div>
+              </div>
               <div class="tc-fields">
                 <div class="field tc-full"><label for="taskName">任务名称</label><input id="taskName" autocomplete="off" maxlength="60" placeholder="根据城市和关键词自动命名"></div>
-                <div class="field"><label for="taskCities">工作城市 <small>多个用逗号分隔</small></label><input id="taskCities" required autocomplete="off" placeholder="杭州，上海，南京"></div>
-                <div class="field"><label for="taskKeywords">搜索关键词 <small>多个用逗号分隔</small></label><input id="taskKeywords" required autocomplete="off" placeholder="Java，后端开发，服务端"></div>
+                <div class="field"><label for="taskCities">工作城市 <small>可填全国或多个城市</small></label><input id="taskCities" required autocomplete="off" placeholder="杭州，上海"></div>
+                <div class="field"><label for="taskKeywords">搜索关键词 <small>多个用逗号分隔</small></label><input id="taskKeywords" required autocomplete="off" placeholder="校招外卖员，Java 后端应届生"></div>
+                <div class="field">
+                  <label for="taskKeywordSource">关键词提取</label>
+                  <div class="select-box"><select id="taskKeywordSource"><option value="local">程序提取 · 本地</option><option value="ai">AI 提取 · DeepSeek</option><option value="manual">手动填写</option></select><i data-icon="down" data-size="16"></i></div>
+                </div>
+                <div class="field"><label for="taskDirections">岗位方向 <small>多个方向命中任一即可</small></label><input id="taskDirections" autocomplete="off" placeholder="例如外卖员，配送骑手"></div>
+                <div class="tc-full tc-extract">
+                  <p id="taskExtractHint" role="status"></p>
+                  <button class="btn" type="button" id="taskExtract" hidden>用 DeepSeek 提取一次</button>
+                </div>
                 <div class="field tc-full">
                   <span class="field-label">招聘类型 <small>可多选</small></span>
                   <div id="taskTypes" role="group" aria-label="任务招聘类型"></div>
@@ -195,7 +214,6 @@
               </div>
               <details id="taskAdvanced"><summary>更多筛选 <span id="taskExtraCount"></span></summary>
                 <div class="tc-fields">
-                  <div class="field"><label for="taskDirections">岗位方向</label><input id="taskDirections" placeholder="默认与搜索关键词相同"></div>
                   <div class="field"><label for="taskSalary">薪资匹配方式</label><div class="select-box"><select id="taskSalary"><option value="floor">按岗位起薪</option><option value="overlap">区间有交集</option></select><i data-icon="down" data-size="16"></i></div></div>
                   <div class="field"><label for="taskMonths">岗位要求经验上限（月）</label><input id="taskMonths" type="number" min="0" placeholder="不限"></div>
                   <div class="field"><label for="taskDays">招聘者最近活跃（天）</label><input id="taskDays" type="number" min="1" placeholder="不限"></div>

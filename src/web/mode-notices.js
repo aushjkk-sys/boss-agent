@@ -1,0 +1,42 @@
+import { aiPreset } from './task-keywords.js';
+
+const presets = { off:'不用 AI', keywords:'AI 只提关键词', jd:'AI 逐岗读 JD', all:'全程 AI', custom:'自定义组合' };
+const greetingLabels = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 招呼语' };
+
+export function greetingNotice(mode, provider = 'deepseek') {
+  if (mode === 'platform') return '平台默认只点「立即沟通」。如需自动发消息，请在 BOSS 开启自动招呼。';
+  const copy = {
+    template:'随机模板每岗发一条，{岗位} 会替换为完整职位标题。',
+    sequence:'组合发送会向同一位 HR 分开发 2～3 条，请核对顺序和间隔。',
+    ai:provider === 'agent' ? '使用当前 Agent 的文案，缺少文案时用备用模板。' :
+      'DeepSeek 会读取岗位标题、JD 和简历片段，可能产生费用。',
+  };
+  return '请先关闭 BOSS 自动招呼。' + copy[mode];
+}
+
+// Describe the effective settings, including combinations that have no preset.
+export function taskNotice(config, pending) {
+  const key = aiPreset(config);
+  const extract = config.keywordSource === 'ai', write = config.mode === 'ai';
+  const live = config.ai || write, billable = live || (extract && pending);
+  const parts = [];
+  if (extract) parts.push(pending ? '点击提取才会发送搜索词。' : '沿用已提取的关键词。');
+  if (config.ai) parts.push('逐岗发送方向、标题、经验和 JD 片段。');
+  else parts.push('用本地规则判断方向和招聘类型。');
+  if (write) parts.push('生成招呼语会发送标题、JD 和简历片段。');
+  if (billable) parts.push('DeepSeek 调用可能产生费用。');
+  if (!live) parts.push('投递时不调用 AI。');
+  parts.push(config.mode === 'platform' ? '如需平台代发，请在 BOSS 开启自动招呼。' :
+    '请先关闭 BOSS 自动招呼。' + (config.mode === 'sequence' ? '每位 HR 会收到 2～3 条消息。' : ''));
+  return { title:presets[key] + ' · ' + greetingLabels[config.mode], text:parts.join(''), billable };
+}
+
+export function followupNotice(mode, available) {
+  return ({
+    fixed:'固定模板只使用第一条文案。请预览收件人和内容后再确认。',
+    random:'随机模板为每位 HR 选一条，发送内容以预览为准。',
+    sequence:'组合发送会向每位选中的 HR 分开发 2～3 条，请核对顺序和间隔。',
+    ai:available ? '生成预览时会把岗位、公司和城市发送给 DeepSeek，可能产生费用。不会发送简历或聊天记录。' :
+      'AI 跟进需在启动管理台时配置 DEEPSEEK_API_KEY，当前无法生成或发送。',
+  })[mode];
+}

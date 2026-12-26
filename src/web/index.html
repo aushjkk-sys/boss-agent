@@ -380,17 +380,22 @@
         </article>
         <article id="guide-results" hidden>
           <section class="panel guide-card">
-            <div class="guide-heading"><h2>全国 Agent 实习 · 一次投满 30 岗</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
+            <div class="guide-heading"><h2>全国 Agent 实习 · 两种提取方式对比</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
+            <p>两轮各从 Web 启动 1 次，各确认 30 次首次沟通，中断和恢复均为 0 次。按岗位和招聘者编号核对了 60 个不同会话，核对时最新消息均为平台默认招呼。</p>
             <dl class="guide-run">
-              <div><dt>首次沟通</dt><dd>30 / 30</dd></div>
-              <div><dt>全程用时</dt><dd>7 分 37 秒</dd></div>
-              <div><dt>Web 启动</dt><dd>1 次</dd></div>
-              <div><dt>中断与恢复</dt><dd>均为 0 次</dd></div>
+              <div><dt>不用 AI · 30 岗</dt><dd>7 分 37 秒</dd></div>
+              <div><dt>AI 只提关键词 · 30 岗</dt><dd>7 分 51 秒</dd></div>
+              <div><dt>启动前 AI 提取</dt><dd>1 次 · 0.56 秒</dd></div>
+              <div><dt>两轮重复联系</dt><dd>0 人</dd></div>
             </dl>
-            <p>在任务中心选「不用 AI」和「平台默认」，由程序提取方向和实习类型。不限城市、薪资、经验和招聘者活跃度。未追加模板、图片或附件。</p>
-            <p><strong>自动翻页</strong>　「Agent 实习」第一页确认沟通 27 个，第二页再确认 3 个后自动结束，没用到备用词「智能体 实习」。共读取 60 个岗位，筛除 8 个。达到目标时队列里还剩 22 个，未联系。</p>
-            <p><strong>跳过原因</strong>　4 个方向不匹配，2 个招聘类型不符或未标明，2 个详情页缺少可核实的公司信息。去重跳过和待核实均为 0。</p>
-            <p class="guide-note"><strong>核对结果</strong>　按岗位和招聘者编号匹配了 30 个不同会话，最新消息均为平台默认招呼。标题都含 Agent 或智能体及实习字样，覆盖研发、产品和运营等方向。未逐条复核完整 JD，不能推断岗位准确率或已读率。本次未见平台限制，其他批次仍可能触发验证。</p>
+            <p><strong>提取结果相同</strong>　输入「Agent 实习」「智能体 实习」，程序和 DeepSeek 都提取出方向「Agent、智能体」和类型「实习」。两轮都用本地规则筛选，不限薪资、经验和招聘者活跃度，未追加模板、图片或附件。提取时间单列，任务用时从确认启动算起。</p>
+            <p><strong>自动翻页</strong>　两轮都只用第一个搜索词就达到目标。各读取 60 个岗位，其中 15 个重合。第一轮确认沟通 27 + 3 个，筛除 8 个，剩余 22 个未联系。第二轮确认沟通 25 + 5 个，筛除 11 个，剩余 19 个未联系。两轮均无待核实的发送。</p>
+            <details class="guide-run-detail">
+              <summary>查看两轮跳过原因</summary>
+              <p>第一轮有 4 个方向不匹配，2 个招聘类型不符或未标明，2 个详情页缺少可核实的公司信息。第二轮对应数量为 2 个、7 个和 2 个。两轮去重跳过均为 0。</p>
+            </details>
+            <p><strong>第二轮投后复核</strong>　30 个标题都符合。逐条查看 JD，26 个明确涉及智能体研发、产品、应用或评测，3 个只部分相关，1 个量化岗仅用 Agent 辅助编程。明确匹配占 26 / 30（86.7%）。第一轮未逐条复核完整 JD。</p>
+            <p class="guide-note"><strong>如何选择</strong>　这次已手动填入中英文叫法，AI 没有补充新方向。两轮岗位不同，不能据此判断哪种方式更准。想区分「开发 Agent」和「用 Agent 工作」时，需要查看 JD。两次均未见平台限制，其他批次仍可能触发验证。</p>
           </section>
           <section class="panel guide-card">
             <div class="guide-heading"><h2>图片发出去了吗？</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>

@@ -33,8 +33,9 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
   for (const value of ['#tasks','#guide/other','#guide/../tasks']) assert.equal(guideSection(value),undefined);
   for (const word of ['data-view="guide"','id="guideQuery"','8 分 04 秒','10 分 56 秒','35 分 30 秒','137 个去重岗位','待核实']) assert.ok(html.includes(word),word);
   const run = html.split('<article id="guide-results" hidden>')[1].split('</section>')[0];
-  for (const word of ['全国 Agent 实习','2026-12-27','30 / 30','7 分 37 秒','Web 启动','均为 0 次',
-    '第一页确认沟通 27 个','第二页再确认 3 个','22 个','30 个不同会话','未逐条复核完整 JD']) assert.ok(run.includes(word),word);
+  for (const word of ['全国 Agent 实习','2026-12-27','7 分 37 秒','7 分 51 秒','AI 只提关键词',
+    '各从 Web 启动 1 次','均为 0 次','1 次 · 0.56 秒','27 + 3 个','25 + 5 个','15 个重合','60 个不同会话',
+    '26 / 30（86.7%）','第一轮未逐条复核完整 JD','不能据此判断哪种方式更准']) assert.ok(run.includes(word),word);
   for (const file of ['guide.css','guide.js','mode-notices.js','diagnostics.js']) assert.equal((await fetch(base+'/'+file)).status,200);
 });
 

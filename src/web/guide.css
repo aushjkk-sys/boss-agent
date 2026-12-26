@@ -13,6 +13,7 @@
 .guide-run { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; padding:16px 20px; margin:16px 0; background:#f3f8f8; border-radius:10px }
 .guide-run dt { color:var(--muted); font-size:13px }
 .guide-run dd { margin:2px 0 0; color:var(--teal-deep); font-size:19px; font-weight:600; font-variant-numeric:tabular-nums }
+#guide .guide-run-detail summary { margin-top:8px; color:var(--teal-deep); cursor:pointer; font-weight:600 }
 @media (max-width:800px) {
   .guide-run { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:12px 14px }
   .guide-run dd { font-size:17px }

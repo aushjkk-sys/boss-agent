@@ -7,6 +7,7 @@ import { aiPreset, presetOptions, programKeywords } from '../src/web/task-keywor
 import { keywordSuggestions, taskConfig, filterCard } from '../src/web/task-rules.mjs';
 import { generateTaskKeywords } from '../src/core/greetings.mjs';
 import { startWeb } from '../src/web/server.mjs';
+import { readDiagnostics } from '../src/core/diagnostics.mjs';
 
 const expected = { directions:['外卖员','配送骑手'],jobTypes:['校招'] };
 const terms = ['校招外卖员'];
@@ -106,5 +107,8 @@ test('提取接口不需要登录，只在明确选择 AI 后单次调用；拦�
   assert.doesNotMatch(await failed.text(),/secret-external-failure/);
   assert.equal((await post(args)).status,400);
   assert.deepEqual(await (await post(args)).json(),expected);
-  assert.deepEqual(readdirSync(env.BOSS_JOB_HOME),[]);
+  assert.deepEqual(readdirSync(env.BOSS_JOB_HOME),['logs']);
+  const {records} = readDiagnostics(env);
+  assert.ok(records.some(e=>e.stage==='ai.keywords' && e.error==='secret-external-failure'));
+  assert.doesNotMatch(JSON.stringify(records),/私密简历|私密 JD|Bearer mock/);
 });

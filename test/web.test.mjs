@@ -36,6 +36,29 @@ async function setup(t, handlers = {}, options = {}) {
   return { home, server, url, api };
 }
 
+test('本机诊断关联原始异常和响应编号，不记录轮询，不允许跨站或按文件读',async t=>{
+  const {api,url} = await setup(t,{boss_doctor:async()=>{throw new Error('CDP timeout 原始错误');}});
+  assert.deepEqual((await api('diagnostics')).records,[]);
+  await api('tasks/list');
+  const res = await fetch(url+'/api/connection',{method:'POST',
+    headers:{'x-boss-local':'1','content-type':'application/json',origin:url},body:'{}'});
+  assert.equal(res.status,400);
+  assert.doesNotMatch(await res.text(),/CDP timeout/);
+  const trace = res.headers.get('x-boss-trace');
+  assert.match(trace,/^[a-f0-9-]{36}$/);
+  const {records} = await api('diagnostics',{trace:trace.slice(0,8),errorsOnly:true});
+  assert.equal(records.length,1);
+  assert.equal(records[0].trace,trace);
+  assert.equal(records[0].stage,'boss_doctor');
+  assert.equal(records[0].code,'timeout');
+  assert.equal(records[0].error,'CDP timeout 原始错误');
+  for (const headers of [{},{origin:'https://example.com','x-boss-local':'1'}]) {
+    assert.equal((await fetch(url+'/api/diagnostics',{method:'POST',headers,body:'{}'})).status,403);
+  }
+  for (const args of [{trace:'../outside'},{runId:'../'},{limit:251}]) await api('diagnostics',args,400);
+  assert.deepEqual((await api('diagnostics')).records,records);
+});
+
 test('管理台仅监听回环地址，静态资源白名单，不暴露通用投递或发信接口', async t => {
   const { api, url, server, home } = await setup(t);
   assert.equal(server.address().address, '127.0.0.1');
@@ -55,7 +78,7 @@ test('管理台仅监听回环地址，静态资源白名单，不暴露通用�
   await api('chat', { text:'test' }, 404);
   await api('greetings/send', { confirm:true }, 404);
   assert.equal(existsSync(join(home,'resume.md')), false);
-  await assert.rejects(main(['web','--port','65536']), /端口/);
+  await assert.rejects(main(['web','--port','65536'],{env:{BOSS_JOB_HOME:home}}), /端口/);
 });
 
 test('组合模式按所选顺序预览并保存，拒绝错误配置和过期编辑，不会开聊', async t => {

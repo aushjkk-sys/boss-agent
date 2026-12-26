@@ -14,6 +14,7 @@ import { FollowupError } from '../core/followup-page.mjs';
 import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
+import { diagnosticScope, failure, identify, record, readDiagnostics } from '../core/diagnostics.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -22,6 +23,7 @@ const assets = new Map([
   ['/resume-image.js', ['resume-image.js', 'text/javascript']],
   ['/resume-image.css', ['resume-image.css', 'text/css']],
   ['/guide.js', ['guide.js', 'text/javascript']],
+  ['/diagnostics.js', ['diagnostics.js', 'text/javascript']],
   ['/guide.css', ['guide.css', 'text/css']],
   ['/mode-notices.js', ['mode-notices.js', 'text/javascript']],
   ['/tasks.js', ['tasks.js', 'text/javascript']],
@@ -80,13 +82,19 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
     try { return await handlers[name](params, { env }); }
-    catch (err) { throw new InputError(browserError(err)); }
+    catch (err) { failure(name,err); throw new InputError(browserError(err)); }
     finally { busy = false; }
   }
 
   async function api(route, data) {
     if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');
     switch (route) {
+      case '/api/diagnostics': {
+        const {trace,runId,limit,errorsOnly} = data;
+        for (const id of [trace,runId]) check(id === undefined || (typeof id === 'string' && /^[a-f0-9-]{1,64}$/.test(id)), '诊断编号无效');
+        check(limit === undefined || (Number.isInteger(limit) && limit > 0 && limit <= 250), '读取条数应为 1 到 250');
+        return readDiagnostics(env,{trace,runId,limit,errorsOnly:errorsOnly===true});
+      }
       case '/api/tasks/list': return tasks.list(data);
       case '/api/tasks/extract': {
         const keywords = uniqueTerms(validatePrefs({ keywords:data.keywords }).keywords);
@@ -99,6 +107,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         try {
           return keywordSuggestions(await extractKeywords(keywords, env));
         } catch (err) {
+          failure('ai.keywords',err);
           if (err instanceof InputError || err instanceof GreetingError) throw err;
           throw new InputError('AI 提取失败，未改动筛选条件。请重试或切换到程序提取');
         } finally { extracting = false; }
@@ -236,7 +245,26 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
-      const result = await api(route, await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined));
+      const operation = route.slice(5);
+      const quiet = ['state','tasks/list','applications/status','followups/status','followups/config','history',
+        'resume','resume/image','greetings','connection','preview','diagnostics'].includes(operation);
+      const run = async ctx => {
+        if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
+        const body = await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined);
+        if (body.runId) identify({runId:body.runId});
+        if (operation === 'tasks/control') identify({taskId:body.id});
+        if (operation === 'search') {
+          const terms = list => Array.isArray(list) ? list.filter(v => typeof v === 'string').join('，') : undefined;
+          identify({query:terms(body.prefs?.keywords) || terms(body.prefs?.directions),city:terms(body.prefs?.cities)});
+        }
+        const result = await api(route,body);
+        if (result?.runId) identify({runId:result.runId});
+        if (operation === 'tasks/start' || operation === 'tasks/control') identify({taskId:result?.id});
+        if (result?.warning) record('warning','warn',{reason:result.warning});
+        return result;
+      };
+      const result = operation === 'diagnostics' ? await run() :
+        await diagnosticScope(env,'web',operation,run,{quiet});
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {

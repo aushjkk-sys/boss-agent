@@ -10,6 +10,7 @@ import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
+import { LAST_REASON } from '../src/core/contact-guard.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
@@ -48,6 +49,22 @@ function fixture(t, { data = jobs, options = {}, report = false } = {}) {
 }
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('一键海投最后一次已确认也要停止，后续岗位和图片不再发送',async t=>{
+  const f=fixture(t,{options:{contact:async(job,o)=>{
+    o.reserve();
+    o.stopAfterContact(LAST_REASON);
+    return 'contacted';
+  }}});
+  const imageId=picture(f.env);
+  const plan=await f.preview({imageId});
+  const run=await f.app.start({token:plan.token,confirm:true,imageId});
+  const done=await f.app.next(run);
+  assert.equal(done.state,'stopped');
+  assert.deepEqual(done.entries.map(e=>e.status),['sent','waiting','waiting']);
+  assert.match(done.reason,/已确认.*最后一次/);
+  assert.equal(loadTracker(f.env).jobs.a.status,'applied');
+});
+
 test('一键海投图片绑定到预览版本，确认后删除不会继续投递',async t=>{
   const f = fixture(t), imageId = picture(f.env);
   const p = await f.preview({imageId});

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
 import { executeApply, planSelectedJobs } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
+import { PAUSE_REASON, LAST_REASON } from '../core/contact-guard.mjs';
 import { findChrome } from '../core/chrome.mjs';
 import { openSession } from '../core/session.mjs';
 import { evalJs } from '../core/cdp.mjs';
@@ -22,6 +23,8 @@ const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g,
 const titles = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中' };
 export const safeReason = reason => {
   const text = String(reason || '');
+  if (text.includes(PAUSE_REASON)) return PAUSE_REASON;
+  if (text.includes(LAST_REASON)) return LAST_REASON;
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
   if (/安全验证|频繁操作|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
@@ -174,6 +177,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     check(isActive(run) && ['pause','resume','stop'].includes(action), '任务已结束或操作无效');
     if (action === 'resume') check(run.state === 'paused' && !working, '请等待当前岗位处理结束');
     run.state = { pause:'paused', resume:'running', stop:'stopped' }[action];
+    if (action === 'resume') run.reason = '';
     run.ticket = randomUUID();
     if (action === 'stop') run.reason = '已手动停止，未处理的岗位不会继续投递';
     return status({ runId });
@@ -226,13 +230,17 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       const outcome = result.results[0];
       if (outcome.status === 'pending') reserved = true;
       if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
-      if (result.aborted && !outcome.attachment) throw new InputError(result.abortReason);
+      if (result.aborted && !outcome.attachment && !outcome.stopReason) throw new InputError(result.abortReason);
       if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
         entry.status = 'skipped';
         entry.reason = excluded || outcome.reason || 'BOSS 显示此前已经沟通';
       } else {
         entry.status = 'sent';
         entry.reason = outcome.greetingSource === 'fallback' ? '已使用备用模板' : '';
+        if (outcome.stopReason) {
+          run.state = 'stopped';
+          run.reason = '本次沟通已确认。' + outcome.stopReason;
+        }
         if (outcome.attachment) {
           entry.reason = [entry.reason,outcome.attachment.reason].filter(Boolean).join('。');
           if (result.aborted) {
@@ -248,7 +256,9 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         entry.status = reserved ? 'pending' : 'failed';
         const why = safeReason(err.message);
         entry.reason = reserved ? why + '。本次结果待核实，请勿补发' : why;
-        run.state = 'stopped';
+        const pause = why === PAUSE_REASON && run.state === 'running';
+        if (pause && !reserved) entry.status = 'waiting';
+        run.state = pause && run.entries.some(e => e.status === 'waiting') ? 'paused' : 'stopped';
         run.reason = entry.reason;
       }
     } finally {

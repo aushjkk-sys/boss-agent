@@ -397,7 +397,25 @@
           </section>
         </article>
         <article id="guide-results" hidden>
-          <section class="panel guide-card">
+          <section class="panel guide-card" id="guide-edited-keywords">
+            <div class="guide-heading"><h2>补回「agent」后，多匹配了哪些实习岗？</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
+            <p>两组在全国都只搜「agent实习」。DeepSeek 只提取 1 次，用时 396 毫秒，返回「agent工程师」「Agent开发工程师」「智能体开发工程师」和类型「实习」，漏掉了单独的「agent」。</p>
+            <p><strong>A 组</strong>　原样使用 3 个建议词。<strong>B 组</strong>　复用 A 组条件，测试者点「未选原词」旁的 + 补回「agent」，再删除 3 个建议词。没有再次调用 AI。</p>
+            <dl class="guide-run">
+              <div><dt>A · 原样使用</dt><dd>沟通 3 人</dd></div>
+              <div><dt>查完 3 页 · 90 张卡片</dt><dd>41 秒</dd></div>
+              <div><dt>B · 手动只留原词</dt><dd>沟通 5 人</dd></div>
+              <div><dt>首页达标 · 30 张卡片</dt><dd>1 分 31 秒</dd></div>
+            </dl>
+            <p class="guide-note"><strong>同一批标题回测</strong>　固定 A 组去重后的 81 个岗位，只用标题判断方向和实习类型。A 组通过 3 个，B 组通过 64 个，多出的 61 个包括「Agent 应用实习生」。另做一次本地回测，只补回「agent」、保留全部建议，也通过 64 个。标题通过数不能当作投递准确率。</p>
+            <p><strong>投后核对</strong>　B 组联系的 5 个岗位，A 组都曾搜到并筛除。8 个会话均已核实，招聘者各不相同。8 个岗位都标明实习，JD 均涉及 Agent 开发、产品或评测。其中 2 条来自同一公司，标题和 JD 相同，按内容去重共 7 份。</p>
+            <details class="guide-run-detail">
+              <summary>查看实投范围、跳过原因和计时方式</summary>
+              <p>两组各从 Web 启动 1 次，均用本地规则筛选，最多查 3 页、尝试 5 次。均使用平台默认招呼，未发图片或附件，无中断或待核实的发送。计时从启动到结束，提取另计。两组沟通人数不同，不能直接比较速度。</p>
+              <p>A 组去重跳过 9 条，77 条方向不符，1 条招聘类型不符或未标明。B 组 3 条招聘类型不符或未标明，2 条详情页缺少公司信息，自动跳过。完整 JD 在投后复核，标题回测未用标签、经验或 JD。</p>
+            </details>
+          </section>
+          <section class="panel guide-card" id="guide-original-agent">
             <div class="guide-heading"><h2>全国 Agent 实习 · 关键词提取与实投记录</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>
             <p class="guide-note"><strong>只输入原词的复测</strong>　在 Web 只填「agent实习」，程序和 DeepSeek 各提取 1 次，都只返回方向「agent」和类型「实习」，都没有补出「智能体」。AI 提取接口耗时 391 毫秒。未修改结果，未启动投递。</p>
             <details class="guide-run-detail">

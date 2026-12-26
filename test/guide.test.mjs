@@ -39,7 +39,12 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     const content = html.split('<article id="guide-'+section+'" hidden>')[1].split('</article>')[0];
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
-  const run = html.split('<article id="guide-results" hidden>')[1].split('</section>')[0];
+  const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  const edited = results.split('id="guide-edited-keywords"')[1].split('</section>')[0];
+  for (const word of ['只搜「agent实习」','只提取 1 次','396 毫秒','智能体开发工程师','手动只留原词','没有再次调用 AI',
+    '沟通 3 人','41 秒','沟通 5 人','1 分 31 秒','81 个岗位','通过 3 个','通过 64 个','保留全部建议，也通过 64 个','不能当作投递准确率',
+    '8 个会话均已核实','按内容去重共 7 份','完整 JD 在投后复核']) assert.ok(edited.includes(word),word);
+  const run = results.split('id="guide-original-agent"')[1].split('</section>')[0];
   for (const word of ['全国 Agent 实习','2026-12-27','7 分 37 秒','7 分 51 秒','AI 只提关键词',
     '只填「agent实习」','都没有补出「智能体」','未修改结果，未启动投递','手动填写了「Agent 实习」和「智能体 实习」','不能算作自动扩词',
     '各从 Web 启动 1 次','均为 0 次','1 次 · 0.56 秒','27 + 3 个','25 + 5 个','15 个重合','60 个不同会话',

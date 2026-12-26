@@ -4,6 +4,8 @@
  * the user's preferences ask for it, so the same build works for any industry.
  */
 
+import { parseSalary } from './detail.mjs';
+
 export const RECENT_ACTIVE_RE = /刚刚活跃|今日活跃|3日内活跃|在线/;
 
 /**
@@ -32,14 +34,7 @@ export function parseActiveDays(activeText) {
 /** Monthly CNY lower bound from a salary string such as `8-12K`, `7-10K·13薪`, or `150-200元/天`. */
 export function salaryMinFrom(job) {
   if (job && typeof job.salaryMin === 'number') return job.salaryMin;
-  const text = String((job && (job.salaryRaw || job.salary)) || '');
-  const monthly = text.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*K/i);
-  if (monthly) return Math.round(parseFloat(monthly[1]) * 1000);
-  const daily = text.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*元\s*\/\s*[天日]/);
-  if (daily) return Math.round(parseFloat(daily[1]) * 22);
-  const hourly = text.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*元\s*\/\s*(?:时|小时)/);
-  if (hourly) return Math.round(parseFloat(hourly[1]) * 8 * 22);
-  return null;
+  return parseSalary(job?.salaryRaw || job?.salary).salaryMin;
 }
 
 /**
@@ -88,11 +83,17 @@ export function applyFilters(jobs, prefs = {}) {
     }
 
     const salaryMin = salaryMinFrom(job);
-    if (salaryMin !== null && floor !== null && salaryMin < floor) {
-      reasons.push(`薪资下限 ${salaryMin} 低于 ${floor}`);
-    }
-    if (salaryMin !== null && ceiling !== null && salaryMin >= ceiling) {
-      reasons.push(`薪资下限 ${salaryMin} 达到上限 ${ceiling}`);
+    if (prefs.salary?.mode === 'overlap') {
+      const max = job.salaryMax ?? parseSalary(job.salaryRaw || job.salary).salaryMax;
+      if (max !== null && floor !== null && max < floor) reasons.push(`薪资上限 ${max} 低于 ${floor}`);
+      if (salaryMin !== null && ceiling !== null && salaryMin > ceiling) reasons.push(`薪资下限 ${salaryMin} 高于 ${ceiling}`);
+    } else {
+      if (salaryMin !== null && floor !== null && salaryMin < floor) {
+        reasons.push(`薪资下限 ${salaryMin} 低于 ${floor}`);
+      }
+      if (salaryMin !== null && ceiling !== null && salaryMin >= ceiling) {
+        reasons.push(`薪资下限 ${salaryMin} 达到上限 ${ceiling}`);
+      }
     }
 
     if (months !== null) {

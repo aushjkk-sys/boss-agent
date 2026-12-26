@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/applications.css">
   <link rel="stylesheet" href="/tasks.css">
   <link rel="stylesheet" href="/guide.css">
+  <link rel="stylesheet" href="/resume-image.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -521,6 +522,18 @@
         </div>
       </section>
       <section class="panel subpage" id="resume" hidden>
+        <section class="resume-picture" aria-label="图片简历">
+          <div class="resume-heading">
+            <div><h2>图片简历</h2><p>保存一张 PNG 或 JPEG，最大 5 MB。仅在本次投递或跟进勾选并确认后发送，不参与 AI 分析。</p></div>
+            <button class="btn" id="pickPicture"><i data-icon="upload"></i><span>选择图片</span></button>
+            <input type="file" id="pictureFile" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+          </div>
+          <div class="picture-saved" id="pictureSaved" hidden>
+            <button id="showPicture" aria-label="放大查看图片简历"><img id="pictureThumb" alt="图片简历缩略图"></button>
+            <div><strong id="pictureInfo"></strong><p>保存在本机，点击缩略图查看大图。更换或删除后需重新预览任务。</p></div>
+            <button class="btn" id="removePicture">删除图片</button>
+          </div>
+        </section>
         <div class="resume-heading"><div><h2>本地简历</h2><p>支持粘贴文本或导入 UTF-8 编码的 Markdown、TXT 文件。仅在保存后更新本机简历。</p></div>
           <button id="import" class="btn"><i data-icon="upload"></i>导入文件</button>
           <input type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" id="file" hidden>

@@ -19,6 +19,8 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/activity.js', ['activity.js', 'text/javascript']],
+  ['/resume-image.js', ['resume-image.js', 'text/javascript']],
+  ['/resume-image.css', ['resume-image.css', 'text/css']],
   ['/guide.js', ['guide.js', 'text/javascript']],
   ['/guide.css', ['guide.css', 'text/css']],
   ['/mode-notices.js', ['mode-notices.js', 'text/javascript']],

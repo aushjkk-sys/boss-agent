@@ -19,7 +19,7 @@ An end-to-end open-source AI job-hunting agent for **Boss直聘 (Boss Zhipin)** 
 
 - **Market-backed career diagnosis (China context)**: 4-persona triage + built-in China job-market knowledge base + live Boss Zhipin market probing (`marketSummary`).
 - **Screening, resume matching & interactive HTML report**: Preference interview + local `resume.md` / `qa.json` → real Chrome/Edge daily incremental collection → hard filters, resume-aware scoring & tailored greetings → offline single-file `report.html`.
-- **Safeguarded auto-greeting & AI-assisted recruiter chat (opt-in)**: Dry-run preview by default; explicit confirmation required; daily caps, 8–15s randomized delays, deduplication, CAPTCHA circuit breaker, and **code-enforced human handoff** for interview scheduling, salary negotiation, personal contact sharing, and rejections.
+- **Safeguarded auto-greeting & AI-assisted recruiter chat (opt-in)**: Dry-run preview by default; explicit confirmation required; random delays of 8–15 seconds between applications, deduplication, CAPTCHA circuit breaker, and **code-enforced human handoff** for interview scheduling, salary negotiation, personal contact sharing, and rejections.
 
 ## Broad matching
 
@@ -45,9 +45,9 @@ The run expires after 30 minutes, at local midnight, or when the MCP process exi
 
 ## Apply from the local dashboard
 
-Run `npm run web`, sign in with the dedicated browser and open **岗位筛选**. Use **更多筛选** to search one to three pages per city and keyword, optionally showing only previously unseen jobs. Select jobs across pages, or leave the selection empty to use all matching rows in their current order. Click **一键海投** to preview the recipients, greeting mode, skips and daily allowance. No AI score is required.
+Run `npm run web`, sign in with the dedicated browser and open **岗位筛选**. Use **更多筛选** to search one to three pages per city and keyword, optionally showing only previously unseen jobs. Select jobs across pages, or leave the selection empty to use all matching rows in their current order. Click **一键海投** to preview the recipients, greeting mode, skipped jobs and send interval. No AI score is required.
 
-Review the limit (default 10) and click **确认投递** to initiate real first contacts. The app never attaches a résumé. Simulations cannot start a live run. Keep the page open and use the progress panel to pause, resume or stop. Reloading does not resume delivery automatically. An uncertain attempt is left pending for manual review.
+Leave the count blank to use all eligible jobs in the preview or enter a smaller number. Click **确认投递** to initiate real first contacts. The dashboard waits a random 8–15 seconds between jobs and stops on a platform limit or security prompt. Daily totals are for reporting only. The queue expires after 30 minutes of inactivity or at local midnight. The app never attaches a résumé. Simulations cannot start a live run. Keep the page open and use the progress panel to pause, resume or stop. Reloading does not resume delivery automatically. An uncertain attempt is left pending for manual review.
 
 ## Follow up with recruiters
 
@@ -55,7 +55,7 @@ Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) wit
 
 The “未回复” tab shows conversations where you sent the most recent message. Choose “从未回复” to check whether the recruiter has ever replied. This refreshes the list, checks the two-way conversation flag and examines history across pages. It excludes unverified conversations and ignores platform-generated job and comparison cards. Each message in this selection requires a fresh check before sending.
 
-By default, follow up after 24 hours without a reply. Set the wait to zero to see recent conversations. Review the exact recipients and messages before confirming. The panel sends one message at a time, with pause and stop controls, a 10-second minimum gap by default and a 20-message default cap shared with the daily reply budget. Each send checks the account, thread, previous messages and any existing draft. An uncertain receipt stops the run without automatic retries. Only saving the plan changes the local defaults.
+By default, follow up after 24 hours without a reply. Set the wait to zero to see recent conversations. Review the exact recipients and messages before confirming. The panel sends one message at a time, with pause and stop controls, a configurable interval of 3–60 seconds (default 10) and no local daily cap. Each send checks the account, thread, previous messages and any existing draft. An uncertain receipt stops the run without automatic retries. Only saving the plan changes the local defaults.
 
 ## Quick Start
 
@@ -103,7 +103,7 @@ npx dsh-boss-job safety
 ## Privacy, Safety & Compliance
 
 - Runtime data defaults to `~/.dsh-boss-job/` (override via `BOSS_JOB_HOME`). The host may send tool results, including résumé, job and chat data, to its model provider. Redact sensitive information first.
-- Read-only by default. Greeting and chat replies require explicit confirmation (`--confirm` / `confirm: true`) and enforce daily caps, randomized delays, CAPTCHA circuit breakers, and mandatory human handoff for sensitive recruiter topics.
+- Read-only by default. Greeting and chat replies require explicit confirmation (`--confirm` / `confirm: true`) and stop on CAPTCHA prompts. Batch applications use randomized 8–15 second intervals. Sensitive recruiter topics require human review.
 - For personal job-search assistance only. Please respect Boss Zhipin's Terms of Service.
 
 ## Development

@@ -91,18 +91,29 @@ test('预览和确认不发消息，组合按人逐条执行，重复请求、�
   assert.ok(!JSON.stringify(log).includes('公司1'));
 });
 
-test('按条核算共享上限，剩余不足时不会只发半组', async t => {
-  const { service, plan, env } = setup(t, [1,2].map(i => conversation(raw(i))));
-  recordReplyUsage(37, env, start);
-  const p = await plan({ mode:'sequence', dailyLimit:80 });
-  assert.equal(p.count, 2);
-  assert.equal(p.quota.remaining, 3);
-  assert.match(p.entries[1].reason, /额度/);
-  const r = service.start({ token:p.token, confirm:true });
-  recordReplyUsage(2, env, start);
-  const stopped = await service.next(r);
-  assert.equal(stopped.state, 'stopped');
-  assert.equal(stopped.quota.used, 39);
+test('旧版消息上限不截断跟进组合，使用保存的跟进间隔，超出旧上限继续统计', async t => {
+  const { service, plan, env, home, advance, sent } = setup(t, [1,2].map(i => conversation(raw(i))));
+  const settings = service.config().settings;
+  assert.equal(settings.intervalSeconds,10);
+  writeFileSync(join(home,'followups.json'),JSON.stringify({ ...settings, dailyLimit:1, intervalSeconds:3 }));
+  assert.deepEqual(service.config().settings,{ ...settings, intervalSeconds:3 });
+  recordReplyUsage(90, env, start);
+  const p = await plan({ mode:'sequence' });
+  assert.equal(p.count, 4);
+  assert.deepEqual(p.quota,{used:90});
+  let run = service.start({ token:p.token, confirm:true });
+  for (let i=0; i<4; i++) {
+    if (i) {
+      advance(2999);
+      assert.equal((await service.next(run)).delayMs,1);
+      assert.equal(sent.length,i);
+      advance(1);
+    }
+    run = await service.next(run);
+  }
+  assert.equal(run.state, 'done');
+  assert.equal(run.quota.used, 94);
+  assert.equal(sent.length,4);
 });
 
 test('预览后有新消息或本地已标记面试时跳过，不能在请求里替换文案或收件人', async t => {
@@ -156,7 +167,7 @@ test('旧 CLI 回复、旧列表、过期预览、配置冲突及无效模板均
   const saved = f.save({ ...c, settings:{ ...c.settings, mode:'random', waitHours:2 } });
   assert.equal(saved.settings.waitHours, 2);
   assert.throws(() => f.save(c), /其他窗口/);
-  for (const changes of [{ templates:['相同','相 同'] }, { intervalSeconds:2 }, { dailyLimit:81 }, { waitHours:null },
+  for (const changes of [{ templates:['相同','相 同'] }, { intervalSeconds:2 }, { intervalSeconds:61 }, { waitHours:null },
     { mode:'sequence', templates:['仅一条'] }, { templates:['https://example.com'] }]) {
     assert.throws(() => followupSettings({ ...c.settings, ...changes }));
   }

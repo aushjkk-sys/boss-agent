@@ -348,7 +348,7 @@ export const COMMANDS = {
     },
   },
   apply: {
-    describe: '可控自动打招呼投递（默认预演不发送；加 --confirm 才实际执行，含每日上限与熔断）',
+    describe: '可控自动打招呼投递（默认预演不发送；加 --confirm 才实际执行，遇平台限制停止）',
     run: async (args, io) => {
       const flags = parseFlags(args);
       const inputFile = flags.input || flags.in;
@@ -364,7 +364,7 @@ export const COMMANDS = {
         matching: planMatching(loaded, cliMatching(flags, loaded.matching), flags.confirm === true),
         evaluation,
         minScore: flags['min-score'] !== undefined ? Number(flags['min-score']) : null,
-        limit: flags.limit !== undefined ? Number(flags.limit) : 10,
+        limit: flags.limit !== undefined ? Number(flags.limit) : undefined,
         env: io.env,
       });
 
@@ -373,8 +373,8 @@ export const COMMANDS = {
           io.stdout(JSON.stringify({ dryRun: true, ...plan }, null, 2) + '\n');
           return 0;
         }
-        if (plan.matching) io.stdout(`海投符合 ${plan.eligibleCount} 个，受额度或本次上限限制暂缓 ${plan.deferredCount} 个。\n`);
-        io.stdout(`【预演模式】今日打招呼已用 ${plan.quota.greets}/${plan.quota.maxDailyGreets}，本次待投 ${plan.selectedCount} 个（跳过 ${plan.skippedCount} 个）：\n`);
+        if (plan.matching) io.stdout(`海投符合 ${plan.eligibleCount} 个，按本次数量暂缓 ${plan.deferredCount} 个。\n`);
+        io.stdout(`【预演模式】今日已尝试沟通 ${plan.quota.greets} 次，本次待投 ${plan.selectedCount} 个（跳过 ${plan.skippedCount} 个）：\n`);
         for (const item of plan.selected) {
           const source = { platform: '平台默认', template: '随机模板', sequence: '组合发送', ai: 'AI 文案', fallback: '备用模板' }[item.greetingSource];
           const preview = item.greetingMessages
@@ -384,12 +384,12 @@ export const COMMANDS = {
           if (item.greetingNote) io.stdout(`  ${item.greetingNote}\n`);
         }
         io.stdout(loaded.simulationOnly ? '\n本报告仅用于回测，不能实际投递。\n' :
-          '\n确认无误后追加 ' + (plan.matching ? '--mode broad ' : '') + '--confirm 执行实际打招呼（每条间隔 8–15 秒，遇风控自动停止）。\n');
+          '\n确认无误后追加 ' + (plan.matching ? '--mode broad ' : '') + '--confirm 执行实际打招呼（每岗随机间隔 8～15 秒，遇平台限制自动停止）。\n');
         return 0;
       }
 
       if (!plan.selected.length) {
-        io.stdout('没有可执行的候选岗位（已全部跳过或达到今日配额）。\n');
+        io.stdout('没有可执行的候选岗位。\n');
         return 0;
       }
 
@@ -415,7 +415,7 @@ export const COMMANDS = {
         if (flags.json) {
           io.stdout(JSON.stringify(res, null, 2) + '\n');
         } else {
-          io.stdout(`完成打招呼 ${res.greetedCount} 个（共尝试 ${res.totalAttempted} 个），今日配额剩余 ${res.quota.remainingGreets}。${res.aborted ? ` 已熔断：${res.abortReason}` : ''}\n`);
+          io.stdout(`完成打招呼 ${res.greetedCount} 个（共尝试 ${res.totalAttempted} 个），今日已尝试沟通 ${res.quota.greets} 次。${res.aborted ? ` 已熔断：${res.abortReason}` : ''}\n`);
         }
         return res.aborted ? 5 : 0;
       } finally {
@@ -505,12 +505,14 @@ export const COMMANDS = {
     },
   },
   safety: {
-    describe: '查看或调整每日安全配额（--max-greets / --max-replies / --min-score）',
+    describe: '查看今日沟通统计和投递间隔，调整最低投递分（--min-score）',
     run: async (args, io) => {
       const flags = parseFlags(args);
       const patch = {};
-      if (flags['max-greets'] !== undefined) patch.maxDailyGreets = Number(flags['max-greets']);
-      if (flags['max-replies'] !== undefined) patch.maxDailyReplies = Number(flags['max-replies']);
+      if (flags['max-greets'] !== undefined || flags['max-replies'] !== undefined) {
+        io.stderr('本地每日上限已取消，--max-greets 和 --max-replies 已停用。请用 --limit 指定单次投递数量。\n');
+        return 1;
+      }
       if (flags['min-score'] !== undefined) patch.minScore = Number(flags['min-score']);
       if (Object.keys(patch).length) {
         updateSafetyConfig(patch, io.env);
@@ -520,7 +522,7 @@ export const COMMANDS = {
         io.stdout(JSON.stringify(usage, null, 2) + '\n');
       } else {
         io.stdout(
-          `今日安全配额（${usage.day}）：\n  打招呼：${usage.greets}/${usage.maxDailyGreets}（剩余 ${usage.remainingGreets}）\n  HR回复：${usage.replies}/${usage.maxDailyReplies}（剩余 ${usage.remainingReplies}）\n  默认最低投递分：${usage.minScore}\n`,
+          `今日沟通统计（${usage.day}）\n  投递尝试 ${usage.greets} 次\n  HR 回复与跟进 ${usage.replies} 条\n  投递随机间隔 ${usage.applyIntervalSeconds.join('～')} 秒，遇 BOSS 限制停止\n  默认最低投递分：${usage.minScore}\n`,
         );
       }
       return 0;

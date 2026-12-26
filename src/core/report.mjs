@@ -117,7 +117,7 @@ export function renderReport({
       '# 海投筛选报告', '',
       [generatedAt, cities, policy.directions.join('、'), policy.jobTypes.join('、') || '招聘类型不限'].join(' · '),
       '', ...(simulationOnly ? ['仅供回测，未发起沟通。此清单不能执行真实投递。', ''] : []),
-      '按方向、招聘类型与明确指定的条件筛选。符合数未扣除历史沟通和每日额度。', '',
+      '按方向、招聘类型与明确指定的条件筛选。符合数未扣除历史沟通记录。', '',
       `## 符合（${main.length}）`, '', broadTable(main), '',
       `## 未入选（${rest.length}）`, '', broadTable(rest), '',
       `## 已按明确偏好排除（${rejected.length}）`, '',
@@ -165,7 +165,7 @@ export function renderReport({
     '免责声明：',
     '1. 数据来自 Boss 直聘公开页面，仅用于个人求职筛选，请遵守平台条款与用户协议。',
     '2. 评分与打招呼话术由宿主 AI 依据 JD 与本地简历生成，可能存在误判，投递前请自行核对岗位详情。',
-    '3. 默认只读；如需使用打招呼投递或 AI 辅助回复，须由使用者显式确认并受每日上限与敏感议题人工接管保护。',
+    '3. 默认只读；如需使用打招呼投递或 AI 辅助回复，须由使用者显式确认。投递随机间隔 8～15 秒，遇平台限制停止，敏感议题请人工处理。',
     '',
   );
   return lines.join('\n');

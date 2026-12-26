@@ -53,8 +53,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     modal('海投预览',
       '<section class="apply-review"><div class="apply-config"><div><strong>' +
       (state.selected.size ? '已勾选 ' : '全部符合条件的 ') + ids.length + ' 个岗位</strong>' +
-      '<span id="applyQuota">正在核对今日额度…</span></div><label>本次最多 <input id="applyLimit" aria-label="本次投递上限" ' +
-      'type="number" min="1" max="50" step="1" required value="' + Math.min(ids.length,10) + '"> 个</label></div>' +
+      '<span id="applyQuota">正在核对投递记录…</span></div><label>本次最多 <input id="applyLimit" aria-label="本次投递上限" ' +
+      'type="number" min="1" max="' + ids.length + '" step="1" placeholder="全部"> 个</label></div>' +
       '<div id="applyPreview" aria-live="polite"></div></section>',
       '<div id="applyHint" role="status"></div><button class="btn" id="applyCancel">取消</button>' +
       '<button class="btn primary" id="applyConfirm" disabled>核对名单中…</button>');
@@ -73,11 +73,11 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     }
     async function loadLatest(stamp) {
       try {
-        const result = await call('preview', { ...data, limit:Number(limit.value) });
+        const result = await call('preview', { ...data, limit:limit.value ? Number(limit.value) : undefined });
         if (!current() || stamp !== sequence) return;
         plan = result;
         updateUsage(plan.quota);
-        $('applyQuota').textContent = '今日剩余 ' + plan.quota.remainingGreets + ' / ' + plan.quota.maxDailyGreets + ' 次 · 岗位间隔 8–15 秒';
+        $('applyQuota').textContent = '每岗随机间隔 ' + plan.quota.applyIntervalSeconds.join('～') + ' 秒 · BOSS 提示上限时停止';
         body.innerHTML = reviewList(plan);
         click('applySettings', () => { closeDialog(); return navigate('greetings'); });
         hint.textContent = plan.demo ? '回测数据仅供预演' : !plan.selected.length ? '没有可投递的岗位' :
@@ -101,7 +101,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       confirm.textContent = '确认投递';
       body.replaceChildren();
       dialog.querySelector('.dialog-error')?.remove();
-      if (!limit.validity.valid) { hint.textContent = '请输入 1～50 的整数'; return; }
+      if (!limit.validity.valid) { hint.textContent = '留空投全部，或输入 1～' + ids.length + ' 的整数'; return; }
       hint.textContent = '正在更新名单…';
       debounce = setTimeout(() => load(stamp), 230);
     });

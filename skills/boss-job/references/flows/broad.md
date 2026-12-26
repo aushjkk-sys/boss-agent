@@ -24,6 +24,6 @@
 
 ## 报告与预演
 
-将逐岗判断按岗位 ID 放入 `evaluation`，随 `matching` 传给 `boss_export`。用户要求回测、演示或用了模拟简历时传 `simulationOnly: true`。用 `boss_apply_plan({input: jsonReport, limit: 30})` 检查结果。区分符合规则、预览入选、额度暂缓与真实联系数，不把配额截断算作岗位不合适。报告展示所有符合项，按清单顺序排列。
+将逐岗判断按岗位 ID 放入 `evaluation`，随 `matching` 传给 `boss_export`。用户要求回测、演示或用了模拟简历时传 `simulationOnly: true`。用 `boss_apply_plan({input: jsonReport})` 检查结果。默认预览所有符合条件的岗位。用户指定 `limit` 时单列本次暂缓数，另报真实联系数。报告展示所有符合项，按清单顺序排列。
 
-需要逐岗预演时，按 [逐岗流程](auto-apply.md) 给 `boss_auto_start` 传 `matching` 和本轮上限，省略 `minScore`。向 `boss_auto_decide` 提交上例以及 `runId`、`jobId`。预演、回测和筛选均不得实际联系 HR。只有真实任务已明确授权时才可执行，另保留去重、登录校验、额度、间隔与平台熔断。
+需要逐岗预演时，按 [逐岗流程](auto-apply.md) 给 `boss_auto_start` 传 `matching` 和本轮上限，省略 `minScore`。向 `boss_auto_decide` 提交上例以及 `runId`、`jobId`。预演、回测和筛选均不得实际联系 HR。只有真实任务已明确授权时才可执行，另保留去重、登录校验、8～15 秒随机投递间隔与平台熔断。

@@ -3,13 +3,13 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { dataDir, replyLogFile } from './paths.mjs';
 import { withApplyLock } from './apply-lock.mjs';
-import { dateKey, getDailyUsage, recordReplyUsage, HARD_MAX_DAILY_REPLIES } from './safety.mjs';
+import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
 
 const defaults = {
-  mode: 'fixed', waitHours: 24, intervalSeconds: 10, dailyLimit: 20,
+  mode: 'fixed', waitHours: 24, intervalSeconds: 10,
   templates: ['您好，想跟进一下之前沟通过的{岗位}，请问目前还在招聘吗？', '如果还需要补充材料，我可以再整理一份相关项目介绍。'],
 };
 const modes = ['fixed', 'random', 'sequence', 'ai'];
@@ -25,13 +25,12 @@ const minute = 60000;
 
 export function followupSettings(input) {
   check(modes.includes(input?.mode), '请选择跟进方式');
-  const { mode, intervalSeconds, waitHours, dailyLimit } = input;
+  const { mode, intervalSeconds, waitHours } = input;
   check(between(waitHours, 0, 720), '等待时长应为 0～720 小时的整数');
   check(between(intervalSeconds, 3, 60), '消息间隔应为 3～60 秒的整数');
-  check(between(dailyLimit, 1, HARD_MAX_DAILY_REPLIES), '每日上限应为 1～80 条的整数');
   const { templates } = validateGreetingSettings({ mode: 'template', templates: input.templates });
   check(templates.length <= 3 && (mode !== 'sequence' || templates.length >= 2), '请保留 1～3 条模板，组合模式至少需要两条');
-  return { mode, waitHours, intervalSeconds, dailyLimit, templates };
+  return { mode, waitHours, intervalSeconds, templates };
 }
 
 function read(file, fallback) {
@@ -77,10 +76,8 @@ function duplicate(item, messages, log, previous) {
   return messages.some(text => sent.has(fingerprint(text))) ? '有相同文案已发送或尝试过' : '';
 }
 
-function quota(env, now, settings) {
-  const usage = getDailyUsage(env, now, { warn: fail });
-  const cap = Math.min(usage.maxDailyReplies, settings.dailyLimit);
-  return { used: usage.replies, limit: cap, maximum: usage.maxDailyReplies, remaining: Math.max(0, cap - usage.replies) };
+function counts(env, now) {
+  return { used: getDailyUsage(env, now, { warn: fail }).replies };
 }
 
 function publicItem(item) {
@@ -130,7 +127,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
   function config() {
     expire();
     const settings = load();
-    return { settings, version: settingsVersion(settings), quota: quota(env, now(), settings),
+    return { settings, version: settingsVersion(settings), quota: counts(env, now()),
       activeRunId: active() || run?.entries.some(e => e.status === 'sending') ? run.id : null,
       aiAvailable: !!env.DEEPSEEK_API_KEY?.trim(), now: now() };
   }
@@ -161,7 +158,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!log?.hashes.length };
       });
       snapshot = { identity, list, until: now() + 30 * minute };
-      return { items: list.map(publicItem), now: now(), quota: quota(env, now(), load()) };
+      return { items: list.map(publicItem), now: now(), quota: counts(env, now()) };
     } catch (err) {
       if (err instanceof FollowupError) throw err;
       fail('未能同步会话，请检查专用浏览器和 BOSS 登录状态');
@@ -182,13 +179,12 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     if (settings.mode === 'ai') check(generateAI === true && env.DEEPSEEK_API_KEY?.trim(), '请配置 DeepSeek 密钥并主动生成预览');
     working = true;
     try {
-      const q = quota(env, now(), settings), previous = previousReplies(env);
+      const q = counts(env, now()), previous = previousReplies(env);
       const entries = [];
       let count = 0;
       for (const item of selected) {
         let reason = dueReason(item, settings, now(), includeReplies === true);
         let messages = [];
-        if (!reason && count + (settings.mode === 'sequence' ? settings.templates.length : 1) > q.remaining) reason = '今日剩余额度不足';
         if (!reason) {
           messages = await draft(item, settings, generate, env);
           reason = duplicate(item, messages, history(env, item), previous);
@@ -209,7 +205,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     check(run && run.id === runId, '跟进任务不存在或已过期');
     expire();
     return { runId: run.id, state: run.state, reason: run.reason, ticket: run.ticket, working,
-      delayMs: Math.max(0, run.nextAt - now()), quota: quota(env, now(), run.settings),
+      delayMs: Math.max(0, run.nextAt - now()), quota: counts(env, now()),
       entries: run.entries.map(e => ({ key: e.item.key, bossName: e.item.bossName, company: e.item.company,
         confirmed: e.confirmed, total: e.messages.length, status: e.status, reason: e.reason })) };
   }
@@ -244,8 +240,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       expire();
       check(run.state === 'running' && run.ticket === current, '任务已暂停或停止');
       check(run.version === settingsVersion(load()), '跟进设置已变化，请重新预览');
-      const q = quota(env, now(), run.settings);
-      check(q.remaining >= entry.messages.length - entry.confirmed, '本轮剩余额度不足');
+      counts(env, now());
       const job = loadTracker(env, { warn: fail }).jobs[expected.jobId];
       if (['pending', 'ignored', 'interview'].includes(job?.status) ||
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');

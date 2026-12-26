@@ -83,7 +83,7 @@ test('filter 与 export 支持 --input / --evaluation 并输出 report.md 与 re
   assert.match(md, /4\.5 · 高度匹配/);
 });
 
-test('apply 默认预演模式不启动浏览器，safety 支持查看与修改配额', async () => {
+test('apply 默认预演模式不启动浏览器，safety 只显示统计和投递间隔，拒绝已停用的每日上限参数', async () => {
   const home = mkdtempSync(join(tmpdir(), 'bj-as-'));
   const env = { BOSS_JOB_HOME: home };
   const repFile = join(home, 'report.json');
@@ -106,10 +106,17 @@ test('apply 默认预演模式不启动浏览器，safety 支持查看与修改�
 
   let safeOut = '';
   assert.equal(
-    await main(['safety', '--max-greets', '25', '--json'], { env, stdout: (s) => { safeOut += s; }, stderr: () => {} }),
+    await main(['safety', '--min-score', '4', '--json'], { env, stdout: (s) => { safeOut += s; }, stderr: () => {} }),
     0,
   );
-  assert.equal(JSON.parse(safeOut).maxDailyGreets, 25);
+  assert.equal(JSON.parse(safeOut).minScore, 4);
+  assert.deepEqual(JSON.parse(safeOut).applyIntervalSeconds, [8, 15]);
+  assert.doesNotMatch(safeOut, /maxDaily|remainingGreets|remainingReplies/);
+  for (const flag of ['--max-greets', '--max-replies']) {
+    let error = '';
+    assert.equal(await main(['safety',flag,'25'], { env, stderr:s=>{ error+=s; } }), 1);
+    assert.match(error,/已停用/);
+  }
 });
 
 test('market、resume 与 track 命令正常工作', async () => {

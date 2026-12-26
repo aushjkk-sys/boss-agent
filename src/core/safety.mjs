@@ -1,5 +1,5 @@
 /**
- * Safety circuit-breakers, daily rate-limit quotas, and deterministic HR message
+ * Platform circuit-breakers, daily activity counts, and deterministic HR message
  * triage (human-handoff gate) for safeguarded auto-greeting and AI-assisted chat.
  *
  * All write actions (greeting / replying) MUST consult this module before acting.
@@ -8,16 +8,16 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { safetyFile } from './paths.mjs';
 
-export const HARD_MAX_DAILY_GREETS = 50;
-export const HARD_MAX_DAILY_REPLIES = 80;
+const APPLY_INTERVAL_SECONDS = Object.freeze([8, 15]);
+
+export function randomApplyDelayMs(random = Math.random) {
+  const [min, max] = APPLY_INTERVAL_SECONDS;
+  return min * 1000 + Math.floor(random() * ((max - min) * 1000 + 1));
+}
 
 export const DEFAULT_SAFETY = {
   version: 1,
-  maxDailyGreets: 30,
-  maxDailyReplies: 40,
   minScore: 3.5,
-  greetDelayMs: [8000, 15000],
-  replyDelayMs: [4000, 8000],
   daily: {},
 };
 
@@ -77,30 +77,24 @@ export function dateKey(now = Date.now()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function clampCap(value, fallback, hardMax) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.min(hardMax, Math.floor(n));
+function normalizedSafety(raw) {
+  // Keep history and unrelated settings when reading pre-upgrade safety.json.
+  const data = { ...clone(DEFAULT_SAFETY), ...raw };
+  for (const name of ['maxDailyGreets', 'maxDailyReplies', 'greetDelayMs', 'replyDelayMs']) delete data[name];
+  if (!data.daily || typeof data.daily !== 'object' || Array.isArray(data.daily)) data.daily = {};
+  return data;
 }
 
 export function loadSafety(env = process.env, { warn = () => {} } = {}) {
   const file = safetyFile(env);
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8'));
-    const base = clone(DEFAULT_SAFETY);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
-        (Object.hasOwn(raw, 'daily') && (!raw.daily || typeof raw.daily !== 'object' || Array.isArray(raw.daily))) ||
-        (Object.hasOwn(raw, 'maxDailyGreets') && (!Number.isInteger(raw.maxDailyGreets) || raw.maxDailyGreets < 1)) ||
-        (Object.hasOwn(raw, 'maxDailyReplies') && (!Number.isInteger(raw.maxDailyReplies) || raw.maxDailyReplies < 1))) {
-      warn('安全配置或每日额度格式无效');
+        (Object.hasOwn(raw, 'daily') && (!raw.daily || typeof raw.daily !== 'object' || Array.isArray(raw.daily)))) {
+      warn('安全配置或每日统计格式无效');
+      return clone(DEFAULT_SAFETY);
     }
-    return {
-      ...base,
-      ...(raw && typeof raw === 'object' ? raw : {}),
-      maxDailyGreets: clampCap(raw?.maxDailyGreets, base.maxDailyGreets, HARD_MAX_DAILY_GREETS),
-      maxDailyReplies: clampCap(raw?.maxDailyReplies, base.maxDailyReplies, HARD_MAX_DAILY_REPLIES),
-      daily: raw?.daily && typeof raw.daily === 'object' ? raw.daily : {},
-    };
+    return normalizedSafety(raw);
   } catch (err) {
     if (err && err.code === 'ENOENT') return clone(DEFAULT_SAFETY);
     warn(`安全配置文件损坏，已重置为默认值：${err.message}`);
@@ -111,13 +105,7 @@ export function loadSafety(env = process.env, { warn = () => {} } = {}) {
 export function saveSafety(config, env = process.env) {
   const file = safetyFile(env);
   mkdirSync(dirname(file), { recursive: true });
-  const normalized = {
-    ...clone(DEFAULT_SAFETY),
-    ...(config || {}),
-    maxDailyGreets: clampCap(config?.maxDailyGreets, DEFAULT_SAFETY.maxDailyGreets, HARD_MAX_DAILY_GREETS),
-    maxDailyReplies: clampCap(config?.maxDailyReplies, DEFAULT_SAFETY.maxDailyReplies, HARD_MAX_DAILY_REPLIES),
-    daily: config?.daily && typeof config.daily === 'object' ? config.daily : {},
-  };
+  const normalized = normalizedSafety(config);
   writeFileSync(file, JSON.stringify(normalized, null, 2) + '\n', 'utf8');
   return file;
 }
@@ -126,8 +114,6 @@ export function updateSafetyConfig(patch = {}, env = process.env) {
   const current = loadSafety(env);
   const next = {
     ...current,
-    ...(patch.maxDailyGreets !== undefined ? { maxDailyGreets: clampCap(patch.maxDailyGreets, current.maxDailyGreets, HARD_MAX_DAILY_GREETS) } : {}),
-    ...(patch.maxDailyReplies !== undefined ? { maxDailyReplies: clampCap(patch.maxDailyReplies, current.maxDailyReplies, HARD_MAX_DAILY_REPLIES) } : {}),
     ...(patch.minScore !== undefined && Number.isFinite(Number(patch.minScore)) ? { minScore: Number(patch.minScore) } : {}),
   };
   const file = saveSafety(next, env);
@@ -150,10 +136,7 @@ export function getDailyUsage(env = process.env, now = Date.now(), options = {})
     day,
     greets: entry.greets || 0,
     replies: entry.replies || 0,
-    maxDailyGreets: cfg.maxDailyGreets,
-    maxDailyReplies: cfg.maxDailyReplies,
-    remainingGreets: Math.max(0, cfg.maxDailyGreets - (entry.greets || 0)),
-    remainingReplies: Math.max(0, cfg.maxDailyReplies - (entry.replies || 0)),
+    applyIntervalSeconds: APPLY_INTERVAL_SECONDS,
     minScore: cfg.minScore,
   };
 }

@@ -202,7 +202,7 @@ export function renderHtmlReport({
     '</div>',
     '<div class="stats" id="stats-bar"></div>',
     matching ? '<div class="note">' + (simulationOnly ? '<strong>仅回测，未投递。</strong> ' : '') +
-      '按岗位方向、招聘类型和你明确指定的条件筛选。符合数未扣除已沟通岗位和每日额度。</div>' : '',
+      '按岗位方向、招聘类型和你明确指定的条件筛选。符合数未扣除已沟通岗位。</div>' : '',
     '<div class="toolbar">',
     '<div class="tabs" id="tabs"></div>',
     '<input class="search" id="search-input" type="search" placeholder="搜索岗位、公司、亮点或 JD 关键词…">',

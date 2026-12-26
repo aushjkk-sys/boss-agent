@@ -138,7 +138,7 @@ test('在模拟页面执行实际 JS，先核对、再预留、只点一次，�
   assert.deepEqual(p.events, ['navigate', 'reserve', 'click', 'close']);
 });
 
-test('Web 搜索卡片在真实点击逻辑中使用同一岗位的完整详情，JD 命中排除词时不预留额度', async () => {
+test('Web 搜索卡片在真实点击逻辑中使用同一岗位的完整详情，JD 命中排除词时不发起沟通', async () => {
   const card = { ...job, jd: '', bossName: '招聘专员', bossId: 'test-boss' };
   for (const excluded of [true, false]) {
     const p = page({ fields: {

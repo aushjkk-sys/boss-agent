@@ -8,7 +8,7 @@ import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
 import { saveGreetingSettings, GREETING_DEFAULTS } from '../src/core/greetings.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
 
-test('planApply 自动去重已投/忽略岗位、按评分过滤并按配额截断', () => {
+test('planApply 自动去重已投/忽略岗位、按评分过滤并按单次上限截断', () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-app-')) };
   saveGreetingSettings({ ...GREETING_DEFAULTS, mode: 'ai' }, env);
   markJobStatus(['done1'], 'applied', { env });
@@ -36,7 +36,7 @@ test('planApply 自动去重已投/忽略岗位、按评分过滤并按配额截
   assert.equal(plan.skippedCount, 4);
 });
 
-test('executeApply 跳过已沟通过的岗位，成功发送定制开场白并更新 tracker 与配额', async () => {
+test('executeApply 跳过已沟通过的岗位，成功发送定制开场白并更新 tracker 与统计', async () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-exec-')) };
   const fakeCdp = { send: async () => ({}) };
   saveGreetingSettings({ ...GREETING_DEFAULTS, mode: 'ai' }, env);

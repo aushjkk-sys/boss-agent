@@ -14,11 +14,9 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   const chosen = new Set();
   const selected = () => list.filter(e => chosen.has(e.key));
   const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
-  const limit = () => Math.min(config.quota.maximum, settings.dailyLimit);
-  const remaining = () => Math.max(0, limit() - config.quota.used);
   const count = () => chosen.size * (settings.mode === 'sequence' ? settings.templates.length : 1);
   const canAI = () => settings.mode !== 'ai' || config.aiAvailable;
-  const valid = () => ['followHours','followInterval','followLimit'].every(id => $(id).value && $(id).checkValidity()) &&
+  const valid = () => ['followHours','followInterval'].every(id => $(id).value && $(id).checkValidity()) &&
     settings.templates.every(t => t.trim()) &&
     (settings.mode !== 'sequence' || settings.templates.length >= 2);
   function eligibility(item) {
@@ -53,14 +51,12 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     for (const b of $('followFilters').children) b.disabled = busy || !config;
     $('followFields').disabled = busy;
     $('followSave').disabled = busy || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
-    $('followPreview').disabled = busy || !chosen.size || !config || !valid() || !canAI() || remaining() <= 0;
+    $('followPreview').disabled = busy || !chosen.size || !config || !valid() || !canAI();
     $('followClear').disabled = busy || !chosen.size;
     $('followChosen').textContent = '已选 ' + chosen.size + ' 位';
     if (!config) return;
     $('followEstimate').textContent = '预计 ' + count() + ' 条';
-    $('followQuota').textContent = $('followLimit').value && $('followLimit').checkValidity() ?
-      '今日可用 ' + remaining() + ' / ' + limit() + ' 条' : '请填写有效上限';
-    $('followEstimate').classList.toggle('warning', count() > remaining());
+    $('followQuota').textContent = '今日回复与跟进尝试 ' + config.quota.used + ' 条';
     $('followPreview').querySelector('span').textContent = busy ? '正在处理…' :
       (settings.mode === 'ai' ? '生成并预览' : '预览跟进消息') + (chosen.size ? ' · ' + chosen.size + ' 位' : '');
   }
@@ -135,7 +131,6 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   function renderForm() {
     $('followHours').value = settings.waitHours;
     $('followInterval').value = settings.intervalSeconds;
-    $('followLimit').value = settings.dailyLimit;
     for (const input of $('followModes').querySelectorAll('input')) input.checked = settings.mode === input.value;
     renderTemplates();
     renderList();
@@ -356,7 +351,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   });
   click('followClear', () => { chosen.clear(); renderList(); });
   listen($('followReplies'),'change', renderList);
-  for (const [id, key] of [['followHours','waitHours'],['followInterval','intervalSeconds'],['followLimit','dailyLimit']]) {
+  for (const [id, key] of [['followHours','waitHours'],['followInterval','intervalSeconds']]) {
     listen($(id),'input',() => { settings[key] = $(id).valueAsNumber; renderList(); });
   }
   listen($('followModes'),'change',e => {

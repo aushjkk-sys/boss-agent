@@ -291,6 +291,17 @@ test('真实首聊框遇到历史消息、其他岗位、收件箱异常、招�
 const combination = { mode: 'sequence', provider: 'agent', intervalSeconds: 5,
   templates: ['团队在{城市}吗？', '方便交流吗？', '您好，我想应聘{岗位}。'], sequence: [2, 0, 1] };
 
+test('读取组合招呼配置时保留原来设定的间隔', t => {
+  const env = local(t);
+  const path = join(env.BOSS_JOB_HOME,'greetings.json');
+  for (const intervalSeconds of [3,4,5,12,60]) {
+    const stored = JSON.stringify({ ...combination,intervalSeconds });
+    writeFileSync(path,stored);
+    assert.equal(loadGreetingSettings(env).intervalSeconds,intervalSeconds);
+    assert.equal(readFileSync(path,'utf8'),stored);
+  }
+});
+
 test('组合发送按选择顺序渲染，配置校验不允许重复、越界或错误间隔', t => {
   const env = local(t);
   const saved = saveGreetingSettings({ ...combination, intervalSeconds: undefined }, env);
@@ -347,7 +358,7 @@ function sequenceFixture(t, overrides = {}) {
   return { env, plan, item, run, sent, delays, p, clicked: () => clicked };
 }
 
-test('同一首聊框连续发送两条或三条，逐条核实，每位招聘者只占一次额度', async t => {
+test('同一首聊框连续发送两条或三条，逐条核实，每位招聘者只计一次投递', async t => {
   for (const sequence of [[0, 2], [2, 0, 1]]) {
     const f = sequenceFixture(t, { settings: { sequence, intervalSeconds: 3 } });
     const expected = f.plan.selected[0].greetingMessages;

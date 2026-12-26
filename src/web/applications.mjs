@@ -7,7 +7,7 @@ import { evalJs } from '../core/cdp.mjs';
 import { DETAIL_EXPR, parseDetail } from '../core/detail.mjs';
 import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs } from '../core/matching.mjs';
-import { getDailyUsage, dateKey, HARD_MAX_DAILY_GREETS } from '../core/safety.mjs';
+import { getDailyUsage, dateKey, randomApplyDelayMs } from '../core/safety.mjs';
 import { loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { loadResume } from '../core/resume.mjs';
 import { contactRecruiterKey } from '../core/tracker.mjs';
@@ -68,7 +68,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
   connect = connectBrowser, contact = contactJob, generate, random = Math.random }) {
   let plan, run, working = false, nextAt = 0;
   const expired = task => now() >= task.until || dateKey(now()) !== task.day;
-  const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的每日额度文件'); } });
+  const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的沟通统计文件'); } });
   const version = settings => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '' });
   const identity = async port => {
     try { return await getIdentity(env, port); } catch { return null; }
@@ -86,7 +86,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
   async function preview({ source, ids, prefs, limit }) {
     idle();
     plan = null;
-    check(Number.isInteger(limit) && limit >= 1 && limit <= HARD_MAX_DAILY_GREETS, '本次上限应为 1～50 个岗位');
+    check(limit === undefined || (Number.isSafeInteger(limit) && limit >= 1), '本次投递上限应为正整数');
     const batch = workspace.applicationBatch(source, ids, prefs);
     const settings = loadGreetingSettings(env);
     const usage = quota();
@@ -132,7 +132,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       check(batch.meta.kind !== 'demo' && batch.meta.time === agreed.timestamp &&
         settingsVersion(batch.jobs) === settingsVersion(agreed.entries.map(e => e.job)), '岗位批次已变化，请重新预览');
       check(!expired(agreed) && version(loadGreetingSettings(env)) === agreed.version, '预览已过期或设置已变化，请重新预览');
-      check(quota().remainingGreets >= agreed.entries.length, '今日额度已变化，请重新预览');
+      quota();
       run = { ...agreed, id:randomUUID(), ticket:randomUUID(), state:'running', reason:'', until:now() + 30 * minute };
     } finally { working = false; }
     return status({ runId:run.id });
@@ -211,7 +211,9 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     } finally {
       try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
       working = false;
-      nextAt = now() + 8000 + Math.floor(random() * 7001);
+      nextAt = now() + randomApplyDelayMs(random);
+      // Expire abandoned queues, without interrupting a long active batch.
+      if (run.state === 'running' && !expired(run)) run.until = now() + 30 * minute;
     }
     if (isActive(run) && run.entries.every(e => e.status !== 'waiting')) run.state = 'done';
     return status({ runId });

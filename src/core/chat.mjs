@@ -282,7 +282,7 @@ export async function readThread({
  * - Always inspects latest HR message with `classifyMessage()` first.
  * - Blocks sending if `needsHuman === true` unless `confirmHandoff === true`.
  * - Defaults to dry-run preview unless `confirm === true`.
- * - Enforces daily reply quota in `safety.json` and logs every sent reply to `reply-log.jsonl`.
+ * - Serializes browser actions and logs every sent reply to `reply-log.jsonl`.
  */
 export async function sendChatReply(options = {}) {
   if (options.confirm !== true) return sendReply({ ...options, confirm: false });
@@ -311,15 +311,7 @@ async function sendReply({
   if (!message) throw new Error('回复内容 text 不能为空');
 
   const tsNow = typeof now === 'function' ? now() : now;
-  const usage = getDailyUsage(env, tsNow);
-  if (usage.remainingReplies <= 0) {
-    return {
-      sent: false,
-      blockedByQuota: true,
-      quota: usage,
-      message: `已达到每日回复上限（${usage.maxDailyReplies}），已停止发送`,
-    };
-  }
+  const usage = getDailyUsage(env, tsNow, { warn: message => { throw new Error(message); } });
 
   const thread = await readThreadImpl({ cdp, bossName, company, index });
   if (thread.triage?.needsHuman && !confirmHandoff) {

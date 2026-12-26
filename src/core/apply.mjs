@@ -5,7 +5,7 @@
  * - Visible primary button: `a.btn.btn-startchat` (with `data-isfriend`, `data-url`)
  * - Already greeted signal: `data-isfriend === 'true' || '1'` or label includes `继续沟通`
  * - Enforces: dry-run preview by default, score threshold, tracker dedup,
- *   daily cap (`safety.json`), 8–15s randomized delay, and immediate circuit-breaker.
+ *   randomized delay between applications, and immediate platform circuit-breaker.
  */
 import { sleep } from './cdp.mjs';
 import { withApplyLock } from './apply-lock.mjs';
@@ -17,9 +17,7 @@ import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact
 import { buildDetailUrl } from './contact-page.mjs';
 import { chooseGreeting, loadGreetingSettings, settingsVersion } from './greetings.mjs';
 export { buildDetailUrl, defaultInspectDetail, sameJob, INSPECT_STARTCHAT_EXPR } from './contact-page.mjs';
-import { getDailyUsage, recordGreetUsage } from './safety.mjs';
-
-const sleepRandom = ([min, max] = [8000, 15000]) => sleep(min + Math.floor(Math.random() * (max - min)));
+import { getDailyUsage, recordGreetUsage, randomApplyDelayMs } from './safety.mjs';
 
 function normalizeThreshold(scores, minScore) {
   if (!scores.length) return minScore;
@@ -31,7 +29,7 @@ function normalizeThreshold(scores, minScore) {
 
 /**
  * Pure + local-state dry-run planner: decides which jobs are eligible to greet,
- * deduplicates against tracker.json, enforces minScore and remaining daily quota.
+ * deduplicates against tracker.json, enforces minScore and any explicit per-run limit.
  */
 export function planApply(options) {
   return planBatch(options, false);
@@ -50,7 +48,7 @@ function planBatch({
   matching,
   prefs,
   minScore = null,
-  limit = 10,
+  limit,
   env = process.env,
   now = Date.now(),
 } = {}, preselected) {
@@ -139,8 +137,8 @@ function planBatch({
   }
 
   if (!policy && !preselected) candidates.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
-  const requestedLimit = Math.max(1, Math.floor(Number(limit || 10)));
-  const maxAllowed = Math.min(requestedLimit, usage.remainingGreets);
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Error('本次投递上限应为正整数');
+  const maxAllowed = limit ?? candidates.length;
   const selected = candidates.slice(0, maxAllowed);
   const deferred = candidates.slice(maxAllowed);
 
@@ -149,9 +147,7 @@ function planBatch({
       id: item.id,
       title: item.title,
       company: item.company,
-      reason: usage.remainingGreets === 0 ? '今日打招呼配额已用完' :
-        preselected ? (usage.remainingGreets < requestedLimit ? '超出今日剩余额度' : '超出本次投递上限') :
-          `超出本次上限（limit=${maxAllowed}）`,
+      reason: preselected ? '超出本次投递上限' : `超出本次上限（limit=${maxAllowed}）`,
     });
   }
 
@@ -173,7 +169,7 @@ export function executeApply(options) {
 
 async function executeApproved({
   cdp, port, candidates = [], jobs = [], env = process.env, now = () => Date.now(),
-  delay = sleepRandom, onProgress = () => {}, contact = contactJob, getIdentity = sessionIdentity, generate,
+  delay = sleep, onProgress = () => {}, contact = contactJob, getIdentity = sessionIdentity, generate,
   verifyScope = () => {},
 } = {}) {
   const results = [], warnings = [];
@@ -202,10 +198,10 @@ async function executeApproved({
         results.push({ id, status: 'skipped', reason: '已沟通或待核实' });
         continue;
       }
-      if (greetedCount > 0) await delay();
+      if (greetedCount > 0) await delay(randomApplyDelayMs());
       const verify = () => {
         verifySettings();
-        if (getDailyUsage(env, time(), { warn }).remainingGreets <= 0) throw new Error('已达到每日打招呼上限');
+        getDailyUsage(env, time(), { warn });
       };
       verify();
       const { status: outcome, greeting: draft } = await contactWithGreeting(contact, job, {

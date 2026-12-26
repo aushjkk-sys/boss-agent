@@ -78,16 +78,19 @@ test('明确限制仍生效，历史经验与要求年限上限独立，列表�
   }
 });
 
-test('去重、已投、忽略、待核实与每日配额独立于海投命中数', () => {
+test('今日计数不影响海投，去重、忽略、待核实与单次上限仍有效', () => {
   const {env} = fixture();
   const jobs = ['a','a','b','c','d','e','f'].map(id=>job(id));
   const evaluation = Object.fromEntries(jobs.map(j=>[j.id,yes]));
   for (const [id,status] of [['b','applied'],['c','ignored'],['d','pending'],['f','interview']]) markJobStatus([id], status, {env});
-  recordGreetUsage(29, env);
+  recordGreetUsage(97, env);
   const result = planApply({jobs, evaluation, env, matching});
   assert.equal(result.eligibleCount, 2);
-  assert.equal(result.deferredCount, 1);
-  assert.deepEqual(result.selected.map(j=>j.id), ['a']);
+  assert.equal(result.deferredCount, 0);
+  assert.deepEqual(result.selected.map(j=>j.id), ['a','e']);
+  const limited = planApply({ jobs, evaluation, env, matching, limit:1 });
+  assert.equal(limited.deferredCount, 1);
+  assert.deepEqual(limited.selected.map(j=>j.id), ['a']);
 });
 
 test('海投报告完整展示超过八条，CLI 与 MCP 预览一致，回测报告禁止真实执行', async () => {
@@ -103,16 +106,17 @@ test('海投报告完整展示超过八条，CLI 与 MCP 预览一致，回测�
   assert.equal(payload.counts.main,11);
   assert.equal(payload.counts.rest,1);
   assert.equal(payload.simulationOnly,true);
-  const args = {input:exp.jsonReport,limit:20};
+  const args = {input:exp.jsonReport};
   const plan = await mcp.boss_apply_plan(args,ctx);
   assert.equal(plan.eligibleCount,11);
+  assert.equal(plan.selectedCount,11);
   let out = '';
   const io = {env, stdout:s=>{out+=s;}};
-  await main(['apply','--input',exp.jsonReport,'--limit','20','--json'],io);
+  await main(['apply','--input',exp.jsonReport,'--json'],io);
   assert.deepEqual(JSON.parse(out).selected, plan.selected);
   await assert.rejects(main(['apply','--input',exp.jsonReport,'--mode','broad','--confirm'],io),/回测/);
   await assert.rejects(mcp.boss_apply_run({...args,matching,confirm:true},ctx),/回测/);
-  await assert.rejects(mcp.boss_auto_start({...args,matching,confirm:true},ctx),/回测/);
+  await assert.rejects(mcp.boss_auto_start({...args,limit:11,matching,confirm:true},ctx),/回测/);
   assert(!existsSync(join(dir,'safety.json')));
   assert(!existsSync(join(dir,'tracker.json')));
 });

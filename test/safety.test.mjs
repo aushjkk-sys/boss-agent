@@ -1,39 +1,42 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   classifyMessage,
   detectRiskState,
   getDailyUsage,
-  HARD_MAX_DAILY_GREETS,
+  randomApplyDelayMs,
   recordGreetUsage,
   recordReplyUsage,
   updateSafetyConfig,
 } from '../src/core/safety.mjs';
 
-test('每日安全配额统计、累加与硬顶限制生效', () => {
+test('忽略旧版每日上限，保留每日统计、随机投递间隔和评分设置', () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-safe-')) };
   const day = '2026-11-29T08:00:00.000Z';
 
   const init = getDailyUsage(env, day);
   assert.equal(init.greets, 0);
-  assert.equal(init.maxDailyGreets, 30);
-
-  updateSafetyConfig({ maxDailyGreets: 999, maxDailyReplies: 20, minScore: 4.0 }, env);
-  const capped = getDailyUsage(env, day);
-  assert.equal(capped.maxDailyGreets, HARD_MAX_DAILY_GREETS);
-  assert.equal(capped.maxDailyReplies, 20);
-  assert.equal(capped.minScore, 4.0);
-
-  const afterGreet = recordGreetUsage(3, env, day);
-  assert.equal(afterGreet.greets, 3);
-  assert.equal(afterGreet.remainingGreets, HARD_MAX_DAILY_GREETS - 3);
-
-  const afterReply = recordReplyUsage(2, env, day);
-  assert.equal(afterReply.replies, 2);
-  assert.equal(afterReply.remainingReplies, 18);
+  assert.deepEqual(init.applyIntervalSeconds, [8, 15]);
+  assert.equal(randomApplyDelayMs(() => 0), 8000);
+  assert.equal(randomApplyDelayMs(() => 0.5), 11500);
+  assert.equal(randomApplyDelayMs(() => 1 - Number.EPSILON), 15000);
+  const file = join(env.BOSS_JOB_HOME, 'safety.json');
+  writeFileSync(file, JSON.stringify({ maxDailyGreets: 30, maxDailyReplies: 40, greetDelayMs: [8000, 15000],
+    daily: { [init.day]: { greets: 79, replies: 99 } }, extra: 'keep' }));
+  const original = readFileSync(file, 'utf8');
+  assert.equal(getDailyUsage(env, day).greets, 79);
+  assert.equal(readFileSync(file, 'utf8'), original);
+  updateSafetyConfig({ minScore: 4.0 }, env);
+  recordGreetUsage(3, env, day);
+  const result = recordReplyUsage(2, env, day);
+  assert.deepEqual(result, { day: init.day, greets: 82, replies: 101, applyIntervalSeconds: [8, 15], minScore: 4 });
+  assert.equal(getDailyUsage(env, '2026-12-01').greets, 0);
+  const saved = JSON.parse(readFileSync(file));
+  assert.equal(saved.extra, 'keep');
+  assert.doesNotMatch(JSON.stringify(saved), /maxDaily|greetDelayMs|replyDelayMs/);
 });
 
 test('detectRiskState 准确识别验证码、当日上限与登录失效', () => {

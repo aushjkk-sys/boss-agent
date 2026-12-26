@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { recordSeen, markJobStatus, loadTracker } from '../src/core/tracker.mjs';
 import { saveGreetingSettings } from '../src/core/greetings.mjs';
-import { getDailyUsage, updateSafetyConfig } from '../src/core/safety.mjs';
+import { getDailyUsage, recordGreetUsage } from '../src/core/safety.mjs';
 import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
@@ -61,7 +61,7 @@ test('Web 海投按所选顺序预览，跳过失效、已投和同一招聘者�
 
 test('不接受外部岗位、错误上限和重复 ID，未登录或回测清单没有执行凭据', async t => {
   const f = fixture(t);
-  for (const patch of [{ ids:[] },{ ids:['a','a'] },{ ids:['other'] },{ source:'../x' },{ limit:0 },{ limit:51 },{ limit:1.2 }]) {
+  for (const patch of [{ ids:[] },{ ids:['a','a'] },{ ids:['other'] },{ source:'../x' },{ limit:0 },{ limit:Number.MAX_SAFE_INTEGER+1 },{ limit:1.2 }]) {
     await assert.rejects(f.preview(patch));
   }
   f.actor.id = null;
@@ -115,11 +115,25 @@ test('预览、确认和每岗凭据只用一次，暂停恢复不重放，手�
   assert.equal(getDailyUsage(f.env,f.deps.now()).greets,2);
 });
 
-test('本次上限和今日额度共同生效，组合按顺序预览和执行，只计一次', async t => {
+test('Web 每岗独立取随机间隔，最长等待 15 秒，提前 1 毫秒不会处理下一岗', async t => {
+  const samples = [1 - Number.EPSILON, 0.5, 0];
+  const f = fixture(t, { options:{ random:() => samples.shift() } });
+  const first = await f.app.next(await f.start());
+  assert.equal(first.delayMs,15000);
+  f.tick(14999);
+  assert.equal((await f.app.next(first)).delayMs,1);
+  assert.equal(f.sent.length,1);
+  f.tick(1);
+  const second = await f.app.next(first);
+  assert.equal(second.delayMs,11500);
+  assert.equal(f.sent.length,2);
+});
+
+test('仅用户指定的本次数量生效，组合按顺序预览和执行，只计一次', async t => {
   const f = fixture(t);
-  updateSafetyConfig({ maxDailyGreets:1 },f.env);
+  recordGreetUsage(88,f.env,f.deps.now());
   saveGreetingSettings(sequence,f.env);
-  const p = await f.preview();
+  const p = await f.preview({ limit:1 });
   assert.equal(p.selected.length,1);
   assert.equal(p.skipped.length,3);
   assert.equal(p.selected[0].intervalSeconds,5);
@@ -127,8 +141,37 @@ test('本次上限和今日额度共同生效，组合按顺序预览和执行�
   assert.equal(r.state,'done');
   assert.deepEqual(f.sent[0].sequence.messages,p.selected[0].messages);
   assert.equal(r.entries[0].confirmed,2);
-  assert.equal(r.quota.greets,1);
-  assert.equal((await f.preview()).token,null);
+  assert.equal(r.quota.greets,89);
+  assert.deepEqual((await f.preview()).selected.map(e=>e.id),['b','c','d']);
+});
+
+test('默认投完整批，已有 100 次记录仍可超过第 50 岗，连续处理超过半小时不因空闲超时中断', async t => {
+  const data = Array.from({ length:63 }, (_,i) => ({ ...jobs[0],id:'job-'+i,bossId:'boss-'+i }));
+  const f = fixture(t,{ data });
+  const ids = data.map(j=>j.id);
+  recordGreetUsage(100,f.env,f.deps.now());
+  const partial = await f.preview({ ids,limit:51 });
+  assert.equal(partial.selected.length,51);
+  assert.equal(partial.skipped.length,12);
+  const plan = await f.preview({ ids,limit:undefined });
+  assert.equal(plan.selected.length,63);
+  assert.equal(plan.skipped.length,0);
+  let state = await f.app.start({ token:plan.token,confirm:true });
+  for (let i=0; i<ids.length; i++) {
+    if (i) {
+      f.tick(7999);
+      const early = await f.app.next(state);
+      assert.equal(early.delayMs,1);
+      assert.equal(f.sent.length,i);
+      f.tick(i===1 || i===2 ? 16*60000 : 1);
+    }
+    state = await f.app.next(state);
+    assert.equal(f.sent.length,i+1);
+  }
+  assert.equal(state.state,'done');
+  assert.deepEqual(f.sent.map(s=>s.id),ids);
+  assert.equal(state.quota.greets,163);
+  assert.equal((await f.preview({ ids,limit:undefined })).selected.length,0);
 });
 
 test('BOSS 限额提示中止整批，点击前不计入统计，点击后待核实且不会对后续岗位发送', async t => {
@@ -175,7 +218,7 @@ test('账号、预览有效期、名单和招呼设置变化均阻止启动，�
   assert.equal(f.app.status(start).state,'stopped');
 });
 
-test('停止时尚未点击不会扣额度，已点击回执未明会留下待核实记录', async t => {
+test('停止时尚未点击不计入统计，已点击回执未明会留下待核实记录', async t => {
   for (const clicked of [false,true]) {
     let release, ready;
     const wait = new Promise(r=>{ release=r; });

@@ -30,9 +30,9 @@
     </nav>
     <div class="side-bottom">
       <div class="quota">
-        <div><i data-icon="bolt" data-size="16"></i>今日沟通额度</div>
-        <p><strong id="used">–</strong> / <span id="limit">–</span> 次</p>
-        <progress id="usage" value="0" max="30" aria-label="今日沟通用量"></progress>
+        <div><i data-icon="bolt" data-size="16"></i>今日投递尝试</div>
+        <p><strong id="used">–</strong> 次</p>
+        <span>投递间隔 <span id="sendInterval">8～15</span> 秒</span>
         <svg class="lines" viewBox="0 0 170 100" fill="none" aria-hidden="true">
           <g stroke="currentColor" stroke-width=".75">
             <path d="M23 106C77 88 78 46 123 47S157 21 181 6"/>
@@ -224,7 +224,6 @@
                 <p id="followModeHint"></p>
                 <div class="fu-limits">
                   <label>最短发送间隔<span><input type="number" id="followInterval" required min="3" max="60" step="1" aria-label="最短发送间隔">秒</span></label>
-                  <label>每日消息上限<span><input type="number" id="followLimit" required min="1" max="80" step="1" aria-label="每日消息上限">条</span></label>
                 </div>
               </fieldset>
               <div class="fu-between fu-quota"><span id="followQuota"></span><span id="followEstimate"></span></div>

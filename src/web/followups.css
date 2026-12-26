@@ -69,12 +69,13 @@
 .fu-tools button:hover { background:var(--mint) }
 #followAdd { margin-top:10px }
 #followModeHint,.fu-security p,.fu-note { margin-top:9px; line-height:1.7 }
-.fu-limits { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px }
-.fu-limits span { display:flex; align-items:center; gap:6px; padding:8px 12px; border:1px solid #dbe2e8; border-radius:8px; margin-top:6px }
+.fu-limits { margin-top:16px }
+.fu-limits label { display:flex; align-items:center; justify-content:space-between; gap:14px }
+.fu-limits span { display:flex; align-items:center; gap:6px; width:100px; padding:8px 12px; border:1px solid #dbe2e8; border-radius:8px }
 .fu-limits input { width:100%; color:var(--ink) }
 #followups input:invalid { color:#ad4326 }
 .fu-quota { border-top:1px solid var(--line); padding-top:15px; margin:0 0 12px }
-.fu-quota .warning,.fu-skip,#followRunReason:not(:empty) { color:#a65224 }
+.fu-skip,#followRunReason:not(:empty) { color:#a65224 }
 #followPreview { width:100%; height:42px }
 .fu-note { font-size:12px; text-align:center }
 .fu-security h3 { font-size:15px }

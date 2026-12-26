@@ -235,7 +235,7 @@ async function verifyChat(tab, expected, parts) {
   skip('会话记录已变化、文案已发过或无法核实原消息');
 }
 
-// The caller owns the quota and permanent attempt marker. Reservation happens
+// The caller owns the counts and permanent attempt marker. Reservation happens
 // immediately before the only operation capable of clicking Send.
 export function deliverFollowup({ env, identity, expected, parts, text, reserve, neverRepliedOnly = false }) {
   return usingProfile(env, async ({ cdp, port, identity: current, verify }) => {

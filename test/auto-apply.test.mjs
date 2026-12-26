@@ -56,6 +56,17 @@ test('自动任务默认预演，字符串确认或后续 confirm 不能升级�
   assert.deepEqual(loadTracker(f.env).jobs, {});
 });
 
+test('逐岗模式支持超过 50 岗的清单，不受历史投递次数限制', async () => {
+  const f = fixture(Array.from({ length: 55 }, (_, i) => posting('job-' + i)));
+  recordGreetUsage(100, f.env, f.now());
+  let state = await f.start({ limit: 55, confirm: false });
+  while (!state.done) state = await f.step(state);
+  assert.equal(state.used, 55);
+  assert.equal(state.results.filter(item => item.status === 'would_contact').length, 55);
+  assert.equal(getDailyUsage(f.env, f.now()).greets, 100);
+  assert.deepEqual(f.calls, []);
+});
+
 test('逐岗组合预演与执行使用同一顺序，忽略额外 AI 文案并按岗位计数', async () => {
   const received = [];
   const f = fixture([posting('a')], { contact: async (_, opts) => {
@@ -144,13 +155,13 @@ test('只提供匹配所需字段，隐藏页面令牌、招聘者姓名和历�
   assert.deepEqual(s.next, posting('a'));
 });
 
-test('偏好与额度配置结构损坏时拒绝启动', async () => {
+test('偏好与统计配置结构损坏时拒绝启动', async () => {
   for (const prefs of [{ avoid: '外包' }, { cities: [null] }, { salary: { floor: 'xxx' } }]) {
     const f = fixture();
     savePrefs(prefs, f.env);
     await assert.rejects(f.start(), /偏好/);
   }
-  for (const invalid of [null, { daily: [] }, { maxDailyGreets: 0 }, { daily: { '2026-10-01': { greets: -1 } } }]) {
+  for (const invalid of [null, { daily: [] }, { daily: 0 }, { daily: { '2026-10-01': { greets: -1 } } }]) {
     const f = fixture();
     writeFileSync(join(f.home, 'safety.json'), JSON.stringify(invalid));
     await assert.rejects(f.start(), /安全配置|计数/);
@@ -191,7 +202,7 @@ test('锁定清单快照，错误会话、伪造 ID、重复决定和手动停�
 
 test('缺少必要授权参数、无效 ID 或无简历时拒绝真实任务', async () => {
   const f = fixture();
-  for (const limit of [undefined, null, -1, 0, 1.2, '2', 51]) await assert.rejects(f.start({ limit }), /上限/);
+  for (const limit of [undefined, null, -1, 0, 1.2, '2', Number.MAX_SAFE_INTEGER + 1]) await assert.rejects(f.start({ limit }), /上限/);
   for (const minScore of [null, undefined, 0, 6, '4', Number.NaN]) await assert.rejects(f.start({ minScore }), /最低分/);
   saveResume('', f.env);
   await assert.rejects(f.start(), /简历/);
@@ -201,7 +212,7 @@ test('缺少必要授权参数、无效 ID 或无简历时拒绝真实任务', a
   await assert.rejects(fixture(undefined, { getIdentity: async () => null }).start(), /登录/);
 });
 
-test('岗位硬筛、跟踪状态、无 JD、缺薪资、日配额与本地最低分均独立生效', async () => {
+test('无每日上限时仍检查岗位条件、跟踪状态、JD、薪资与本地最低分', async () => {
   const f = fixture([{ ...posting('external'), jd: '外包' }, { ...posting('blank'), jd: '' },
     { ...posting('unknown'), salary: '面议' }, posting('before'), posting('ignored'), posting('pending'),
     posting('low'), posting('ok'), posting('x')]);
@@ -209,24 +220,26 @@ test('岗位硬筛、跟踪状态、无 JD、缺薪资、日配额与本地最�
   for (const [id, status] of [['before','applied'], ['ignored','ignored'], ['pending','pending']]) {
     markJobStatus([id], status, { env: f.env });
   }
-  updateSafetyConfig({ minScore: 4.5, maxDailyGreets: 2 }, f.env);
-  recordGreetUsage(1, f.env, f.now());
+  updateSafetyConfig({ minScore: 4.5 }, f.env);
+  recordGreetUsage(93, f.env, f.now());
   const s = await f.start();
   assert.equal(s.next.id, 'low');
-  assert.equal(s.limit, 1);
+  assert.equal(s.limit, 2);
   assert.equal(s.minScore, 4.5);
   const good = await f.step(s);
   assert.equal(good.next.id, 'ok');
-  const done = await f.step(good, { score: 4.5 });
+  const more = await f.step(good, { score: 4.5 });
+  assert.equal(more.next.id, 'x');
+  const done = await f.step(more, { score: 4.5 });
   assert.equal(done.done, true);
-  assert.deepEqual(f.calls, ['ok']);
-  assert.equal(getDailyUsage(f.env, f.now()).remainingGreets, 0);
+  assert.deepEqual(f.calls, ['ok','x']);
+  assert.equal(getDailyUsage(f.env, f.now()).greets, 95);
 });
 
-test('过期、配置变化、日额度耗尽和并发标记会即时阻止执行', async () => {
+test('过期、配置变化和并发标记会即时阻止执行', async () => {
   for (const change of [
     f => f.tick(30 * 60 * 1000), f => savePrefs({ cities: ['上海'] }, f.env),
-    f => saveResume('变更后的简历', f.env), f => recordGreetUsage(30, f.env, f.now()),
+    f => saveResume('变更后的简历', f.env),
     f => markJobStatus(['a'], 'ignored', { env: f.env }),
     f => writeFileSync(join(f.home, 'safety.json'), '{'),
     f => writeFileSync(join(f.home, 'tracker.json'), '{}'),

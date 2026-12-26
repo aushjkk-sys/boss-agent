@@ -166,14 +166,14 @@ export const TOOLS = [
         matching: matchingSchema,
         evaluation: { type: 'object', description: '可选：评分与定制开场白映射 { [jobId]: { score, greeting } }' },
         minScore: { type: 'number', description: '最低投递分（默认读取 safety.json，通常 3.5）' },
-        limit: { type: 'number', description: '本次最多计划数量，默认 10' },
+        limit: { type: 'integer', minimum: 1, description: '本次最多计划数量，省略时选择全部符合条件的岗位' },
       },
       required: ['input'],
     },
   },
   {
     name: 'boss_apply_run',
-    description: '执行已确认的自动打招呼投递（必须传 confirm=true；内置每日上限、8–15s 随机间隔、防重检测与风控熔断）',
+    description: '执行已确认的自动打招呼投递（必须传 confirm=true；每岗随机间隔 8～15 秒，跳过重复项，遇平台限制停止）',
     inputSchema: {
       type: 'object',
       properties: {
@@ -182,7 +182,7 @@ export const TOOLS = [
         ids: { type: 'array', items: { type: 'string' }, description: '可选：限定只投这些已确认的 jobId' },
         greetings: { type: 'object', description: '可选：{ [jobId]: "定制开场白" }' },
         minScore: { type: 'number', description: '最低投递分阈值' },
-        limit: { type: 'number', description: '本次最多投递数量，默认 10' },
+        limit: { type: 'integer', minimum: 1, description: '本次最多投递数量，省略时选择全部符合条件的岗位' },
         confirm: { type: 'boolean', description: '安全确认开关：必须为 true 才会真正点击立即沟通，否则只返回预演计划' },
       },
       required: ['input'],
@@ -197,7 +197,7 @@ export const TOOLS = [
         input: { type: 'string', description: '含完整 JD 的本地 details.json、filtered.json 或 report.json' },
         matching: matchingSchema,
         minScore: { type: 'number', minimum: 1, maximum: 5 },
-        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        limit: { type: 'integer', minimum: 1 },
         confirm: { type: 'boolean', default: false },
       },
       required: ['input', 'limit'],
@@ -661,7 +661,7 @@ const MCP_TOOL_HANDLERS = {
       jobs,
       evaluation: args.evaluation || fileEval,
       minScore: args.minScore ?? null,
-      limit: args.limit ?? 10,
+      limit: args.limit,
       env,
     });
   },
@@ -679,7 +679,7 @@ const MCP_TOOL_HANDLERS = {
       evaluation: args.evaluation || fileEval,
       greetings: args.greetings || {},
       minScore: args.minScore ?? null,
-      limit: args.limit ?? 10,
+      limit: args.limit,
       env,
     });
     if (args.confirm !== true) {

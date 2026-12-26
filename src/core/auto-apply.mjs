@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
-import { withApplyLock } from './apply.mjs';
+import { withApplyLock } from './apply-lock.mjs';
 import { sleep } from './cdp.mjs';
 import { applyFilters, parseActiveDays, requirementMonths, salaryMinFrom } from './filter.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { planMatching, broadDecision, filterPrefs, matchingPolicy } from './matching.mjs';
 import { loadCandidateProfile } from './resume.mjs';
-import { dateKey, getDailyUsage, HARD_MAX_DAILY_GREETS, recordGreetUsage } from './safety.mjs';
+import { dateKey, getDailyUsage, randomApplyDelayMs, recordGreetUsage } from './safety.mjs';
 import { alreadyAttempted, loadTracker, markJobStatus, reserveContact } from './tracker.mjs';
 import { loadGreetingSettings, prepareGreeting } from './greetings.mjs';
 
@@ -106,7 +106,6 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     if (JSON.stringify(inputs(env)) !== run.context) fail('简历、问答、偏好或招呼语设置已改变');
     const quota = getDailyUsage(env, now(), { warn: fail });
     if (!run.matching && (!Number.isFinite(quota.minScore) || quota.minScore > run.minScore)) fail('本地最低分已变化或无效');
-    if (!Number.isInteger(quota.remainingGreets) || quota.remainingGreets <= 0) fail('当日额度不足');
     const job = run.jobs[run.index];
     const reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }), env);
     if (reason) fail(reason);
@@ -116,7 +115,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     if (busy || (run && now() < run.expires && dateKey(now()) === run.day)) fail('当前已有任务，请先停止上一轮');
     run = null;
     if (!text(input)) fail('请指定岗位详情文件');
-    if (!Number.isInteger(limit) || limit < 1 || limit > HARD_MAX_DAILY_GREETS) fail('请明确指定本次上限（1–50）');
+    if (!Number.isSafeInteger(limit) || limit < 1) fail('请明确指定本次上限（正整数）');
     const raw = JSON.parse(readFileSync(input, 'utf8'));
     const requested = planMatching(raw, matching, confirm === true);
     const context = inputs(env);
@@ -136,13 +135,12 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     if (!dryRun && !context.profile.hasResume) fail('自动沟通需要先导入本地简历');
     const quota = getDailyUsage(env, now(), { warn: fail });
     if (!policy && (!Number.isFinite(quota.minScore) || quota.minScore > 5)) fail('请检查本地五分制最低分');
-    if (!Number.isInteger(quota.remainingGreets) || quota.remainingGreets < 1) fail('当日额度不足');
     busy = true;
     try {
       const identity = dryRun ? null : await getIdentity(env);
       if (!dryRun && !identity) fail('请先在专用浏览器登录 BOSS');
       run = { id: randomUUID(), jobs, index: 0, used: 0, results: [], dryRun, identity, settings: context.settings,
-        limit: Math.min(limit, quota.remainingGreets), matching: policy,
+        limit, matching: policy,
         minScore: policy ? minScore ?? null : Math.max(minScore, quota.minScore),
         expires: now() + ttl, day: quota.day, prefs: filterPrefs(context.prefs, policy), context: JSON.stringify(context) };
       return advance();
@@ -179,7 +177,8 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
         run.used++;
       } else if (!reason) {
         entry.status = await withApplyLock(env, async () => {
-          if (nextAllowed > now()) await wait(nextAllowed - now());
+          const remaining = nextAllowed - now();
+          if (remaining > 0) await wait(remaining);
           verifyScope();
           const { status, greeting: draft } = await contactWithGreeting(contact, job, {
             env, identity: run.identity, settings: run.settings, draft: decision.greeting, generate,
@@ -189,12 +188,12 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
             },
             reserve: () => {
               verifyScope();
-              if (reserved || run.used >= run.limit) fail('本次授权额度不足');
+              if (reserved || run.used >= run.limit) fail('已达到本次授权上限');
               reserveContact(job, env, now(), run.settings.mode === 'sequence' ? run.settings.sequence.length : undefined);
               reserved = true;
               run.used++;
               recordGreetUsage(1, env, now(), { warn: fail });
-              nextAllowed = now() + 8000 + Math.floor(Math.random() * 7001);
+              nextAllowed = now() + randomApplyDelayMs();
             },
           });
           if (status !== (reserved ? 'contacted' : 'already_greeted')) {

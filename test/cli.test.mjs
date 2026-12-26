@@ -1,11 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dataDir, prefsFile } from '../src/core/paths.mjs';
 import { main, parseFlags, readJobs } from '../src/cli.mjs';
+import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
+
+test('logs 按任务和操作前缀只读查找，支持 JSON，拒绝文件路径',async t=>{
+  const home = mkdtempSync(join(tmpdir(),'boss-log-cli-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const env = {BOSS_JOB_HOME:home};
+  let result = '', error = '';
+  const io = {env,stdout:s=>{result+=s;},stderr:s=>{error+=s;}};
+  await assert.rejects(diagnosticScope(env,'task','apply',()=>{throw new Error('发送超时');},{taskId:'abc-123'}));
+  const before = readDiagnostics(env).records;
+  const prefix = before[0].trace.slice(0,8);
+  assert.equal(await main(['logs','--trace',prefix,'--errors','--run','abc-123','--json'],io),0);
+  assert.deepEqual(JSON.parse(result).records,[before[0]]);
+  assert.equal(await main(['logs','--trace','../outside'],io),1);
+  assert.equal(await main(['logs','--limit','251'],io),1);
+  assert.match(error,/编号/);
+  assert.deepEqual(readDiagnostics(env).records,before);
+});
 
 test('--version 打印 package.json 版本', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -134,9 +152,12 @@ test('market、resume 与 track 命令正常工作', async () => {
   assert.match(out3, /标记为 applied/);
 });
 
-test('detail 缺少参数时提示 --input 与 --limit 用法', async () => {
+test('detail 缺少参数时提示 --input 与 --limit 用法', async t => {
+  const home = mkdtempSync(join(tmpdir(),'boss-cli-usage-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
   let err = '';
   const code = await main(['detail'], {
+    env:{BOSS_JOB_HOME:home},
     stdout: () => {},
     stderr: (s) => { err += s; },
   });

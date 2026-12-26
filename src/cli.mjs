@@ -23,6 +23,7 @@ import { fetchInbox, readThread, sendChatReply } from './core/chat.mjs';
 import { exportReport } from './core/report.mjs';
 import { claudeMcpAddCommand, installSkill, mcpConfigSnippet } from './core/setup.mjs';
 import { startStdio } from './mcp.mjs';
+import { diagnosticScope, readDiagnostics, record } from './core/diagnostics.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
@@ -729,6 +730,28 @@ export const COMMANDS = {
       return 0;
     },
   },
+  logs: {
+    describe: '只读查看本机诊断日志，可选 --errors、--trace 编号、--run 编号、--limit 60、--json',
+    run: async (args, io) => {
+      const flags = parseFlags(args);
+      const limit = Number(flags.limit ?? 60);
+      if (flags.limit === true || !Number.isInteger(limit) || limit < 1 || limit > 250 ||
+          [flags.trace,flags.run].some(id => id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{1,64}$/.test(id)))) {
+        io.stderr('请检查操作或任务编号，条数应为 1 到 250\n');
+        return 1;
+      }
+      const data = readDiagnostics(io.env,{limit,trace:flags.trace,runId:flags.run,errorsOnly:!!flags.errors});
+      if (flags.json) io.stdout(JSON.stringify(data,null,2)+'\n');
+      else {
+        io.stdout('本机诊断目录  '+data.dir+'\n');
+        if (data.readError || data.writeError) io.stderr((data.readError || data.writeError)+'\n');
+        for (const row of data.records) io.stdout(JSON.stringify(row)+'\n');
+        if (!data.records.length && !data.readError) io.stdout('没有符合条件的记录。\n');
+        if (data.truncated) io.stdout('仅显示最近的匹配记录，可按操作编号筛选或直接查看日志文件。\n');
+      }
+      return data.readError || data.writeError ? 1 : 0;
+    },
+  },
   web: {
     describe: '启动本地 Web 管理台（仅本机，默认端口 3721）',
     run: async (args, io) => {
@@ -799,7 +822,13 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     out.stdout(helpText());
     return 1;
   }
-  return cmd.run(rest, out);
+  if (['logs','mcp'].includes(name)) return cmd.run(rest,out);
+  return diagnosticScope(out.env,'cli',name,async () => {
+    let lastError;
+    const code = await cmd.run(rest,{...out,stderr:s=>{lastError=String(s).trim();out.stderr(s);}});
+    if (code) record('exit','error',{exitCode:code,reason:lastError});
+    return code;
+  });
 }
 
 const direct = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;

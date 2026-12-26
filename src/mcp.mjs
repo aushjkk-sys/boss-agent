@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { diagnosticScope, identify, record } from './core/diagnostics.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findChrome, waitForDevtools } from './core/chrome.mjs';
@@ -794,7 +795,14 @@ export async function handleMessage(msg, ctx = {}) {
       const handler = MCP_TOOL_HANDLERS[name];
       if (!handler) return errorEnvelope(id, -32602, `未知工具：${name}`);
       try {
-        const result = await handler(msg.params?.arguments || {}, ctx);
+        const result = await diagnosticScope(envOf(ctx),'mcp',name,async () => {
+          const value = await handler(msg.params?.arguments || {},ctx);
+          if (value?.runId) identify({runId:value.runId});
+          if (value?.aborted || value?.abortReason || value?.blockedByHandoff) {
+            record('result',value.blockedByHandoff ? 'warn' : 'error',{reason:value.abortReason || value.reason || value.message});
+          }
+          return value;
+        });
         return envelope(id, { content: [{ type: 'text', text: JSON.stringify(result) }] });
       } catch (err) {
         return envelope(id, {

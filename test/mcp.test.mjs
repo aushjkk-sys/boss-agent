@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,10 +49,12 @@ test('未知方法返回 -32601', async () => {
   assert.equal(r.error.code, -32601);
 });
 
-test('tools/call 包装文本结果', async () => {
+test('tools/call 包装文本结果', async t => {
+  const home = mkdtempSync(join(tmpdir(),'boss-mcp-usage-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
   const r = await handleMessage(
     { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'boss_prefs_get', arguments: {} } },
-    { prefs: { load: () => ({ salary: { floor: 8000 } }) } },
+    { env:{BOSS_JOB_HOME:home}, prefs: { load: () => ({ salary: { floor: 8000 } }) } },
   );
   assert.equal(r.result.content[0].type, 'text');
   assert.match(r.result.content[0].text, /8000/);

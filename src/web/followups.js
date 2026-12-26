@@ -9,9 +9,11 @@ const outcomes = { waiting:'待发送', sending:'正在核对', sent:'发送成�
 export function createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError }) {
   const call = (name, data) => api('followups/' + name, data);
   let config, settings, list = [], filter = 'all', syncedAt = 0, focus = 0;
+  let historyChecked = false;
   let job, timer, nextAt = 0, busy = false, inFlight = false, controlling = false, visible = false;
   const chosen = new Set();
   const selected = () => list.filter(e => chosen.has(e.key));
+  const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
   const limit = () => Math.min(config.quota.maximum, settings.dailyLimit);
   const remaining = () => Math.max(0, limit() - config.quota.used);
   const count = () => chosen.size * (settings.mode === 'sequence' ? settings.templates.length : 1);
@@ -40,7 +42,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     return list.filter(e => {
       const { group, hint } = eligibility(e);
       const show = {
-        all:true, due:!hint, waiting:e.direction === 'outgoing' && !e.reason,
+        all:true, due:!hint, waiting:e.direction === 'outgoing' && !e.reason, never:neverReplied(e),
         incoming:e.direction === 'incoming', manual:group === 'manual',
       }[filter];
       return show && [e.bossName, e.company, e.title, e.bossTitle].join(' ').toLowerCase().includes(q);
@@ -65,7 +67,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   function renderList() {
     if (!config) return;
     for (const e of selected()) {
-      if (eligibility(e).hint) chosen.delete(e.key);
+      if (eligibility(e).hint || (filter === 'never' && !neverReplied(e))) chosen.delete(e.key);
     }
     const rows = filtered();
     const available = rows.filter(e => !eligibility(e).hint);
@@ -91,11 +93,15 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         esc(e.time ? formatTime(e.time) : '') + '">' +
         esc(group === 'waiting' ? hint : e.time ? formatTime(e.time) : '时间未知') + '</time></span></label>';
     }).join('') || '<div class="fu-empty">' + icon('followups',32) + '<strong>' +
-      (!syncedAt ? (busy ? '正在同步会话…' : '尚未同步会话') :
+      (!syncedAt ? (busy ? (filter === 'never' ? '正在核对聊天历史…' : '正在同步会话…') : '尚未同步会话') :
         list.length ? '没有符合筛选条件的会话' : '暂时没有会话') +
       '</strong><span>' + (!syncedAt ? '登录 BOSS 后同步最近的聊天。' : '可调整筛选条件或重新同步。') + '</span></div>';
     const hints = [];
-    if (filter === 'waiting') hints.push('最后一条消息由我发出，包含此前回复过的 HR。');
+    if (filter === 'never') {
+      hints.push('仅显示 HR 从未回复的会话。职位卡片和平台 PK 提示不算回复。');
+      const unknown = list.filter(e => e.direction === 'outgoing' && !e.reason && e.replyHistory !== 'replied' && !neverReplied(e));
+      if (unknown.length) hints.push(unknown.length + ' 位历史不完整，已排除。');
+    } else if (filter === 'waiting') hints.push('最后一条消息由我发出，包含此前回复过的 HR。');
     if (rows.length && !available.length && rows.some(e => eligibility(e).group === 'waiting')) {
       hints.push('尚未达到等待时长，设为 0 小时可取消等待。');
     }
@@ -136,16 +142,19 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   async function sync() {
     if (busy || job) return;
+    const checkHistory = filter === 'never';
     busy = true;
+    historyChecked = false;
     chosen.clear();
     list = [];
     syncedAt = 0;
-    $('followSyncTime').textContent = '正在同步…';
+    $('followSyncTime').textContent = checkHistory ? '正在核对聊天历史…' : '正在同步…';
     alertUser();
     renderList();
     try {
-      const data = await call('sync');
+      const data = await call('sync', { checkHistory });
       list = data.items;
+      historyChecked = checkHistory;
       config.quota = data.quota;
       syncedAt = data.now;
     } finally {
@@ -162,10 +171,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     alertUser();
     try {
       const data = await call('preview', { keys:selected().map(e => e.key), settings,
-        includeReplies:$('followReplies').checked, generateAI:settings.mode === 'ai' });
+        neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:settings.mode === 'ai' });
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
-      const body = '<div class="fu-review"><strong>' +
+      const body = '<div class="fu-review"><strong>' + (filter === 'never' ? '从未回复 · ' : '') +
         modes[settings.mode] + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认后会向以下真实会话发送消息。' : '本次没有可发送的消息。') + '</p></div>' +
@@ -328,6 +337,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     if (!button || busy || !config) return;
     filter = button.dataset.fuFilter;
     for (const b of $('followFilters').children) b.setAttribute('aria-pressed', String(b === button));
+    if (filter === 'never' && !historyChecked) {
+      if (chosen.size) toast('核对聊天历史后，请重新勾选跟进对象');
+      return sync();
+    }
     renderList();
   });
   listen($('followRows'),'change',e => {

@@ -68,7 +68,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/history': return { jobs: workspace.history() };
       case '/api/followups/config': return followups.config();
       case '/api/followups/save': return followups.save(data);
-      case '/api/followups/sync': return followups.sync();
+      case '/api/followups/sync': return followups.sync(data);
       case '/api/followups/preview': return followups.preview(data);
       case '/api/followups/start': return followups.start(data);
       case '/api/followups/status': return followups.status(data);

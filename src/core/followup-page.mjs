@@ -3,6 +3,7 @@ import { CHAT_URL, INBOX_API_EXPR, normalizeInboxItem } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage } from './safety.mjs';
+import { inspectReplyHistory } from './reply-history.mjs';
 
 export class FollowupError extends Error {}
 export class FollowupSkip extends FollowupError {}
@@ -37,12 +38,15 @@ export function sameThread(a, b) {
     a.bossName === b.bossName && a.company === b.company && a.bossTitle === b.bossTitle;
 }
 
-export function expectLatest(items, expected) {
+export function expectLatest(items, expected, { neverRepliedOnly = false } = {}) {
   const hits = items.filter(it => it.bossId === expected.bossId || it.jobId === expected.jobId);
   const item = hits[0];
   if (hits.length !== 1 || !sameThread(item, expected) || item.reason || item.mid !== expected.mid ||
       item.direction !== expected.direction || item.time !== expected.time || item.lastMsg !== expected.lastMsg) {
     skip('会话已变化或对方已回复，未继续发送');
+  }
+  if (neverRepliedOnly && (item.direction !== 'outgoing' || item.replyHistory !== 'never')) {
+    skip('HR 曾回复或无法核实完整聊天记录，已跳过');
   }
   return item;
 }
@@ -54,11 +58,26 @@ async function checkPage(cdp) {
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
 }
 
-async function readList(cdp) {
+async function readList(cdp, historyFor = false) {
   await checkPage(cdp);
   const result = await evalJs(cdp, INBOX_API_EXPR, { timeoutMs: 10000 });
   if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
-  return result.list.slice(0, 50).map(conversation).filter(Boolean);
+  const items = [];
+  for (const raw of result.list.slice(0, 50)) {
+    const item = conversation(raw);
+    if (!item) continue;
+    if (item.direction === 'incoming') item.replyHistory = 'replied';
+    else if ((historyFor === true || historyFor === item.bossId) && item.direction === 'outgoing' && !item.reason) {
+      const { bossId, jobId, uid, mid, time } = item;
+      const target = { bossId, jobId, uid, mid, time, self:raw.lastMessageInfo.fromId,
+        source:raw.friendSource, securityId:raw.securityId };
+      const query = '(' + inspectReplyHistory.toString() + ')(' + JSON.stringify(target) + ')';
+      item.replyHistory = await evalJs(cdp, query, { timeoutMs:10000 });
+      if (item.replyHistory === 'blocked') stop('BOSS 暂时无法读取聊天历史，已停止核对，请检查登录状态或页面提示');
+    }
+    items.push(item);
+  }
+  return items;
 }
 
 async function usingProfile(env, task) {
@@ -78,9 +97,9 @@ async function usingProfile(env, task) {
   } finally { cdp.close(); }
 }
 
-export function readFollowupInbox(env) {
+export function readFollowupInbox(env, { checkHistory = false } = {}) {
   return usingProfile(env, async ({ cdp, identity, verify }) => {
-    const items = await readList(cdp);
+    const items = await readList(cdp, checkHistory === true);
     await verify();
     return { identity, items };
   });
@@ -218,7 +237,7 @@ async function verifyChat(tab, expected, parts) {
 
 // The caller owns the quota and permanent attempt marker. Reservation happens
 // immediately before the only operation capable of clicking Send.
-export function deliverFollowup({ env, identity, expected, parts, text, reserve }) {
+export function deliverFollowup({ env, identity, expected, parts, text, reserve, neverRepliedOnly = false }) {
   return usingProfile(env, async ({ cdp, port, identity: current, verify }) => {
     if (identity !== current) stop('登录账号已变化，请重新同步会话');
     expectLatest(await readList(cdp), expected);
@@ -246,7 +265,7 @@ export function deliverFollowup({ env, identity, expected, parts, text, reserve 
         if (state !== 'disabled') break;
       }
       if (!enabled) skip('会话变化或按钮不可用，未点击发送');
-      expectLatest(await readList(tab), expected);
+      expectLatest(await readList(tab, neverRepliedOnly && expected.bossId), expected, { neverRepliedOnly });
       await verify();
       reserve();
       clearDraft = null;

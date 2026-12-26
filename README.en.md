@@ -47,6 +47,8 @@ The run expires after 30 minutes, at local midnight, or when the MCP process exi
 
 Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Sync up to 50 recent conversations. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation with `DEEPSEEK_API_KEY` shares only the role, company and city with DeepSeek.
 
+The “未回复” tab shows conversations where you sent the most recent message. Choose “从未回复” to check whether the recruiter has ever replied. This refreshes the list, checks the two-way conversation flag and examines history across pages. It excludes unverified conversations and ignores platform-generated job and comparison cards. Each message in this selection requires a fresh check before sending.
+
 By default, follow up after 24 hours without a reply. Set the wait to zero to see recent conversations. Review the exact recipients and messages before confirming. The panel sends one message at a time, with pause and stop controls, a 10-second minimum gap by default and a 20-message default cap shared with the daily reply budget. Each send checks the account, thread, previous messages and any existing draft. An uncertain receipt stops the run without automatic retries. Only saving the plan changes the local defaults.
 
 ## Quick Start

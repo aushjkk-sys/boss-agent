@@ -314,3 +314,38 @@ test('管理台跟进只接受同步名单、当前预览和单次执行凭据�
   await api('followups/next', start, 400);
   assert.deepEqual(sent, ['想了解示例公司的岗位情况。']);
 });
+
+test('管理台按需核对从未回复，后端拒绝混入曾回复、历史未知和伪造状态的会话', async t => {
+  const calls = [];
+  const { api } = await setup(t, {}, { followupOptions:{
+    inbox:async (_, { checkHistory }) => {
+      calls.push(checkHistory);
+      return { identity:'account', items:['never','replied','unknown'].map((replyHistory,i) => ({
+        bossId:'boss'+i, jobId:'job'+i, uid:100+i, bossName:'HR'+i, company:'公司'+i, bossTitle:'招聘',
+        mid:String(20+i), lastMsg:'你好', direction:'outgoing', time:Date.now()-2*86400000, reason:'',
+        replyHistory:checkHistory ? replyHistory : undefined,
+      })) };
+    },
+    deliver:async ({ neverRepliedOnly, expected, text, reserve }) => {
+      calls.push(neverRepliedOnly);
+      reserve();
+      return { ...expected, mid:'next', lastMsg:text };
+    },
+  } });
+  const { settings } = await api('followups/config');
+  const options = { settings, neverRepliedOnly:true, includeReplies:true };
+  const unchecked = await api('followups/sync');
+  await api('followups/preview', { ...options, keys:[unchecked.items[0].key], replyHistory:'never' }, 400);
+  const { items } = await api('followups/sync', { checkHistory:true });
+  assert.deepEqual(items.map(e => e.replyHistory), ['never','replied','unknown']);
+  for (const other of items.slice(1)) {
+    await api('followups/preview', { ...options, keys:[items[0].key,other.key] }, 400);
+  }
+  const { token, count } = await api('followups/preview', { ...options, keys:[items[0].key] });
+  assert.equal(count, 1);
+  assert.deepEqual(calls, [false,true]);
+  const run = await api('followups/start', { token, confirm:true });
+  const done = await api('followups/next', { ...run, neverRepliedOnly:false });
+  assert.equal(done.state, 'done');
+  assert.deepEqual(calls, [false,true,true]);
+});

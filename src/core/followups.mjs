@@ -86,7 +86,7 @@ function quota(env, now, settings) {
 function publicItem(item) {
   const { key, bossName, company, bossTitle, title, city, time, direction, reason, followed } = item;
   return { key, bossName, company, bossTitle, title, city, time, direction, reason, followed,
-    lastMsg: item.lastMsg.slice(0, 300) };
+    replyHistory: item.replyHistory, lastMsg: item.lastMsg.slice(0, 300) };
 }
 function dueReason(item, settings, now, includeReplies) {
   if (item.reason) return item.reason;
@@ -141,12 +141,12 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     plan = null;
     return config();
   }
-  async function sync() {
+  async function sync({ checkHistory = false } = {}) {
     idle();
     working = true;
     plan = snapshot = null;
     try {
-      const { identity, items } = await inbox(env);
+      const { identity, items } = await inbox(env, { checkHistory:checkHistory === true });
       check(identity && Array.isArray(items), '请先登录 BOSS');
       const tracker = loadTracker(env, { warn: fail });
       const list = items.slice(0, 50).map(e => {
@@ -168,7 +168,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     } finally { working = false; }
   }
 
-  async function preview({ keys, settings: raw, includeReplies = false, generateAI = false }) {
+  async function preview({ keys, settings: raw, includeReplies = false, generateAI = false, neverRepliedOnly = false }) {
     idle();
     plan = null;
     check(snapshot && now() < snapshot.until, '会话列表已过期，请重新同步');
@@ -176,6 +176,9 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     check(Array.isArray(keys) && between(keys.length, 1, 50) && keys.length === new Set(keys).size, '请选择 1～50 个不同的会话');
     const selected = keys.map(key => snapshot.list.find(i => i.key === key));
     check(selected.every(Boolean), '会话选择已失效，请重新同步');
+    check(typeof neverRepliedOnly === 'boolean', '跟进筛选无效，请重新同步');
+    if (neverRepliedOnly) check(selected.every(e => e.direction === 'outgoing' && e.replyHistory === 'never'),
+      '名单包含曾回复或历史未核实的 HR，请重新筛选「从未回复」');
     if (settings.mode === 'ai') check(generateAI === true && env.DEEPSEEK_API_KEY?.trim(), '请配置 DeepSeek 密钥并主动生成预览');
     working = true;
     try {
@@ -191,7 +194,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           reason = duplicate(item, messages, history(env, item), previous);
         }
         if (!reason) count += messages.length;
-        entries.push({ item,
+        entries.push({ item, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
       }
       const token = count ? randomUUID() : null;
@@ -255,7 +258,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     try {
       await withApplyLock(env, async () => {
         verify();
-        const latest = await deliver({ env, identity: run.identity, expected,
+        const latest = await deliver({ env, identity: run.identity, expected, neverRepliedOnly:entry.neverRepliedOnly,
           parts: entry.messages.slice(entry.confirmed), text, reserve() {
             check(!reserved, '重复发送已拦截');
             const log = verify();

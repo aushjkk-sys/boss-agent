@@ -5,10 +5,11 @@ import { searchTaskPage } from '../../src/core/search.mjs';
 // Only the remote site and elapsed time are simulated. The Web task, search
 // parser, detail verification, observer, dialog actions and receipts are real
 // production code. No Chrome, credentials or network access to BOSS.
-export function noticeReplay({ previous = 0, finalPrompt = '', onStep = () => {} } = {}) {
+export function noticeReplay({ previous = 0, finalPrompt = '', duplicateCompanies = false, onStep = () => {} } = {}) {
   const clicks = [], actions = [], receipts = [], pages = [];
   let clock = new Date().setHours(8,0,0,0);
-  const row = n => ({encryptJobId:'job'+n,encryptBossId:'hr'+n,brandName:'回放公司'+n,
+  const row = n => ({encryptJobId:'job'+n,encryptBossId:'hr'+n,
+    brandName:'回放公司'+(duplicateCompanies && n%10===0 ? n-1 : n),
     jobName:'Agent 实习生 '+n,cityName:'杭州',bossName:'招聘者'+n,salaryDesc:'200-300元/天',jobValidStatus:1});
   const visible = {getBoundingClientRect:()=>({left:0,top:0,width:460,height:161}),closest:()=>null};
   function load(url) {

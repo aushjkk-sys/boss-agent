@@ -8,7 +8,7 @@ import { createTaskStore } from '../src/web/task-store.mjs';
 import { recordGreetUsage } from '../src/core/safety.mjs';
 import { noticeReplay } from './fixtures/notice-replay.mjs';
 
-async function runOnce(t, {limit=150, pending=0, ...options} = {}) {
+async function runOnce(t, {limit=150, pending=0, onePerCompany=false, ...options} = {}) {
   const home = mkdtempSync(join(tmpdir(),'boss-notice-replay-'));
   const env = {BOSS_JOB_HOME:home};
   const store = createTaskStore(env, Date.now);
@@ -35,13 +35,15 @@ async function runOnce(t, {limit=150, pending=0, ...options} = {}) {
     assert.equal(res.status,200,JSON.stringify(value));
     return value;
   }
-  const {token} = await post('preview',{name:'离线回放',mode:'platform',limit,keywordSource:'local',
+  const {token} = await post('preview',{name:'离线回放',mode:'platform',limit,onePerCompany,keywordSource:'local',
     prefs:{cities:['全国'],keywords:['agent实习'],directions:['agent'],jobTypes:['实习']}});
   const started = await post('start',{token,confirm:true});
   await finished;
   const {task,items,usage,activeId} = await post('list',{});
   assert.deepEqual(requests,['/api/tasks/preview','/api/tasks/start','/api/tasks/list']);
   assert.equal(items.length,1);
+  assert.equal(!!items[0].onePerCompany,onePerCompany);
+  assert.equal(Object.hasOwn(items[0],'companies'),false);
   assert.equal(started.id,task.id);
   assert.equal(activeId,null);
   assert.equal(task.counts.pending,pending,task.reason);
@@ -65,6 +67,17 @@ test('Web 一次启动连续确认 150 岗，真实 120 次提醒只点一次“
     assert.equal(usage.platform.remaining,30);
     assert.match(task.reason,/已达到/);
   });
+
+test('Web 单次启动跨页去重，同一公司多名招聘者只投一个，直到确认 150 家', {timeout:60000}, async t=>{
+  const {task,pages,receipts,actions,clicks} = await runOnce(t,{onePerCompany:true,duplicateCompanies:true});
+  assert.equal(task.state,'done',task.reason);
+  assert.equal(task.counts.sent,150);
+  assert.equal(task.counts.duplicates,16);
+  assert.equal(new Set(receipts.map(row=>row.brandName)).size,150);
+  assert.equal(clicks.at(-1),'job166');
+  assert.deepEqual(pages,[1,2,3,4,5,6]);
+  assert.deepEqual(actions,[{at:120,innerText:'好'}]);
+});
 
 test('其他设备已用掉部分沟通机会，单次启动只完成最后两岗就按平台信号停止', {timeout:15000}, async t=>{
   const {task,clicks,actions,usage} = await runOnce(t,{previous:148,finalPrompt:'这是今天最后一次沟通机会\n好'});

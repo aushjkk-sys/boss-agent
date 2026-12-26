@@ -253,6 +253,47 @@ function inlinePopup({ name = '示例招聘者', company = '示例科技', inbox
   return { send, clicks: () => clicks, context, editor, root, item, messages };
 }
 
+test('公司名不设字数门槛，首聊列表尚未同步时也能按核实过的品牌发送一次', async t => {
+  const key = contactRecruiterKey({ ...job, bossId:'boss-a' }, local(t));
+  for (const company of ['甲', '示例', '示例科技', '示例科技集团']) {
+    const row = { encryptBossId:'boss-a', encryptJobId:job.id, name:'示例招聘者',
+      brandName:company, chatStatus:0, unreadMsgCount:0 };
+    for (const inbox of [[], [row]]) {
+      const p = inlinePopup({ company, inbox });
+      p.item.verifiedBrand = company;
+      await p.send(key);
+      await assert.rejects(p.send(key));
+      assert.equal(p.clicks(), 1);
+    }
+  }
+  for (const legal of ['示例', '示例有限公司', '示例有限责任公司', '示例股份有限公司']) {
+    const p = inlinePopup({ company:'示例' });
+    p.item.company = legal;
+    await p.send(key);
+    assert.equal(p.clicks(), 1);
+  }
+});
+
+test('首聊拒绝身份冲突、重复会话、已有消息和未经核实的公司前缀', async t => {
+  const env = local(t);
+  const key = contactRecruiterKey({ ...job, bossId:'boss-a' }, env);
+  const row = { encryptBossId:'boss-a', encryptJobId:job.id, name:'示例招聘者',
+    brandName:'示例', chatStatus:0, unreadMsgCount:0 };
+  for (const inbox of [[row,row], [{ ...row, brandName:'不同' }], [{ ...row, name:'其他人' }],
+    [{ ...row, encryptBossId:'boss-b' }], [{ ...row, encryptJobId:'another' }], [{ ...row, lastMsg:'已发过' }],
+    [{ ...row, chatStatus:1 }], [{ ...row, unreadMsgCount:1 }]]) {
+    const p = inlinePopup({company:'示例',inbox});
+    p.item.verifiedBrand = '示例';
+    await assert.rejects(p.send(key));
+    assert.equal(p.clicks(), 0);
+  }
+  for (const company of ['', '示', '示例', '示例科']) {
+    const prefix = inlinePopup({ company });
+    await assert.rejects(prefix.send(key));
+    assert.equal(prefix.clicks(), 0);
+  }
+});
+
 test('真实首聊框按搜索记录核对招聘者，详细 JD 不需要携带原始招聘者 ID', async t => {
   const env = local(t);
   recordSeen([{ ...job, bossId: 'recruiter-a' }], env);

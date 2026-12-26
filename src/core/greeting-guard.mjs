@@ -95,8 +95,7 @@ function inComposer(jobId, text, phase, recipient, step) {
   const matchesRecipient = () => {
     const name = root.querySelector('.startchat-title .boss-info .name')?.innerText.trim();
     const company = root.querySelector('.startchat-title .boss-info .position')?.innerText.split('·')[0].trim();
-    return !!recipient?.identified && !!name && name === recipient.name && company?.length >= 3 &&
-      (recipient.company === company || recipient.company.startsWith(company) || recipient.brand === company);
+    return !!recipient?.identified && !!name && name === recipient.name && !!company && recipient.companies.includes(company);
   };
   const listing = () => root.querySelector('.startchat-content .message .message-list');
   if (inline && (!matchesRecipient() || !listing())) return 'unverified';
@@ -162,8 +161,16 @@ function inComposer(jobId, text, phase, recipient, step) {
   });
 }
 
+// CLI job details can lack a separate brand. Accept the legal name without its
+// corporate suffix in that case, but never treat an arbitrary prefix as a match.
+function companyNames(job) {
+  const legal = (job.company || '').trim();
+  const brand = (job.verifiedBrand || '').trim() || legal.replace(/(?:股份有限公司|有限责任公司|有限公司)$/u, '').trim();
+  return [legal, brand].filter(Boolean);
+}
+
 export function composerExpression(jobId, text, phase, job = {}, identified = !!job.bossId, step) {
-  const recipient = { name: job.bossName, company: job.company || '', brand: job.verifiedBrand, identified };
+  const recipient = { name: job.bossName, companies: companyNames(job), identified };
   return '(' + inComposer.toString() + ')(...' + JSON.stringify([jobId, text, phase, recipient, step]) + ')';
 }
 
@@ -174,8 +181,14 @@ export async function checkGreetingInbox(cdp, job, recipientKey, evaluate = eval
   if (recent?.code !== 0 || !Array.isArray(recent.list)) throw new GreetingError('无法核对最近沟通，未追加招呼');
   const matches = recent.list.map(normalizeInboxItem).filter(e => e &&
     (recruiterKey(e) === recipientKey || e.jobId === job.id));
+  // A new empty chat may not have appeared in the inbox yet.
+  if (matches.length > 1) throw new GreetingError('当前招聘者有其他会话，未追加招呼');
   if (previous && matches.length !== 1) throw new GreetingError('无法确认上一条消息对应的会话');
   for (const e of matches) {
+    if ((e.company && !companyNames(job).includes(e.company)) || (e.bossName && e.bossName !== job.bossName) ||
+        (e.chatStatus != null && e.chatStatus !== 0)) {
+      throw new GreetingError('当前招聘者或会话信息已变化，未追加招呼');
+    }
     if (recruiterKey(e) !== recipientKey || e.jobId !== job.id || !previous && (e.lastMsg || e.unreadCount)) {
       throw new GreetingError('当前招聘者已有消息或其他会话，未追加招呼');
     }

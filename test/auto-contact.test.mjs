@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { contactJob } from '../src/core/auto-contact.mjs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { contactJob, contactWithGreeting } from '../src/core/auto-contact.mjs';
 import { defaultInspectDetail } from '../src/core/apply.mjs';
 
 const job = { id: 'demo~A', title: 'Java 工程师', company: '示例企业', jd: '负责接口开发', city: '杭州', salary: '10-15K' };
@@ -44,14 +46,90 @@ function page(overrides = {}) {
     close: () => events.push('close'),
   };
   const options = {
-    env: {}, identity: 'test', getIdentity: async () => 'test',
+    env: { BOSS_JOB_HOME: join(tmpdir(), 'boss-contact-mock-' + process.pid) },
+    identity: 'test', getIdentity: async () => 'test',
     reserve: () => events.push('reserve'), connect: async () => ({ cdp, port: 1234 }),
     inspect: async () => reads++ ? after : initial, wait: async () => {},
     evaluate: async (_, expr) => runInNewContext(expr, context, { timeout: 1000 }),
     ...overrides.options,
   };
-  return { events, options, fields, run: () => contactJob(job, options) };
+  return { events, options, fields, context, run: () => contactJob(job, options) };
 }
+
+test('开启、未知和探测出错均在点击之前停止，默认模式不探测也不补发', async () => {
+  for (const probe of [async () => 'on', async () => 'unknown', async () => { throw Error('检测失败'); }]) {
+    const p = page({ options: { greeting: '您好，想了解这个岗位。', probe } });
+    await assert.rejects(p.run(), /已开启|无法确认|检测失败/);
+    assert.deepEqual(p.events, ['navigate', 'close']);
+  }
+  const platform = page({ options: { probe: async () => assert.fail('平台模式无需探测') } });
+  assert.equal(await platform.run(), 'contacted');
+  assert.deepEqual(platform.events, ['navigate', 'reserve', 'click', 'close']);
+});
+
+test('已有沟通跳过，关闭自动招呼后页面直接变为继续沟通也不会补发', async () => {
+  const greeting = '您好，想了解这个岗位。';
+  const p = page({ options: { greeting, probe: async () => 'off' } });
+  await assert.rejects(p.run(), /未追加招呼/);
+  assert.deepEqual(p.events, ['navigate', 'reserve', 'click', 'close']);
+  const old = page({ options: { greeting, inspect: async () => after, probe: async () => assert.fail() } });
+  assert.equal(await old.run(), 'already_greeted');
+  assert.deepEqual(old.events, ['navigate', 'close']);
+});
+
+test('已沟通或开关未关时不调用模型，生成期间重新打开自动招呼也不会点击', async () => {
+  const settings = { mode: 'ai', provider: 'deepseek', templates: ['备用开场白'] };
+  let generated = 0;
+  const generate = async () => { generated++; return '拟发送文案'; };
+  const run = p => contactWithGreeting(contactJob, job, { ...p.options, settings, generate });
+  const old = page({ options: { inspect: async () => after } });
+  assert.equal((await run(old)).status, 'already_greeted');
+  const blocked = page({ options: { probe: async () => 'on' } });
+  await assert.rejects(run(blocked), /已开启/);
+  assert.equal(generated, 0);
+  let probes = 0;
+  const changed = page({ options: { probe: async () => probes++ ? 'on' : 'off' } });
+  await assert.rejects(run(changed), /已开启/);
+  assert.equal(generated, 1);
+  assert.deepEqual(changed.events, ['navigate', 'close']);
+});
+
+test('模拟完整首次沟通，模板、AI 和生成失败回退均只操作一次空白框', async () => {
+  for (const [mode, output, source] of [['template', '', 'template'], ['ai', 'AI 文案', 'ai'], ['ai', '', 'fallback']]) {
+    let reads = 0;
+    const p = page({ options: { probe: async () => 'off', inspect: async () => reads++ >= 2 ? after : initial } });
+    const original = p.context.document.querySelectorAll;
+    const visible = { getBoundingClientRect: () => ({ width: 120, height: 60 }), closest: () => null };
+    const editor = { ...visible, value: '', focus() {}, dispatchEvent() {} };
+    const button = { ...visible, innerText: '发送', getAttribute: () => null, classList: { contains: () => false },
+      click() { p.events.push('send:' + editor.value); root.innerText = '发送成功'; } };
+    const root = { ...visible, classList: { contains: () => false }, isConnected: true, innerText: '打招呼', dataset: {}, matches: () => true,
+      contains: e => e === editor, querySelector: () => null, querySelectorAll: selector =>
+        selector.startsWith('textarea') ? [editor] : selector.startsWith('button') ? [button] : [] };
+    const primary = original('.btn-startchat')[0];
+    primary.closest = () => null;
+    p.context.Event = Event;
+    p.context.document.querySelectorAll = selector =>
+      selector.includes('dialog') && p.events.includes('click') ? [root] : original(selector);
+    const result = await contactWithGreeting(contactJob, job, { ...p.options, generate: async () => output,
+      settings: { mode, provider: 'deepseek', templates: ['备用文案'] } });
+    assert.equal(result.status, 'contacted');
+    assert.equal(result.greeting.source, source);
+    assert.deepEqual(p.events, ['navigate', 'reserve', 'click', 'send:' + (output || '备用文案'), 'close']);
+  }
+});
+
+test('存在旧弹框时不发起沟通，点击后没有明确空白招呼框时不尝试其他输入框', async () => {
+  const p = page();
+  const select = p.context.document.querySelectorAll;
+  p.context.document.querySelectorAll = selector => selector.includes('dialog') ?
+    [{ getBoundingClientRect: () => ({ width: 200, height: 200 }) }] : select(selector);
+  await assert.rejects(p.run(), /内容或按钮/);
+  assert.deepEqual(p.events, ['navigate', 'close']);
+  const missing = page({ options: { greeting: '你好', probe: async () => 'off', inspect: async () => initial } });
+  await assert.rejects(missing.run(), /空白招呼框/);
+  assert.deepEqual(missing.events, ['navigate', 'reserve', 'click', 'close']);
+});
 
 test('在模拟页面执行实际 JS，先核对、再预留、只点一次，看到继续沟通后才记成功', async () => {
   const p = page();

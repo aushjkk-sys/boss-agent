@@ -9,6 +9,7 @@ import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
 import { getDailyUsage, updateSafetyConfig, recordGreetUsage } from '../src/core/safety.mjs';
 import { savePrefs } from '../src/core/prefs.mjs';
 import { saveResume } from '../src/core/resume.mjs';
+import { saveGreetingSettings, GREETING_DEFAULTS } from '../src/core/greetings.mjs';
 import { handleMessage } from '../src/mcp.mjs';
 import { main } from '../src/cli.mjs';
 
@@ -53,6 +54,47 @@ test('自动任务默认预演，字符串确认或后续 confirm 不能升级�
   assert.deepEqual(readdirSync(f.home), files);
   assert.equal(getDailyUsage(f.env).greets, 0);
   assert.deepEqual(loadTracker(f.env).jobs, {});
+});
+
+test('逐岗任务按本机模式决定唯一的首条文案，Agent 不提供时使用模板', async () => {
+  const ai = '您好，我有相关接口开发经历，请问这个岗位的主要业务是什么？';
+  for (const [mode, greeting, expected] of [
+    ['platform', ai, ''], ['template', ai, '你好，后端开发'], ['ai', ai, ai], ['ai', '', '你好，后端开发'],
+  ]) {
+    const sent = [];
+    const f = fixture([posting('a')], { contact: async (_, opts) => {
+      opts.reserve();
+      sent.push(opts.greeting);
+      return 'contacted';
+    } });
+    saveGreetingSettings({ mode, provider: 'agent', templates: ['你好，{岗位}'] }, f.env);
+    const preview = await f.start({ confirm: false });
+    assert.equal(preview.needsGreeting, mode === 'ai');
+    assert.equal((await f.step(preview, { greeting })).last.greeting, expected);
+    assert.deepEqual(sent, []);
+    const s = await f.start();
+    assert.equal(s.greetingMode, mode);
+    const result = await f.step(s, { greeting });
+    assert.equal(result.last.status, 'contacted');
+    assert.deepEqual(sent, [expected]);
+    assert.equal((await f.start()).done, true);
+    assert.deepEqual(sent, [expected]);
+  }
+});
+
+test('判定期间更改招呼设置需要重新预演，否决和预演不会调用远端模型', async () => {
+  let calls = 0;
+  const f = fixture(undefined, { generate: async () => { calls++; return '外部文案'; } });
+  const started = await f.start();
+  saveGreetingSettings({ ...GREETING_DEFAULTS, mode: 'ai', provider: 'deepseek' }, f.env);
+  assert.match((await f.step(started)).stopReason, /招呼语设置/);
+  const dry = await f.start({ confirm: false, limit: 1 });
+  assert.equal(dry.needsGreeting, false);
+  assert.equal((await f.step(dry)).last.greetingSource, 'fallback');
+  const second = await f.step(await f.start(), { shouldApply: false });
+  assert.equal(second.last.status, 'skipped');
+  assert.equal(calls, 0);
+  assert.deepEqual(f.calls, []);
 });
 
 test('命中后立即执行，不等待下一条评分；全程共用次数上限及间隔', async () => {

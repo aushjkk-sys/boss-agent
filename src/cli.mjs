@@ -376,7 +376,9 @@ export const COMMANDS = {
         if (plan.matching) io.stdout(`海投符合 ${plan.eligibleCount} 个，受额度或本次上限限制暂缓 ${plan.deferredCount} 个。\n`);
         io.stdout(`【预演模式】今日打招呼已用 ${plan.quota.greets}/${plan.quota.maxDailyGreets}，本次待投 ${plan.selectedCount} 个（跳过 ${plan.skippedCount} 个）：\n`);
         for (const item of plan.selected) {
-          io.stdout(`- ${item.title} @ ${item.company}（${item.salary || '未知'}，评分 ${item.score ?? '-'}）${item.greeting ? ' [含定制开场白]' : ''}\n`);
+          const source = { platform: '平台默认', template: '随机模板', ai: 'AI 文案', fallback: '备用模板' }[item.greetingSource];
+          io.stdout(`- ${item.title} @ ${item.company}（${item.salary || '未知'}，评分 ${item.score ?? '-'}）[${source}] ${item.greeting}\n`);
+          if (item.greetingNote) io.stdout(`  ${item.greetingNote}\n`);
         }
         io.stdout(loaded.simulationOnly ? '\n本报告仅用于回测，不能实际投递。\n' :
           '\n确认无误后追加 ' + (plan.matching ? '--mode broad ' : '') + '--confirm 执行实际打招呼（每条间隔 8–15 秒，遇风控自动停止）。\n');
@@ -402,7 +404,7 @@ export const COMMANDS = {
         }
         const res = await executeApply({
           cdp: session.cdp,
-          candidates: plan.selected,
+          candidates: plan.selected, jobs: loaded.jobs, port: session.port,
           env: io.env,
           onProgress: (p) => io.stderr(`[apply] (${p.index}/${p.total}) ${p.id} -> ${p.status}\n`),
         });

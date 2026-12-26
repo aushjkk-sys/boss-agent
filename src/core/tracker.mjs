@@ -3,9 +3,52 @@
  * Powers daily incremental deduplication (`--only-new` / `onlyNew`) and
  * tracks application progress (`seen` / `applied` / `ignored` / `interview` / `pending`).
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { trackerFile } from './paths.mjs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { trackerFile, dataDir } from './paths.mjs';
+
+const digest = value => createHash('sha256').update(value).digest('hex');
+export const recruiterKey = job => job.bossId ? digest('recruiter:' + job.bossId) : '';
+
+// Details have no recruiter ID. The search tracker keeps the ID digest for
+// the same job, so a details-only run can still check the live inbox.
+export function contactRecruiterKey(job, env) {
+  const current = recruiterKey(job);
+  const saved = loadTracker(env, { warn: message => { throw new Error(message); } }).jobs[job.id]?.recruiterKey;
+  if (saved && (!/^[0-9a-f]{64}$/.test(saved) || (current && current !== saved))) {
+    throw new Error('岗位招聘者与搜索记录不一致，请重新核实');
+  }
+  return current || saved || '';
+}
+
+// A later status import or a concurrent search must not erase a first-contact attempt.
+// Store no message content or raw recruiter identifier in these exclusive markers.
+function contactFiles(job, tracker, env) {
+  const keys = new Set([digest('job:' + job.id), recruiterKey(job), tracker.jobs[job.id]?.recruiterKey]);
+  return [...keys].filter(k => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k))
+    .map(k => join(dataDir(env), 'first-contacts', k));
+}
+
+export function alreadyAttempted(job, tracker, env) {
+  if (contactFiles(job, tracker, env).some(path => existsSync(path))) return true;
+  const keys = new Set([recruiterKey(job), tracker.jobs[job.id]?.recruiterKey].filter(Boolean));
+  return keys.size > 0 && Object.values(tracker.jobs).some(previous =>
+    keys.has(previous?.recruiterKey) && ['pending', 'applied', 'interview'].includes(previous.status));
+}
+
+export function reserveContact(job, env, now) {
+  const warn = message => { throw new Error(message); };
+  const tracker = loadTracker(env, { warn });
+  const previous = tracker.jobs[job.id];
+  if ((previous && previous.status !== 'seen') || alreadyAttempted(job, tracker, env)) {
+    throw new Error('本岗位或招聘者已有沟通记录，已拦截重复发送');
+  }
+  const paths = contactFiles(job, tracker, env);
+  mkdirSync(dirname(paths[0]), { recursive: true });
+  for (const path of paths) writeFileSync(path, isoNow(now), { flag: 'wx', mode: 0o600 });
+  markJobStatus([job.id], 'pending', { env, now, warn, job, note: '首次沟通结果待核实，勿重复联系' });
+}
 
 export const VALID_STATUSES = ['seen', 'applied', 'ignored', 'interview', 'pending'];
 const detailUrl = id => `https://www.zhipin.com/job_detail/${encodeURIComponent(id)}.html`;
@@ -78,6 +121,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
       city: job.city || job.searchCity || prev?.city || '',
       url: job.url || prev?.url || detailUrl(id),
       note: prev?.note || '',
+      recruiterKey: prev?.recruiterKey || recruiterKey(job) || undefined,
       firstSeenAt: prev?.firstSeenAt || ts,
       lastSeenAt: ts,
       updatedAt: prev?.updatedAt || ts,
@@ -100,7 +144,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
 }
 
 /** Update status for one or more job IDs, including uncertain first contacts. */
-export function markJobStatus(ids = [], status, { note, env = process.env, now = Date.now(), warn = () => {} } = {}) {
+export function markJobStatus(ids = [], status, { note, job, env = process.env, now = Date.now(), warn = () => {} } = {}) {
   if (!VALID_STATUSES.includes(status)) {
     throw new Error(`无效状态：${status}（可选：${VALID_STATUSES.join(' / ')}）`);
   }
@@ -123,6 +167,11 @@ export function markJobStatus(ids = [], status, { note, env = process.env, now =
     };
     tracker.jobs[id] = {
       ...prev,
+      ...(job?.id === id ? {
+        title: prev.title || job.title || '', company: prev.company || job.company || '',
+        city: prev.city || job.city || '', salary: prev.salary || job.salary || '',
+        recruiterKey: prev.recruiterKey || recruiterKey(job) || undefined,
+      } : {}),
       status,
       note: note !== undefined ? String(note) : (prev.note || ''),
       updatedAt: ts,

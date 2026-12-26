@@ -1,6 +1,6 @@
 /**
  * Local candidate resume (`resume.md`) and structured Q&A baseline (`qa.json`).
- * Stays strictly on disk under `~/.dsh-boss-job/` — never uploaded anywhere.
+ * Stored under `~/.dsh-boss-job/`. The optional remote greeting provider uses a resume excerpt.
  * Used for resume-aware JD scoring, tailored HR greeting drafts, and future HR chat.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

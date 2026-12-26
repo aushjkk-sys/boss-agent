@@ -3,11 +3,16 @@ import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
+import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
+  validateGreetingSettings, prepareGreeting, settingsVersion } from '../core/greetings.mjs';
+import { readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/greetings.js', ['greetings.js', 'text/javascript']],
+  ['/greetings.css', ['greetings.css', 'text/css']],
   ['/icons.js', ['icons.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
@@ -38,9 +43,11 @@ function browserError(error) {
   return '未能完成浏览器操作，请检查专用窗口和登录状态后重试';
 }
 
-export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS } = {}) {
+export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
+  probe = readPlatformGreeting, generate } = {}) {
   const workspace = createWorkspace(env);
   let busy = false;
+  let generating = false;
   async function browser(name, params = {}) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
@@ -54,6 +61,35 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/state': return workspace.state();
       case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
       case '/api/history': return { jobs: workspace.history() };
+      case '/api/greetings': {
+        const settings = loadGreetingSettings(env);
+        return { settings, version: settingsVersion(settings), defaults: GREETING_DEFAULTS,
+          modelAvailable: !!env.DEEPSEEK_API_KEY?.trim(), examples: workspace.greetingExamples() };
+      }
+      case '/api/greetings/save': {
+        if (data.version !== settingsVersion(loadGreetingSettings(env))) throw new InputError('设置已在其他窗口更新，请重新载入后编辑');
+        const settings = saveGreetingSettings(data.settings, env);
+        return { settings, version: settingsVersion(settings) };
+      }
+      case '/api/greetings/platform': {
+        if (busy) throw new InputError('浏览器正在执行其他操作，请稍后再检测');
+        busy = true;
+        try {
+          const result = await probe(env, { includeSample: true });
+          return typeof result === 'string' ? { status: result } : result;
+        }
+        finally { busy = false; }
+      }
+      case '/api/greetings/preview': {
+        const settings = validateGreetingSettings(data.settings);
+        const { job, draft } = data.source || data.id ? workspace.greetingExample(data.source, data.id) :
+          { job: { id: 'example', title: 'Java 后端工程师', company: '示例科技', city: '杭州' } };
+        const allowRemote = settings.mode === 'ai' && settings.provider === 'deepseek' && data.generate === true;
+        if (allowRemote && generating) throw new InputError('正在生成预览，请稍后再试');
+        if (allowRemote) generating = true;
+        try { return await prepareGreeting(settings, job, { env, draft, generate, allowRemote }); }
+        finally { if (allowRemote) generating = false; }
+      }
       case '/api/preferences': return { prefs: persistPrefs(data.prefs, env) };
       case '/api/resume': return { text: loadResume(env) };
       case '/api/resume/save': {
@@ -121,7 +157,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {
-      if (err instanceof InputError) {
+      if (err instanceof InputError || err instanceof GreetingError) {
         return json(400, { error: err.message });
       }
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });

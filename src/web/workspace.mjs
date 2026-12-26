@@ -116,10 +116,13 @@ function batch(id, kind, time, payload) {
   const rows = Array.isArray(payload) ? payload : payload?.jobs;
   if (!Array.isArray(rows)) return;
   const jobs = new Map();
+  const drafts = new Map();
   for (const j of rows) {
     if (!str(j?.id) || !str(j.title) || jobs.has(j.id)) continue;
     const job = publicJob(j);
     const ev = analyzed ? payload.evaluation?.[job.id] : null;
+    const greeting = str(payload.evaluation?.[job.id]?.greeting);
+    if (greeting && kind !== 'demo') drafts.set(job.id, greeting);
     if (ev) job.analysis = { matchedDirections: stringList(ev.matchedDirections), jobTypes: stringList(ev.jobTypes),
       reason: str(ev.reason), shouldApply: ev.shouldApply === true };
     jobs.set(job.id, job);
@@ -128,7 +131,7 @@ function batch(id, kind, time, payload) {
   const directions = analyzed ? stringList(payload.matching.directions) : unique(values.map(j => j.searchQuery));
   const cities = unique(values.map(j => j.city));
   const meta = { id, kind: demo ? 'demo' : kind, time, count: jobs.size, analyzed, directions, cities };
-  return { meta, jobs };
+  return { meta, jobs, drafts };
 }
 
 // One conservative local hint for unclassified cards. Never manufacture an AI recommendation.
@@ -200,6 +203,26 @@ export function createWorkspace(env) {
     return sources.get(id);
   }
   return {
+    greetingExamples() {
+      refresh();
+      const examples = new Map();
+      for (const { meta, jobs, drafts } of sources.values()) {
+        for (const job of jobs.values()) {
+          const previous = examples.get(job.id);
+          const hasDraft = drafts.has(job.id);
+          if (previous && (previous.hasDraft || (!hasDraft && (previous.hasJd || !job.jd)))) continue;
+          examples.set(job.id, { source: meta.id, id: job.id, title: job.title, company: job.company,
+            hasJd: !!job.jd, hasDraft, demo: meta.kind === 'demo' });
+        }
+      }
+      return [...examples.values()].sort((a, b) => Number(b.hasDraft) - Number(a.hasDraft) ||
+        Number(b.hasJd) - Number(a.hasJd)).slice(0, 500);
+    },
+    greetingExample(source, id) {
+      const { jobs, drafts } = get(source);
+      check(jobs.has(id), '未找到预览岗位，请刷新后重试');
+      return { job: jobs.get(id), draft: drafts.get(id) };
+    },
     state() {
       const list = refresh();
       const { prefs, damaged } = current(env);

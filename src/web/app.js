@@ -1,4 +1,5 @@
 import { icon, hydrate } from './icons.js';
+import { createGreetingPanel } from './greetings.js';
 
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -6,7 +7,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;'
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const date = time => new Date(time).toLocaleDateString('zh-CN');
-const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历' };
+const names = { jobs:'岗位筛选', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置' };
+let greetingPanel;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
@@ -385,8 +387,10 @@ function detail(j) {
     (j.excluded && j.reason ? '<br>' + esc(j.reason) : '') + '</div>' +
     (j.tags?.length ? '<h3>岗位标签</h3>' + j.tags.map(t => '<span class="chip">' + esc(t) + '</span>').join('') : '') +
     '<h3>职位描述</h3>' + (j.jd ? '<p>' + esc(j.jd.replace(/^职位描述\s*[：:]?\s*/,'')) + '</p>' : canFetch ? '<button class="btn" id="fetchDetail">' + icon('file') + '从 BOSS 读取完整 JD</button>' : '<p>本地没有保存这条岗位的完整描述。</p>'),
+    (j.source ? '<button class="btn" id="previewGreeting">' + icon('message',17) + '预览招呼语</button>' : '') +
     '<button class="btn" id="starDetail">' + icon('bookmark',17) + (star ? '取消收藏' : '收藏岗位') + '</button>' +
     '<a class="btn primary" target="_blank" rel="noreferrer noopener" href="' + esc(jobUrl(j)) + '">' + icon('link',17) + '查看 BOSS 原岗位</a>', true);
+  if ($('previewGreeting')) click('previewGreeting', () => { closeDialog(); return navigate('greetings', j.id); });
   click('starDetail', () => {
     toggleFavorite(j);
     $('starDetail').innerHTML = icon('bookmark',17) + (starred(j) ? '取消收藏' : '收藏岗位');
@@ -426,6 +430,8 @@ async function navigate(view, batchId) {
   revision++;
   alertUser();
   state.view = view;
+  if (view === 'greetings') window.history.replaceState(null, '', '#' + view);
+  else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
   resetPage();
   const jobs = view === 'jobs';
   const settings = view === 'prefs';
@@ -433,7 +439,7 @@ async function navigate(view, batchId) {
     if (el.dataset.view === view) el.setAttribute('aria-current','page');
     else el.removeAttribute('aria-current');
   }
-  $('section').textContent = settings || view === 'resume' ? '个人管理' : '工作台';
+  $('section').textContent = settings || view === 'resume' || view === 'greetings' ? '个人管理' : '工作台';
   $('crumb').textContent = $('title').textContent = names[view];
   document.title = names[view] + ' · Boss Agent';
   $('filters').hidden = $('actions').hidden = !jobs && !settings;
@@ -442,9 +448,11 @@ async function navigate(view, batchId) {
   $('results').hidden = !['jobs','tracker','favorites'].includes(view);
   $('history').hidden = view !== 'history';
   $('resume').hidden = view !== 'resume';
+  $('greetings').hidden = $('greetActions').hidden = view !== 'greetings';
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
+  if (view === 'greetings') await greetingPanel.open(batchId);
   if (view === 'resume') {
     if (state.savedResume === null) {
       $('resumeText').disabled = true;
@@ -510,6 +518,7 @@ function wireTags(field) {
   }
 }
 function wire() {
+  greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view));
   click('menu', () => {
     if (matchMedia('(max-width:1000px)').matches) {
@@ -527,6 +536,7 @@ function wire() {
     '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
     '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合查一页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
     '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
+    '<h3>招呼语设置</h3><p>可选平台默认、模板随机或 AI 智能。预览不会联系招聘者。仅在主动选择 DeepSeek 并生成预览或授权投递后，才会把简历和 JD 摘要发送给 DeepSeek。</p>' +
     '<h3>数据保存位置</h3><p>偏好、简历和历史记录保存在项目本机数据目录。收藏仅保存在当前浏览器和端口。沟通额度来自项目的本地计数。</p>'));
   click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
   wireTags('directions');
@@ -612,7 +622,7 @@ async function init() {
   populate(data.prefs);
   wire();
   refreshConnection().catch(onError);
-  await navigate('jobs');
+  await navigate(location.hash === '#greetings' ? location.hash.slice(1) : 'jobs');
   if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
 }
 init().catch(onError);

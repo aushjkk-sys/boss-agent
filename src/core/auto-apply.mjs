@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { contactJob, sessionIdentity } from './auto-contact.mjs';
+import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
 import { withApplyLock } from './apply.mjs';
 import { sleep } from './cdp.mjs';
 import { applyFilters, parseActiveDays, requirementMonths, salaryMinFrom } from './filter.mjs';
@@ -8,7 +8,8 @@ import { loadPrefs } from './prefs.mjs';
 import { planMatching, broadDecision, filterPrefs, matchingPolicy } from './matching.mjs';
 import { loadCandidateProfile } from './resume.mjs';
 import { dateKey, getDailyUsage, HARD_MAX_DAILY_GREETS, recordGreetUsage } from './safety.mjs';
-import { loadTracker, markJobStatus } from './tracker.mjs';
+import { alreadyAttempted, loadTracker, markJobStatus, reserveContact } from './tracker.mjs';
+import { loadGreetingSettings, prepareGreeting } from './greetings.mjs';
 
 const fail = message => { throw new Error(message); };
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -16,10 +17,11 @@ const ttl = 30 * 60 * 1000;
 const matchingFields = ['id', 'title', 'company', 'city', 'area', 'salary', 'salaryMin', 'salaryMax',
   'degree', 'exp', 'companySize', 'companyIndustry', 'tags', 'activeText', 'bossOnline', 'jd'];
 
-function eligible(job, prefs, tracker) {
+function eligible(job, prefs, tracker, env) {
   if (!text(job.jd) || !text(job.title) || !text(job.company)) return '缺少完整 JD、岗位或公司';
   if (job.valid === false || (job.trackStatus && job.trackStatus !== 'seen')) return '岗位失效或已处理';
   if (tracker.jobs[job.id] && tracker.jobs[job.id].status !== 'seen') return '本地已处理或待核实';
+  if (alreadyAttempted(job, tracker, env)) return '本岗位或招聘者已有沟通尝试';
   if ((prefs.salary?.floor != null || prefs.salary?.ceiling != null) && !Number.isFinite(salaryMinFrom(job))) return '薪资未知';
   if (prefs.experienceMonths != null && requirementMonths(job.exp) == null) return '经验要求未知';
   if (prefs.activeDays > 0 && job.bossOnline !== true && parseActiveDays(job.activeText) == null) return '活跃度未知';
@@ -51,13 +53,13 @@ function inputs(env) {
   for (const v of [prefs.salary?.floor, prefs.salary?.ceiling, prefs.experienceMonths, prefs.activeDays]) {
     if (v != null && (!Number.isFinite(v) || v < 0)) fail('薪资、经验或活跃度偏好无效');
   }
-  return { prefs, profile };
+  return { prefs, profile, settings: loadGreetingSettings(env) };
 }
 
 // Only the local MCP process owns the authorization. No reusable flag is written
 // to disk. Each tool result releases just the next JD for the host to evaluate.
 export function createAutoApply({ env = process.env, now = Date.now, wait = sleep,
-  contact = contactJob, getIdentity = sessionIdentity } = {}) {
+  contact = contactJob, getIdentity = sessionIdentity, generate } = {}) {
   let run;
   let busy = false;
   let nextAllowed = 0;
@@ -68,6 +70,8 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     // Exclude recruiter identity, navigation tokens and prior evaluations from the prompt.
     const next = done ? null : Object.fromEntries(matchingFields.filter(k => Object.hasOwn(job, k)).map(k => [k, job[k]]));
     const result = {
+      greetingMode: run.settings.mode,
+      needsGreeting: !done && run.settings.mode === 'ai' && run.settings.provider === 'agent',
       runId: run.id, dryRun: run.dryRun, minScore: run.minScore, limit: run.limit,
       ...(run.matching ? { matching: run.matching } : {}),
       expiresAt: new Date(run.expires).toISOString(), done, stopReason: reason,
@@ -85,7 +89,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
       const job = run.jobs[run.index];
       let reason;
       try {
-        reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }));
+        reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }), env);
       } catch (error) {
         return summary(error.message);
       }
@@ -98,12 +102,12 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
 
   function verifyScope() {
     if (now() >= run.expires || dateKey(now()) !== run.day) fail('本次授权已到期');
-    if (JSON.stringify(inputs(env)) !== run.context) fail('简历、问答或偏好已改变');
+    if (JSON.stringify(inputs(env)) !== run.context) fail('简历、问答、偏好或招呼语设置已改变');
     const quota = getDailyUsage(env, now(), { warn: fail });
     if (!run.matching && (!Number.isFinite(quota.minScore) || quota.minScore > run.minScore)) fail('本地最低分已变化或无效');
     if (!Number.isInteger(quota.remainingGreets) || quota.remainingGreets <= 0) fail('当日额度不足');
     const job = run.jobs[run.index];
-    const reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }));
+    const reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }), env);
     if (reason) fail(reason);
   }
 
@@ -136,7 +140,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     try {
       const identity = dryRun ? null : await getIdentity(env);
       if (!dryRun && !identity) fail('请先在专用浏览器登录 BOSS');
-      run = { id: randomUUID(), jobs, index: 0, used: 0, results: [], dryRun, identity,
+      run = { id: randomUUID(), jobs, index: 0, used: 0, results: [], dryRun, identity, settings: context.settings,
         limit: Math.min(limit, quota.remainingGreets), matching: policy,
         minScore: policy ? minScore ?? null : Math.max(minScore, quota.minScore),
         expires: now() + ttl, day: quota.day, prefs: filterPrefs(context.prefs, policy), context: JSON.stringify(context) };
@@ -165,29 +169,41 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
       const reason = decisionError(decision, run.minScore, run.matching);
       const entry = { id: job.id, score: decision.score, status: 'skipped', reason: reason || decision.reason };
       if (!reason && run.dryRun) {
+        const draft = await prepareGreeting(run.settings, job, { draft: decision.greeting, env });
+        entry.greetingSource = draft.source;
+        if (draft.note) entry.greetingNote = draft.note;
+        entry.greeting = draft.text;
         entry.status = 'would_contact';
         run.used++;
       } else if (!reason) {
         entry.status = await withApplyLock(env, async () => {
           if (nextAllowed > now()) await wait(nextAllowed - now());
           verifyScope();
-          const status = await contact(job, {
-            env, identity: run.identity,
+          const { status, greeting: draft } = await contactWithGreeting(contact, job, {
+            env, identity: run.identity, settings: run.settings, draft: decision.greeting, generate,
+            verifySettings: () => {
+              if (now() >= run.expires || dateKey(now()) !== run.day) fail('本次授权已到期');
+              if (JSON.stringify(inputs(env)) !== run.context) fail('招呼语或简历设置已变化，已停止');
+            },
             reserve: () => {
               verifyScope();
               if (reserved || run.used >= run.limit) fail('本次授权额度不足');
-              markJobStatus([job.id], 'pending', { env, now: now(), warn: fail, note: '自动沟通结果待核实，勿重复联系' });
+              reserveContact(job, env, now());
               reserved = true;
               run.used++;
               recordGreetUsage(1, env, now(), { warn: fail });
               nextAllowed = now() + 8000 + Math.floor(Math.random() * 7001);
             },
           });
-          if (!['already_greeted', 'contacted'].includes(status) || (status === 'contacted' && !reserved)) {
+          if (status !== (reserved ? 'contacted' : 'already_greeted')) {
             fail('页面内容变化或无法确认结果，已停止');
           }
-          markJobStatus([job.id], 'applied', { env, now: now(), warn: fail,
-            note: status === 'contacted' ? '原岗位已显示沟通状态' : '此前已沟通过' });
+          if (status === 'contacted') {
+            entry.greetingSource = draft.source;
+            if (draft.note) entry.greetingNote = draft.note;
+          }
+          markJobStatus([job.id], 'applied', { env, job, now: now(), warn: fail,
+            note: status === 'contacted' ? (draft.text ? '已发送自定义招呼' : '原岗位已显示沟通状态') : '此前已沟通过' });
           return status;
         });
       }

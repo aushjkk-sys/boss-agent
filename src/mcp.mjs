@@ -205,11 +205,12 @@ export const TOOLS = [
   },
   {
     name: 'boss_auto_decide',
-    description: '只提交当前 next 岗位的独立判断。已授权的真实任务将立即对通过校验的岗位点击「立即沟通」，预演不会点击。收到 done=true 或异常必须停止。',
+    description: '提交当前岗位判断。仅当 AI 模式要求 Agent 撰写时提供 greeting。真实沟通会按已保存模式执行，预演不发送。收到 done=true 或异常必须停止。',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
         runId: { type: 'string' }, jobId: { type: 'string' },
+        greeting: { type: 'string', maxLength: 200, description: '仅在 needsGreeting 为 true 时根据简历和本岗位 JD 撰写，不含联系方式和链接。缺失时使用备用模板。' },
         shouldApply: { type: 'boolean' }, score: { type: 'number', minimum: 1, maximum: 5 },
         matchedDirections: { type: 'array', items: { type: 'string' }, description: '海投必传。根据实际职责选取匹配的目标方向原词，不符填 []' },
         jobTypes: { type: 'array', items: { type: 'string', enum: JOB_TYPES }, description: '按 JD 标注，可多选。未识别用 []' },
@@ -696,7 +697,7 @@ const MCP_TOOL_HANDLERS = {
     try {
       const cookies = await readCookies(session.port);
       if (!hasLoginCookie(cookies)) throw new Error('未检测到登录态：先调用 boss_login 完成登录');
-      return await executeApply({ cdp: session.cdp, candidates: plan.selected, env });
+      return await executeApply({ cdp: session.cdp, port: session.port, jobs: filteredJobs, candidates: plan.selected, env });
     } finally {
       session.cdp.close();
     }

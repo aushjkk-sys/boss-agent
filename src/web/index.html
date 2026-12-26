@@ -7,6 +7,7 @@
   <title>岗位筛选 · Boss Agent</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/greetings.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -21,6 +22,7 @@
       <button data-view="tracker"><i data-icon="send"></i>投递记录</button>
       <div class="nav-label">个人管理</div>
       <button data-view="resume"><i data-icon="file"></i>我的简历</button>
+      <button data-view="greetings"><i data-icon="message"></i>招呼语设置</button>
       <button data-view="prefs"><i data-icon="tune"></i>偏好设置</button>
     </nav>
     <div class="side-bottom">
@@ -59,6 +61,10 @@
     <div class="workspace">
       <div class="page-heading">
         <h1 id="title">岗位筛选</h1>
+        <div id="greetActions" class="actions" hidden>
+          <button class="btn" id="revertGreeting">还原</button>
+          <button class="btn primary" id="saveGreeting" disabled><i data-icon="save" data-size="17"></i>保存设置</button>
+        </div>
         <div id="actions" class="actions">
           <button class="btn" id="save"><i data-icon="save" data-size="17"></i>保存偏好</button>
           <button class="btn primary" id="search"><i data-icon="search"></i><span>搜索岗位</span></button>
@@ -133,6 +139,65 @@
         <div id="pager"></div>
       </section>
       <section class="panel subpage" id="history" hidden></section>
+      <section id="greetings" aria-label="招呼语设置" hidden>
+        <fieldset id="greetModes" disabled>
+          <legend>首次沟通方式</legend>
+          <label><input type="radio" name="greetMode" value="platform">
+            <i data-icon="message" data-size="22"></i><strong>平台默认</strong>
+            <span>由 BOSS 自动打招呼</span></label>
+          <label><input type="radio" name="greetMode" value="template">
+            <i data-icon="shuffle" data-size="22"></i><strong>模板随机</strong>
+            <span>每个岗位随机选一条</span></label>
+          <label><input type="radio" name="greetMode" value="ai">
+            <i data-icon="spark" data-size="22"></i><strong>AI 智能</strong>
+            <span>按简历和岗位定制开场白</span></label>
+        </fieldset>
+        <div class="greet-columns">
+          <div class="greet-stack">
+            <section class="panel greet-box" id="greetPlatform">
+              <div class="greet-head"><h2>平台自动招呼</h2><button class="btn" id="probeGreeting"><i data-icon="refresh" data-size="15"></i>检测开关</button></div>
+              <div id="greetProbe" role="status"><span id="greetProbeDot"></span><span id="greetPlatformState">尚未检测</span></div>
+              <p id="greetInstruction"></p>
+              <div class="greet-route">BOSS 网页端<span>›</span>头像<span>›</span>消息通知<span>›</span>设置打招呼语</div>
+            </section>
+            <section class="panel greet-box" id="greetAI" hidden>
+              <div class="greet-head"><h2>AI 文案来源</h2>
+                <div class="select-box"><select id="greetProvider" aria-label="AI 文案来源"><option value="agent">当前 Agent</option><option value="deepseek">DeepSeek API</option></select><i data-icon="down" data-size="15"></i></div>
+              </div>
+              <p id="providerNote"></p>
+            </section>
+            <section class="panel greet-box" id="greetTemplates" hidden>
+              <div class="greet-head"><h2><span id="templateTitle">招呼语模板</span><small id="templateCount"></small></h2>
+                <button class="greet-link" id="addTemplate"><i data-icon="plus" data-size="16"></i>添加模板</button>
+              </div>
+              <div class="greet-vars"><span>插入变量</span><button data-var="岗位">{岗位}</button><button data-var="公司">{公司}</button><button data-var="城市">{城市}</button></div>
+              <div id="templateRows"></div>
+              <div class="greet-head greet-bottom"><p>每条最多 200 字，请勿填写联系方式。</p><button id="resetTemplates">恢复示例</button></div>
+            </section>
+          </div>
+          <div class="greet-stack">
+            <section class="panel greet-box" id="greetSample">
+              <div class="greet-head"><h2>效果预览</h2><span class="preview-tag">不会发送</span></div>
+              <div id="greetSelect" class="field" hidden>
+                <label for="greetExample">预览岗位</label>
+                <div class="select-box"><select id="greetExample"></select><i data-icon="down" data-size="16"></i></div>
+              </div>
+              <div class="greet-chat">
+                <div id="greetText" aria-live="polite"></div>
+                <span class="avatar"><i data-icon="user" data-size="18"></i></span>
+              </div>
+              <div class="greet-head greet-meta"><span id="greetSource"></span><button id="copyGreeting" hidden><i data-icon="copy" data-size="14"></i>复制</button></div>
+              <p id="previewNote" role="status"></p>
+              <button class="btn" id="generateGreeting" hidden><i data-icon="spark" data-size="16"></i>生成预览</button>
+            </section>
+            <section class="panel greet-box guard-box">
+              <div class="greet-head"><h3><i data-icon="shield" data-size="18"></i>防重复发送</h3></div>
+              <p>同一岗位只尝试一次。能识别招聘者时，其他岗位也会去重。已沟通或结果待核实的记录不会补发。</p>
+              <p>保存仅更新本机设置。下一次授权投递时生效，不会修改 BOSS 账号开关。</p>
+            </section>
+          </div>
+        </div>
+      </section>
       <section class="panel subpage" id="resume" hidden>
         <div class="resume-heading"><div><h2>本地简历</h2><p>支持粘贴文本或导入 UTF-8 编码的 Markdown、TXT 文件。仅在保存后更新本机简历。</p></div>
           <button id="import" class="btn"><i data-icon="upload"></i>导入文件</button>

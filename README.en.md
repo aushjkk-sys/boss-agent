@@ -33,7 +33,11 @@ Configure the host to launch `node` with the absolute path to this checkout’s 
 
 1. Import an approved résumé with `node src/cli.mjs resume import --file resume.md`, review preferences and collect full descriptions with `boss_detail`. Live contact requires a signed-in browser via `node src/cli.mjs login`.
 2. Start with a preview, e.g. “Preview details.json with a minimum score of 4/5 and a limit of five jobs. Do not contact anyone.” The host calls `boss_auto_start` with a fixed list, threshold and limit. The server relies on the host to set `confirm: true` only with explicit permission for that run. A preview cannot become a live run.
-3. The host calls `boss_auto_decide` for each job in order. Live contact requires an affirmative decision, a sufficient score, supporting evidence, no risk flags, and successful local and page checks. The first eligible jobs count toward the limit. Clicking the initial contact button may send the platform greeting. This flow sends no additional messages or attachments.
+3. The host calls `boss_auto_decide` for each job in order. Live contact requires an affirmative decision and successful matching, local and page checks. When `needsGreeting` is true, supply a single resume-based `greeting`. No follow-up messages or attachments are sent.
+
+Use `npm run web` and open [Greeting settings](http://127.0.0.1:3721/#greetings) to choose the platform default, one template per job, or an AI draft with a template fallback. Saving and previewing do not contact recruiters. The optional DeepSeek provider sends excerpts of your resume and the JD to an external service for explicit generation or authorized live contact. The default Agent setting needs no extra API key.
+
+Custom greetings require the BOSS automatic greeting switch to be verifiably off and an empty first-contact editor for the same job. All application paths record the attempt before clicking and skip previously attempted jobs and identifiable recruiters. Uncertain results remain pending and are never retried automatically.
 
 The run expires after 30 minutes, at local midnight, or when the MCP process exits. Use `boss_auto_stop` to cancel remaining work. An action in progress may finish. An uncertain click consumes one slot, stops the run and leaves a `pending` status for manual review. See the [tool examples](skills/boss-job/references/flows/auto-apply.md).
 

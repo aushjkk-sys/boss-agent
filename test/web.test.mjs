@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { once } from 'node:events';
 import { startWeb } from '../src/web/server.mjs';
 import { main } from '../src/cli.mjs';
+import { handleMessage } from '../src/mcp.mjs';
 import { applyFilters } from '../src/core/filter.mjs';
 
 function write(home, file, value) {
@@ -38,7 +39,7 @@ async function setup(t, handlers = {}, options = {}) {
 test('管理台仅监听回环地址，静态资源白名单，不暴露通用投递或发信接口', async t => {
   const { api, url, server, home } = await setup(t);
   assert.equal(server.address().address, '127.0.0.1');
-  for (const path of ['/','/app.js','/style.css','/mark.svg','/icons.js']) {
+  for (const path of ['/','/app.js','/style.css','/mark.svg','/icons.js','/greetings.js','/greetings.css']) {
     const res = await fetch(url + path);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
@@ -52,8 +53,45 @@ test('管理台仅监听回环地址，静态资源白名单，不暴露通用�
   }
   await api('apply', { confirm:true }, 404);
   await api('chat', { text:'test' }, 404);
+  await api('greetings/send', { confirm:true }, 404);
   assert.equal(existsSync(join(home,'resume.md')), false);
   await assert.rejects(main(['web','--port','65536']), /端口/);
+});
+
+test('招呼语设置和预览不会开聊，只有主动检测或生成预览才会调用对应服务', async t => {
+  let generated = 0, probes = 0;
+  const { api, home } = await setup(t, {}, {
+    probe:async (_, options) => { assert.ok(options.includeSample); probes++; return { status:'on', sample:'平台示例' }; },
+    generate:async job => { generated++; assert.equal(job.jd, '开发订单系统'); return '生成的开场白'; },
+  });
+  write(home, 'reports/1/report.json', { jobs:[{ id:'one', title:'服务端研发', jd:'开发订单系统',
+    bossName:'private-name', securityId:'private-token' }], evaluation:{ one:{ greeting:'定制的开场白' } } });
+  const initial = await api('greetings');
+  assert.equal(initial.settings.mode, 'platform');
+  assert.equal(initial.settings.templates.length, 3);
+  assert.doesNotMatch(JSON.stringify(initial), /private-|定制的开场白|开发订单系统/);
+  const example = initial.examples[0];
+  assert.equal(example.hasDraft, true);
+  const preview = (settings, generate) => api('greetings/preview', { ...example, settings, generate });
+  assert.equal((await preview(initial.settings)).text, '');
+  const template = { mode:'template', provider:'agent', templates:['你好，{岗位}'] };
+  assert.equal((await preview(template)).text, '你好，服务端研发');
+  const ai = { ...template, mode:'ai' };
+  assert.equal((await preview(ai)).text, '定制的开场白');
+  const remote = { ...ai, provider:'deepseek' };
+  assert.equal((await preview(remote,'true')).source, 'fallback');
+  assert.equal(existsSync(join(home,'greetings.json')),false);
+  const saved = await api('greetings/save', { version:initial.version, settings:template });
+  assert.deepEqual((await api('greetings')).settings, template);
+  await api('greetings/save', { version:initial.version, settings:ai },400);
+  await api('greetings/save', { version:saved.version, settings:{...ai, templates:['重复','重复']} },400);
+  assert.deepEqual((await api('greetings')).settings, template);
+  await api('greetings/preview',{ settings:ai, source:'../resume.md', id:'one' },400);
+  assert.deepEqual([probes,generated],[0,0]);
+  assert.deepEqual(await api('greetings/platform'),{status:'on',sample:'平台示例'});
+  assert.equal((await preview(remote,true)).text, '生成的开场白');
+  assert.deepEqual([probes,generated],[1,1]);
+  for (const file of ['preferences.json','tracker.json','safety.json','first-contacts']) assert.equal(existsSync(join(home,file)),false);
 });
 
 test('只读回测复用方向标签，校招包含秋招，筛选不写入配置或沟通记录', async t => {
@@ -157,6 +195,40 @@ test('搜索和读取 JD 只调用白名单处理器，校验组合上限、数�
   assert.equal((await preview()).jobs[0].jd, data.jd);
   assert.deepEqual(calls[1],{ ids:['live'], limit:1, jdMaxChars:0 });
   assert.equal(calls.length,2);
+});
+
+test('管理台保存后，三种模式在 Web、CLI 与 MCP 中给出一致的预演', async t => {
+  const { api, home } = await setup(t);
+  const env = { BOSS_JOB_HOME:home }, ctx = { env };
+  const job = { id:'java', title:'Java 开发', company:'示例公司', city:'杭州', jd:'负责订单开发' };
+  const greeting = '您好，想请教订单系统的开发工作。';
+  const input = write(home,'reports/1/report.json',{ jobs:[job], evaluation:{ java:{ score:5, greeting } } });
+  const tools = (await handleMessage({ id:1, method:'tools/list' },ctx)).result.tools;
+  const schema = tools.find(tool => tool.name === 'boss_auto_decide').inputSchema;
+  assert.equal(schema.properties.greeting.maxLength,200);
+  const call = async (name,args) => {
+    const result = await handleMessage({ id:1, method:'tools/call', params:{ name,arguments:args } },ctx);
+    return JSON.parse(result.result.content[0].text);
+  };
+  for (const [mode,expected] of [['template','你好，杭州Java 开发'],['ai',greeting],['platform','']]) {
+    const { version } = await api('greetings');
+    await api('greetings/save',{ version, settings:{ mode,provider:'agent',templates:['你好，{城市}{岗位}'] } });
+    const { examples, settings } = await api('greetings');
+    assert.equal((await api('greetings/preview',{ ...examples[0], settings })).text,expected);
+    let output = '';
+    await main(['apply','--input',input,'--json'],{ env,stdout:value => { output += value; } });
+    const plan = JSON.parse(output);
+    assert.equal(plan.dryRun,true);
+    assert.equal(plan.selected[0].greeting,expected);
+    const start = await call('boss_auto_start',{ input,limit:1,minScore:4,confirm:false });
+    assert.equal(start.greetingMode,mode);
+    const result = await call('boss_auto_decide',{ runId:start.runId,jobId:job.id,
+      shouldApply:true,score:5,reason:'订单开发',riskFlags:[],greeting });
+    assert.equal(result.last.status,'would_contact');
+    assert.equal(result.last.greeting,expected);
+  }
+  assert.equal(existsSync(join(home,'tracker.json')),false);
+  assert.equal(existsSync(join(home,'safety.json')),false);
 });
 
 test('岗位起薪按原规则比较，薪资区间交集包含端点，面议不淘汰', () => {

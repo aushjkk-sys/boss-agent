@@ -7,26 +7,19 @@
  * - Enforces: dry-run preview by default, score threshold, tracker dedup,
  *   daily cap (`safety.json`), 8–15s randomized delay, and immediate circuit-breaker.
  */
-import { evalJs, sleep } from './cdp.mjs';
-import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
-import { dataDir } from './paths.mjs';
-import { loadTracker, markJobStatus } from './tracker.mjs';
+import { sleep } from './cdp.mjs';
+import { withApplyLock } from './apply-lock.mjs';
+export { withApplyLock } from './apply-lock.mjs';
+import { loadTracker, markJobStatus, alreadyAttempted, reserveContact } from './tracker.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
-import { detectRiskState, getDailyUsage, recordGreetUsage } from './safety.mjs';
+import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
+import { buildDetailUrl } from './contact-page.mjs';
+import { chooseGreeting, loadGreetingSettings, settingsVersion } from './greetings.mjs';
+export { buildDetailUrl, defaultInspectDetail, sameJob, INSPECT_STARTCHAT_EXPR } from './contact-page.mjs';
+import { getDailyUsage, recordGreetUsage } from './safety.mjs';
 
 const sleepRandom = ([min, max] = [8000, 15000]) => sleep(min + Math.floor(Math.random() * (max - min)));
-
-export function buildDetailUrl(job) {
-  const id = typeof job === 'string' ? job : job?.id;
-  const base = `https://www.zhipin.com/job_detail/${id}.html`;
-  if (!job || typeof job !== 'object') return base;
-  const u = new URL(base);
-  if (job.lid) u.searchParams.set('lid', job.lid);
-  if (job.securityId) u.searchParams.set('securityId', job.securityId);
-  return u.href;
-}
 
 function normalizeThreshold(scores, minScore) {
   if (!scores.length) return minScore;
@@ -54,7 +47,8 @@ export function planApply({
   if (matching && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
   const policy = matchingPolicy(matching, prefs);
   const usage = getDailyUsage(env, now);
-  const tracker = loadTracker(env);
+  const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
+  const settings = loadGreetingSettings(env);
   const effectiveMinScore = minScore !== null && minScore !== undefined ? Number(minScore) : usage.minScore;
   const numericScores = (jobs || [])
     .map((j) => evaluation?.[j?.id]?.score)
@@ -77,6 +71,10 @@ export function planApply({
       continue;
     }
 
+    if (alreadyAttempted(job, tracker, env)) {
+      skipped.push({ id, title: job.title, company: job.company, reason: '本岗位或招聘者已有沟通尝试' });
+      continue;
+    }
     const ev = evaluation?.[id] || null;
     if (policy) {
       const reason = broadExclusion(job, ev, policy, prefs);
@@ -98,7 +96,8 @@ export function planApply({
       continue;
     }
 
-    const greeting = String(greetings?.[id] || ev?.greeting || '').trim();
+    const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
+    const draft = chooseGreeting(settings, job, remote ? '' : (greetings?.[id] || ev?.greeting));
     candidates.push({
       id,
       title: String(job.title || ''),
@@ -109,7 +108,8 @@ export function planApply({
       securityId: job.securityId || '',
       score: Number.isFinite(score) ? score : null,
       ...(policy ? { matchedDirections: ev.matchedDirections, jobTypes: ev.jobTypes || [], reason: ev.reason } : {}),
-      greeting,
+      greeting: draft.text, greetingSource: draft.source, greetingVersion: settingsVersion(settings),
+      ...(remote ? { greetingNote: '实投时生成 AI 招呼，预演展示备用模板' } : {}),
     });
   }
 
@@ -140,240 +140,75 @@ export function planApply({
   };
 }
 
-export const INSPECT_STARTCHAT_EXPR = `(function () {
-  const btns = Array.from(document.querySelectorAll('a.btn.btn-startchat, .btn-startchat'));
-  const visible = btns.find((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  }) || btns[0] || null;
-  const body = (document.body ? document.body.innerText : '').slice(0, 600);
-  return {
-    href: location.href,
-    hasJd: Boolean(document.querySelector('.job-sec-text')),
-    found: Boolean(visible),
-    label: visible ? (visible.innerText || '').trim() : '',
-    isFriend: visible ? String(visible.getAttribute('data-isfriend') || '') : '',
-    dataUrl: visible ? String(visible.getAttribute('data-url') || '') : '',
-    body,
-  };
-})()`;
-
-export const CLICK_STARTCHAT_EXPR = `(function () {
-  const btns = Array.from(document.querySelectorAll('a.btn.btn-startchat, .btn-startchat'));
-  const visible = btns.find((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  }) || btns[0];
-  if (!visible) return { clicked: false, reason: '未找到立即沟通按钮' };
-  visible.click();
-  return { clicked: true, label: (visible.innerText || '').trim() };
-})()`;
-
-export function buildSendGreetingExpr(text) {
-  return `(function () {
-    const body = (document.body ? document.body.innerText : '').slice(0, 600);
-    const editors = Array.from(document.querySelectorAll('#chat-input, .chat-input [contenteditable="true"], .dialog-wrap [contenteditable="true"], .greet-boss-dialog textarea, .chat-conversation [contenteditable="true"], .chat-conversation textarea, textarea'));
-    const editor = editors.find((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-    if (!editor) return { sent: false, hasEditor: false, href: location.href, body };
-    editor.focus();
-    const msg = ${JSON.stringify(String(text || ''))};
-    if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
-      editor.value = msg;
-      editor.dispatchEvent(new Event('input', { bubbles: true }));
-    } else {
-      editor.textContent = msg;
-      editor.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    const sendBtns = Array.from(document.querySelectorAll('.btn-send, button.btn-send, .dialog-wrap button, .chat-op button, button, a.btn'));
-    const sendBtn = sendBtns.find((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return false;
-      const t = (el.innerText || '').trim();
-      return t === '发送' || el.classList.contains('btn-send');
-    });
-    if (!sendBtn) return { sent: false, hasEditor: true, reason: '找到输入框但未找到发送按钮', href: location.href, body };
-    sendBtn.click();
-    return { sent: true, hasEditor: true, href: location.href, body };
-  })()`;
-}
-
-export function sameJob(href, expected) {
-  if (!URL.canParse(href)) return false;
-  const parsed = new URL(href);
-  return parsed.origin + parsed.pathname === expected;
-}
-
-export async function defaultInspectDetail(cdp, timeoutMs = 14000, expectedUrl) {
-  const deadline = Date.now() + timeoutMs;
-  let last = null;
-  while (Date.now() < deadline) {
-    try {
-      last = await evalJs(cdp, INSPECT_STARTCHAT_EXPR, { timeoutMs: 5000 });
-      const risk = detectRiskState(last);
-      if (risk.risk) return last;
-      if (last.found && last.hasJd && (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
-    } catch {
-      // navigation in flight
-    }
-    await sleep(500);
-  }
-  return last;
-}
-
-// Also serialize separate CLI and MCP processes using the same browser profile.
-export async function withApplyLock(env, task) {
-  const home = dataDir(env);
-  mkdirSync(home, { recursive: true });
-  const path = join(home, 'apply.lock');
-  let fd;
-  try {
-    fd = openSync(path, 'wx', 0o600);
-  } catch (err) {
-    if (err.code === 'EEXIST') throw new Error('已有投递在执行，已停止。请核实运行状态及 apply.lock。');
-    throw err;
-  }
-  try {
-    return await task();
-  } finally {
-    closeSync(fd);
-    unlinkSync(path);
-  }
-}
-
 export function executeApply(options) {
   return withApplyLock(options.env || process.env, () => executeApproved(options));
 }
 
-/**
- * Execute greetings for an approved candidate list with full safeguards:
- * - Checks daily quota before every item
- * - Skips if DOM reports already greeted (`data-isfriend` / `继续沟通`)
- * - Halts immediately on CAPTCHA / daily limit / login expiry
- * - Updates tracker.json (`applied`) and safety.json daily counter
- */
 async function executeApproved({
-  cdp,
-  candidates = [],
-  env = process.env,
-  now = () => Date.now(),
-  delay = sleepRandom,
-  postClickDelay = () => sleep(2500),
-  inspectDetail = defaultInspectDetail,
-  clickStartChat = (c) => evalJs(c, CLICK_STARTCHAT_EXPR, { timeoutMs: 8000 }),
-  sendGreeting = (c, text) => evalJs(c, buildSendGreetingExpr(text), { timeoutMs: 10000 }),
-  inspectAfterClick = (c) => evalJs(c, "({ href: location.href, body: (document.body ? document.body.innerText : '').slice(0, 600) })", { timeoutMs: 5000 }),
-  onProgress = () => {},
+  cdp, port, candidates = [], jobs = [], env = process.env, now = () => Date.now(),
+  delay = sleepRandom, onProgress = () => {}, contact = contactJob, getIdentity = sessionIdentity, generate,
 } = {}) {
-  const results = [];
-  const warnings = [];
-  let aborted = false;
-  let abortReason = '';
+  const results = [], warnings = [];
+  const time = () => typeof now === 'function' ? now() : now;
+  const warn = message => { throw new Error(message); };
+  const settings = loadGreetingSettings(env);
+  const snapshot = JSON.stringify(settings);
+  const identity = await getIdentity(env, port);
+  if (!identity) throw new Error('请先登录 BOSS 直聘');
+  const verifySettings = () => {
+    if (JSON.stringify(loadGreetingSettings(env)) !== snapshot) throw new Error('招呼语设置已变化，请重新预演');
+  };
   let greetedCount = 0;
-
-  for (let i = 0; i < candidates.length; i++) {
-    const item = candidates[i];
-    const tracked = loadTracker(env).jobs[item.id];
-    if (tracked && tracked.status !== 'seen') {
-      results.push({ id: item.id, status: 'skipped', reason: '本地状态已变化' });
-      continue;
-    }
-    const tsNow = typeof now === 'function' ? now() : now;
-    const usage = getDailyUsage(env, tsNow);
-    if (usage.remainingGreets <= 0) {
-      aborted = true;
-      abortReason = `已达到本地设置的每日打招呼上限（${usage.maxDailyGreets}），已停止`;
-      warnings.push(abortReason);
-      break;
-    }
-
-    const url = buildDetailUrl(item);
-    await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
-    const state = await inspectDetail(cdp);
-    const preRisk = detectRiskState(state || {});
-    if (preRisk.risk) {
-      aborted = true;
-      abortReason = preRisk.reason;
-      warnings.push(abortReason);
-      break;
-    }
-    if (!state || !state.found) {
-      warnings.push(`岗位 ${item.id}（${item.title}）未找到立即沟通按钮，已跳过`);
-      results.push({ id: item.id, title: item.title, company: item.company, status: 'skipped', reason: '未找到立即沟通按钮' });
-      continue;
-    }
-
-    const alreadyFriend =
-      state.isFriend === 'true' ||
-      state.isFriend === '1' ||
-      /继续沟通/.test(state.label || '');
-    if (alreadyFriend) {
-      markJobStatus([item.id], 'applied', { note: '页面显示已沟通过（继续沟通）', env, now: tsNow });
-      results.push({ id: item.id, title: item.title, company: item.company, status: 'already_greeted', reason: '此前已沟通过，已跳过重复打招呼' });
-      onProgress({ index: i + 1, total: candidates.length, id: item.id, status: 'already_greeted' });
-      continue;
-    }
-
-    const clickRes = await clickStartChat(cdp);
-    if (!clickRes?.clicked) {
-      warnings.push(`岗位 ${item.id} 点击立即沟通失败：${clickRes?.reason || '未知原因'}`);
-      results.push({ id: item.id, title: item.title, company: item.company, status: 'failed', reason: clickRes?.reason || '点击失败' });
-      continue;
-    }
-
-    await postClickDelay();
-    const afterState = await inspectAfterClick(cdp).catch(() => ({}));
-    const postRisk = detectRiskState(afterState || {});
-    if (postRisk.risk) {
-      aborted = true;
-      abortReason = postRisk.reason;
-      warnings.push(abortReason);
-      break;
-    }
-
-    let customGreetingSent = false;
-    if (item.greeting) {
-      const sendRes = await sendGreeting(cdp, item.greeting).catch((err) => ({ sent: false, reason: err.message }));
-      const sendRisk = detectRiskState(sendRes || {});
-      if (sendRisk.risk) {
-        aborted = true;
-        abortReason = sendRisk.reason;
-        warnings.push(abortReason);
-        break;
+  let abortReason = '';
+  for (const item of candidates) {
+    let reserved = false;
+    const job = jobs.find(j => j.id === item.id) || item;
+    const { id, title, company } = item;
+    try {
+      if (item.greetingVersion && item.greetingVersion !== settingsVersion(settings)) throw new Error('招呼语设置已变化，请重新预演');
+      if (!/^[\w~-]+$/.test(id) || Object.hasOwn(Object.prototype, id) || !job.title) throw new Error('岗位信息无效');
+      const tracker = loadTracker(env, { warn });
+      const tracked = tracker.jobs[id];
+      if ((tracked && tracked.status !== 'seen') || alreadyAttempted(job, tracker, env)) {
+        results.push({ id, status: 'skipped', reason: '已沟通或待核实' });
+        continue;
       }
-      customGreetingSent = Boolean(sendRes?.sent);
-    }
-
-    recordGreetUsage(1, env, tsNow);
-    greetedCount++;
-    markJobStatus([item.id], 'applied', {
-      note: customGreetingSent ? '已自动打招呼并发送定制开场白' : '已点击立即沟通（使用平台默认招呼）',
-      env,
-      now: tsNow,
-    });
-    results.push({
-      id: item.id,
-      title: item.title,
-      company: item.company,
-      status: customGreetingSent ? 'greeted_custom' : 'greeted_default',
-      customGreetingSent,
-    });
-    onProgress({ index: i + 1, total: candidates.length, id: item.id, status: customGreetingSent ? 'greeted_custom' : 'greeted_default' });
-
-    if (i < candidates.length - 1) {
-      await delay();
+      if (greetedCount > 0) await delay();
+      const verify = () => {
+        verifySettings();
+        if (getDailyUsage(env, time(), { warn }).remainingGreets <= 0) throw new Error('已达到每日打招呼上限');
+      };
+      verify();
+      const { status: outcome, greeting: draft } = await contactWithGreeting(contact, job, {
+        settings, draft: item.greetingSource === 'fallback' ? '' : item.greeting, generate,
+        env, session: { cdp, port }, identity, getIdentity, verifySettings,
+        reserve() {
+          verify();
+          if (reserved) throw new Error('请勿重复沟通');
+          const ts = time();
+          reserveContact(job, env, ts);
+          reserved = true;
+          recordGreetUsage(1, env, ts, { warn });
+        },
+      });
+      const old = outcome === 'already_greeted';
+      if (outcome !== (reserved ? 'contacted' : 'already_greeted')) throw new Error('未能确认沟通结果，请核实');
+      const customGreetingSent = !old && !!draft.text;
+      const status = old ? 'already_greeted' : customGreetingSent ? 'greeted_custom' : 'greeted_default';
+      markJobStatus([id], 'applied', { env, job, now: time(), warn,
+        note: old ? '此前已经沟通' :
+        customGreetingSent ? '已发送自定义招呼' : '已通过平台发起沟通' });
+      if (!old) greetedCount++;
+      results.push({ id, title, company, status, customGreetingSent,
+        ...(!old ? { greetingSource: draft.source, reason: draft.note } : {}) });
+      onProgress({ index: results.length, total: candidates.length, id, status });
+    } catch (err) {
+      abortReason = err.message;
+      warnings.push(abortReason);
+      results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason });
+      break;
     }
   }
-
-  return {
-    greetedCount,
-    totalAttempted: results.length,
-    aborted,
-    abortReason,
-    warnings,
-    quota: getDailyUsage(env, typeof now === 'function' ? now() : now),
-    results,
-  };
+  return { greetedCount, totalAttempted: results.length, aborted: !!abortReason, abortReason, warnings,
+    quota: getDailyUsage(env, time()), results };
 }

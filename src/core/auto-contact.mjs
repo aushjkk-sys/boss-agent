@@ -1,4 +1,7 @@
-import { defaultInspectDetail, buildDetailUrl, sameJob } from './apply.mjs';
+import { defaultInspectDetail, buildDetailUrl, sameJob } from './contact-page.mjs';
+import { requireManualGreeting, sendInitialGreeting } from './greeting-guard.mjs';
+import { cleanDraft, prepareGreeting } from './greetings.mjs';
+import { contactRecruiterKey } from './tracker.mjs';
 import { loginCookieValue, readCookies } from './auth.mjs';
 import { readRuntime } from './runtime.mjs';
 import { createHash } from 'node:crypto';
@@ -10,9 +13,10 @@ import { openSession } from './session.mjs';
 
 // Re-read the original detail fields and click in the same page task. The tab
 // might have navigated or the posting might have changed while the AI scored it.
-export function guardedClick(job, click = true) {
+export function guardedClick(job, click = true, partial = false) {
   const expected = Object.fromEntries(
     ['title', 'company', 'jd', 'city', 'salary', 'exp', 'degree', 'bossName']
+      .filter(key => !partial || key === 'title' || !!job[key])
       .map(key => [key, String(job[key] ?? '').trim()]),
   );
   return `(() => {
@@ -28,8 +32,12 @@ export function guardedClick(job, click = true) {
       return rect.width > 0 && rect.height > 0 && !el.disabled &&
         el.getAttribute('aria-disabled') !== 'true' && getComputedStyle(el).visibility === 'visible';
     });
+    const hasDialog = [...document.querySelectorAll('.dialog-wrap,.greet-boss-dialog,[role="dialog"]')].some(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+    });
     const btn = buttons[0];
-    if (buttons.length !== 1 || btn.innerText.trim() !== '立即沟通' ||
+    if (hasDialog || buttons.length !== 1 || btn.innerText.trim() !== '立即沟通' ||
         !['0', 'false', null, ''].includes(btn.getAttribute('data-isfriend')) ||
         document.querySelector('.header-login-btn'))
       return { status: 'blocked' };
@@ -53,13 +61,27 @@ export async function sessionIdentity(env, port = readRuntime(env)?.port) {
   return value ? createHash('sha256').update(value).digest('hex') : null;
 }
 
-// The only write permitted here is clicking the native initial-contact button.
-// A chat redirect alone does not prove which recruiter was contacted.
+// Keep remote generation behind the live page, account and platform checks.
+export async function contactWithGreeting(contact, job, { settings, draft, generate, ...options }) {
+  let greeting;
+  const resolve = async () => {
+    greeting = await prepareGreeting(settings, job, { draft, env: options.env, generate, allowRemote: true });
+    return greeting.text;
+  };
+  const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
+  const message = remote ? { resolveGreeting: resolve } : { greeting: await resolve() };
+  const status = await contact(job, { ...options, ...message });
+  if (status === 'contacted' && !greeting) throw new Error('无法核实招呼语来源，请核实沟通结果');
+  return { status, greeting };
+}
+
+// Both batch and incremental runs use this single, guarded initial-contact path.
 export async function contactJob(job, { env, reserve, identity, connect = openSession, getIdentity = sessionIdentity,
-  inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep } = {}) {
+  inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep, greeting = '', resolveGreeting, probe, session: existing,
+  verifySettings = () => {} } = {}) {
   const chromePath = findChrome({ env });
-  if (!chromePath && connect === openSession) throw new Error('未找到 Chrome 或 Edge');
-  const session = await connect({ chromePath, env });
+  if (!existing && !chromePath && connect === openSession) throw new Error('未找到 Chrome 或 Edge');
+  const session = existing || await connect({ chromePath, env });
   const { cdp } = session;
   try {
     if (!identity || await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
@@ -71,23 +93,50 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (!state?.found || !state.hasJd || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
     if (isContacted(state)) return 'already_greeted';
     if (state.label !== '立即沟通') throw new Error('沟通按钮状态异常');
-    const ready = await evaluate(cdp, guardedClick(job, false), { timeoutMs: 8000 });
+    const recipientKey = greeting || resolveGreeting ? contactRecruiterKey(job, env) : '';
+    const partial = !!existing && !job.jd;
+    const ready = await evaluate(cdp, guardedClick(job, false, partial), { timeoutMs: 8000 });
     if (ready?.status !== 'ready') throw new Error('岗位内容或按钮已变化，请核实');
+    if (greeting || resolveGreeting) await requireManualGreeting(env, probe);
+    if (resolveGreeting) {
+      if (await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
+      verifySettings();
+      greeting = await resolveGreeting();
+      if (!cleanDraft(greeting)) throw new Error('未获得有效的首次招呼语');
+      // A model request may take several seconds. Check for changes before clicking.
+      await requireManualGreeting(env, probe);
+    }
     if (await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
     // Record pending before a potentially irreversible click, including CDP timeouts.
     reserve();
-    const click = await evaluate(cdp, guardedClick(job), { timeoutMs: 8000 });
+    const click = await evaluate(cdp, guardedClick(job, true, partial), { timeoutMs: 8000 });
     if (click?.status === 'changed' || click?.status === 'blocked') return click.status;
     if (click?.status !== 'clicked') throw new Error('无法确认点击结果');
     await wait(2500);
-    const after = await inspect(cdp, 3000);
+    let after = await inspect(cdp, 3000);
     checkRisk(after);
+    if (greeting) {
+      if (!after?.found || !sameJob(after.href, url) || !['立即沟通', '继续沟通'].includes(after.label) ||
+          (isContacted(after) && !recipientKey)) {
+        throw new Error('已进入沟通或页面已变化，未追加招呼，请核实');
+      }
+      await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, evaluate, wait,
+        verify: async inline => {
+          if (isContacted(after) && !inline) throw new Error('已经进入沟通，未追加招呼，请核实');
+          if (inline) await requireManualGreeting(env, probe);
+          if (await getIdentity(env, session.port) !== identity) throw new Error('发送前账号已变化');
+          verifySettings();
+        },
+      });
+      after = await inspect(cdp, 3000);
+      checkRisk(after);
+    }
     if (!after?.found || !sameJob(after.href, url) || !isContacted(after)) {
       throw new Error('未能在原岗位确认「继续沟通」，请人工核实');
     }
     return 'contacted';
   } finally {
-    cdp.close();
+    if (!existing) cdp.close();
   }
 }
 

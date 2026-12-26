@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeApply, planApply } from '../src/core/apply.mjs';
 import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
+import { saveGreetingSettings, GREETING_DEFAULTS } from '../src/core/greetings.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
 
 test('planApply 自动去重已投/忽略岗位、按评分过滤并按配额截断', () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-app-')) };
+  saveGreetingSettings({ ...GREETING_DEFAULTS, mode: 'ai' }, env);
   markJobStatus(['done1'], 'applied', { env });
   markJobStatus(['ign1'], 'ignored', { env });
 
@@ -37,7 +39,8 @@ test('planApply 自动去重已投/忽略岗位、按评分过滤并按配额截
 test('executeApply 跳过已沟通过的岗位，成功发送定制开场白并更新 tracker 与配额', async () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-exec-')) };
   const fakeCdp = { send: async () => ({}) };
-  let call = 0;
+  saveGreetingSettings({ ...GREETING_DEFAULTS, mode: 'ai' }, env);
+  const sent = [];
 
   const res = await executeApply({
     cdp: fakeCdp,
@@ -47,18 +50,15 @@ test('executeApply 跳过已沟通过的岗位，成功发送定制开场白并�
     ],
     env,
     delay: async () => {},
-    postClickDelay: async () => {},
-    inspectDetail: async () => {
-      call++;
-      if (call === 1) {
-        return { href: 'https://www.zhipin.com/job_detail/old1.html', hasJd: true, found: true, label: '继续沟通', isFriend: 'true', body: '' };
-      }
-      return { href: 'https://www.zhipin.com/job_detail/new1.html', hasJd: true, found: true, label: '立即沟通', isFriend: 'false', body: '' };
+    getIdentity: async () => 'session',
+    contact: async (job, { reserve, greeting }) => {
+      if (job.id === 'old1') return 'already_greeted';
+      reserve();
+      sent.push(greeting);
+      return 'contacted';
     },
-    clickStartChat: async () => ({ clicked: true }),
-    inspectAfterClick: async () => ({ href: 'https://www.zhipin.com/web/geek/chat', body: '聊天窗口' }),
-    sendGreeting: async () => ({ sent: true, hasEditor: true }),
   });
+  assert.deepEqual(sent, ['您好，很有兴趣']);
 
   assert.equal(res.aborted, false);
   assert.equal(res.greetedCount, 1);
@@ -80,11 +80,15 @@ test('executeApply 遇到今日沟通上限立刻熔断停止', async () => {
     ],
     env,
     delay: async () => {},
-    postClickDelay: async () => {},
-    inspectDetail: async () => ({ href: 'https://www.zhipin.com/job_detail/j1.html', hasJd: true, found: true, label: '立即沟通', isFriend: '', body: '' }),
-    clickStartChat: async () => ({ clicked: true }),
-    inspectAfterClick: async () => ({ href: 'https://www.zhipin.com/job_detail/j1.html', body: '今日沟通人数已达上限，请明天再试' }),
+    getIdentity: async () => 'session',
+    contact: async (_, { reserve }) => {
+      reserve();
+      throw new Error('今日沟通人数已达上限，请明天再试');
+    },
   });
+  assert.equal(getDailyUsage(env).greets, 1);
+  assert.equal(loadTracker(env).jobs.j1.status, 'pending');
+  assert.equal(loadTracker(env).jobs.j2, undefined);
 
   assert.equal(res.aborted, true);
   assert.match(res.abortReason, /上限/);

@@ -144,6 +144,9 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
         throw new Error('已进入沟通或页面已变化，未追加招呼，请核实');
       }
       await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait,
+        verifyAccount:async () => {
+          if (await getIdentity(env, session.port) !== identity) throw new Error('确认回执时账号已变化');
+        },
         beforeMessage: text => {
           verifySettings();
           if (sequence) reserveGreetingPart(job, text, env);

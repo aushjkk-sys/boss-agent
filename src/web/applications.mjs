@@ -28,6 +28,7 @@ export const safeReason = reason => {
   if (/简历|设置已变化/.test(text)) return '简历或招呼语设置已变化，请重新预览';
   if (/已有投递/.test(text)) return '另一个投递或跟进任务正在使用该账号';
   if (/已有消息|其他会话|对方可能已回复/.test(text)) return '会话已有消息或已变化，已停止';
+  if (/无法确认招呼语发送结果/.test(text)) return '未收到可核实的发送回执，已停止';
   if (/招聘者|岗位信息|岗位内容|岗位详情|授权岗位|目标岗位/.test(text)) return '岗位或招聘者信息已变化，请重新搜索并核对';
   return '无法确认本次操作，请检查专用浏览器及投递记录';
 };

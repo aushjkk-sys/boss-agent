@@ -246,10 +246,10 @@ function inlinePopup({ name = '示例招聘者', company = '示例科技', inbox
   const context = { location: new URL('https://www.zhipin.com/job_detail/' + item.id + '.html'),
     document: { querySelector: () => null, querySelectorAll: selector => selector === '.btn-startchat' ? [main] : [root] },
     getComputedStyle: () => ({ visibility: 'visible' }), Event };
-  const send = recipientKey => sendInitialGreeting({ job: item, text: '您好，想了解工作内容。', recipientKey,
+  const send = (recipientKey, options = {}) => sendInitialGreeting({ job: item, text: '您好，想了解工作内容。', recipientKey,
     verify: async inline => assert.equal(inline, true), wait: async () => {},
     evaluate: async (_, expr) => expr === INBOX_API_EXPR ? { code: inboxCode, list: inbox } :
-      runInNewContext(expr, context, { timeout: 1000 }) });
+      runInNewContext(expr, context, { timeout: 1000 }), ...options });
   return { send, clicks: () => clicks, context, editor, root, item, messages };
 }
 
@@ -291,6 +291,46 @@ test('首聊拒绝身份冲突、重复会话、已有消息和未经核实的�
     const prefix = inlinePopup({ company });
     await assert.rejects(prefix.send(key));
     assert.equal(prefix.clicks(), 0);
+  }
+});
+
+test('弹窗回执迟到只读复查，发送按钮只点击一次', async t => {
+  const env = local(t);
+  const key = contactRecruiterKey({ ...job, bossId:'boss-a' }, env);
+  for (const late of [2000, 7500, 32000, 60000]) {
+    let elapsed = 0;
+    const p = inlinePopup({ receipt:'发送中' });
+    await p.send(key, { wait:async ms => {
+      elapsed += ms;
+      if (elapsed >= late) p.messages[0].querySelector = s => ({ innerText:s === '.text' ? '您好，想了解工作内容。' : '已送达' });
+    } });
+    assert.ok(elapsed >= late);
+    assert.equal(p.clicks(),1);
+  }
+  const p = inlinePopup({receipt:'发送中'});
+  await assert.rejects(p.send(key,{verifyAccount:async()=>{throw Error('账号已变化');}}),/账号已变化/);
+  assert.equal(p.clicks(),1);
+});
+
+test('弹窗迟滞时仅接受当前账号、同岗位同招聘者、相同文字的新发出消息', async t => {
+  const key = contactRecruiterKey({ ...job, bossId:'boss-a' },local(t));
+  for (const patch of [null, {text:'别的内容'}, {time:1}, {incoming:true}, {encryptBossId:'boss-b'},
+    {encryptJobId:'else'}, {name:'其他人'}, {brandName:'其他公司'}, {duplicate:true}, {unreadMsgCount:1}]) {
+    const inbox = [];
+    const p = inlinePopup({ receipt:'发送中',inbox,onSend:text => {
+      const time = patch?.time ?? Date.now();
+      const row = { name:'示例招聘者',brandName:'示例科技',encryptBossId:'boss-a',encryptJobId:job.id,
+        uid:2,lastTS:time,itemType:0,chatStatus:0,unreadMsgCount:0,lastMsg:patch?.text || text,
+        lastMessageInfo:{fromId:patch?.incoming?2:1,toId:patch?.incoming?1:2,msgId:5,msgTime:time,showText:patch?.text || text},
+        ...patch };
+      inbox.push(row);
+      if (patch?.duplicate) inbox.push(row);
+    } });
+    p.item.verifiedBrand = '示例科技';
+    const send = () => p.send(key,{ verifyAccount:async()=>{} });
+    if (patch) await assert.rejects(send(), /发送结果/);
+    else await send();
+    assert.equal(p.clicks(),1);
   }
 });
 

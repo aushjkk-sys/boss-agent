@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { safetyFile } from './paths.mjs';
+import { classifyNotice, NOTICE_PAGE_EXPR } from './platform-notice.mjs';
 
 const APPLY_INTERVAL_SECONDS = Object.freeze([8, 15]);
 
@@ -22,20 +23,11 @@ export const DEFAULT_SAFETY = {
 };
 
 const CAPTCHA_RE = /安全验证|请完成验证|验证身份|滑块验证|账号异常|(?:操作|发送|沟通|请求)(?:过于|太|过)?频繁|行为异常/;
-const LIMIT_RE = /(?:沟通|开聊|打招呼|聊天|发起会话|消息发送|发送消息).{0,14}(?:上限|已满|用完|用尽|耗尽|次数不足|额度不足|受限)|已达今日上限|沟通过多|次数已用完|明天再试/;
 const LOGIN_RE = /登录后查看|登录\/注册|请先登录|扫码登录/;
 
 // Platform alerts are often appended after the entire JD or inbox. Read
 // visible warnings separately, without copying a full conversation or JD.
-export const PAGE_RISK_EXPR = `(() => {
-  const notices = Array.from(document.querySelectorAll(
-    '.toast,.ui-toast,.toast-content,.boss-toast,.dialog-wrap,.dialog-content,.ui-dialog,[role="alert"],[role="dialog"]'
-  )).filter(el => {
-    const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden';
-  }).map(el => (el.innerText || '').slice(0, 400));
-  return { href:location.href, body:[...notices, (document.body?.innerText || '').slice(0, 600)].join('\\n') };
-})()`;
+export const PAGE_RISK_EXPR = NOTICE_PAGE_EXPR;
 
 const HANDOFF_RULES = [
   {
@@ -136,9 +128,23 @@ export function getDailyUsage(env = process.env, now = Date.now(), options = {})
     day,
     greets: entry.greets || 0,
     replies: entry.replies || 0,
+    ...(entry.platform ? { platform:entry.platform } : {}),
     applyIntervalSeconds: APPLY_INTERVAL_SECONDS,
     minScore: cfg.minScore,
   };
+}
+
+// The last observation is a display snapshot, never a daily budget. Keep
+// its count timestamp separate when an exhaustion notice gives no number.
+export function recordPlatformNotice({ kind, count, remaining }, env = process.env, now = Date.now()) {
+  const cfg = loadSafety(env, { warn:message => { throw Error(message); } });
+  const day = dateKey(now);
+  const entry = cfg.daily[day] ??= { greets:0, replies:0 };
+  const at = new Date(now).getTime();
+  entry.platform = { ...entry.platform, kind, at, ...(Number.isSafeInteger(count) ? { count, countAt:at } : {}) };
+  if (kind === 'reminder' && Number.isSafeInteger(remaining)) entry.platform.remaining = remaining;
+  else delete entry.platform.remaining;
+  saveSafety(cfg,env);
 }
 
 export function recordGreetUsage(count = 1, env = process.env, now = Date.now(), options = {}) {
@@ -164,17 +170,18 @@ export function recordReplyUsage(count = 1, env = process.env, now = Date.now())
 /**
  * Inspect page text / URL for platform risk signals that require immediate halt.
  */
-export function detectRiskState({ body = '', href = '' } = {}) {
-  const text = String(body || '');
+export function detectRiskState({ body = '', href = '', live = [], history = [] } = {}) {
+  const parts = [...live,...history].map(n => n.text).concat(String(body || ''));
+  const text = parts.join('\n');
   const url = String(href || '');
   if (/security-check|verify-slider|_security_check/i.test(url) || CAPTCHA_RE.test(text)) {
     return { risk: true, type: 'captcha', reason: '检测到 Boss 直聘安全验证或频繁操作提醒，已立即熔断停止' };
   }
-  if (LIMIT_RE.test(text)) {
-    return { risk: true, type: 'daily_limit', reason: '检测到平台当日沟通人数上限提示，已立即熔断停止' };
-  }
   if (/\/web\/user\//.test(url) || LOGIN_RE.test(text)) {
     return { risk: true, type: 'login_required', reason: '检测到登录态失效，请重新运行 dsh-boss-job login' };
+  }
+  if (parts.some(part => ['limit','last'].includes(classifyNotice(part).kind))) {
+    return { risk: true, type: 'daily_limit', reason: '检测到平台当日沟通人数上限提示，已立即熔断停止' };
   }
   return { risk: false, type: null, reason: '' };
 }

@@ -60,6 +60,8 @@ Plans bind to the approved image digest. Replacing or deleting the file invalida
 
 **AI 只提关键词** is the recommended mode for bulk applications. DeepSeek receives only your search terms when you click the extraction button. Check for missing aliases or an unintended specialization before the dashboard filters listings locally. Paging through jobs or reusing the result does not repeat extraction. Add separate search terms to expand the original BOSS query.
 
+Once extraction finishes, **岗位方向筛选词** shows the terms from your query, AI suggestions and manual additions as separate tags. Click × to remove a term. To add terms, separate them with commas and press Enter or click **添加**. Use + next to a missing original term to put it back. Keep at least one term. **恢复提取结果** restores the original suggestions. Reused tasks show the saved selection. Edits update the execution plan without another AI request or a change to the BOSS search terms.
+
 With **不用 AI**, fixed rules identify hiring types and use the remaining text as the role. For example, `agent实习` yields the role `agent` and the hiring type `实习` (internship). Add `智能体` manually to match that Chinese term as well.
 
 Choose **AI 逐岗读 JD** when the role or hiring type is only clear in the job description. **全程 AI** adds keyword extraction and résumé-based AI greetings. These steps can be switched independently. Mode changes show data-sharing and greeting reminders without making a model request. Template greetings substitute the complete job title for `{岗位}`.

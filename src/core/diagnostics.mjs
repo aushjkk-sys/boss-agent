@@ -1,0 +1,201 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  readSync, unlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { dataDir } from './paths.mjs';
+import { dateKey } from './safety.mjs';
+
+// This directory is independent of the tracker, message audit and anti-replay files.
+// Only pass business fields here. Never serialize a request, CDP payload or environment.
+const contexts = new AsyncLocalStorage();
+const retentionDays = 14;
+const filePattern = /^boss-(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const folder = env => resolve(dataDir(env), 'logs');
+const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url),'utf8')).version;
+const cleanupDates = new Map();
+const writeErrors = new Map();
+const issue = status => ['error','pending','warn'].includes(status);
+const fields = new Set(('runId taskId jobId bossId bossName company title city query page group index step total count ' +
+  'mode ai sourceType imageOnly hasImage imageType size width height statusCode transport connected receipt ' +
+  'mid previousMid result reason confirmed attempted pending elapsedMs counts delayMs direction history ' +
+  'error errorCode errorName stack cause advice code exitCode').split(' '));
+
+function pick(details) {
+  const output = {};
+  for (const [key,value] of Object.entries(details || {})) {
+    if (!fields.has(key) || value == null) continue;
+    if (typeof value === 'string') output[key] = value.slice(0,key === 'stack' ? 6000 : 2000);
+    else if (typeof value === 'boolean' || Number.isFinite(value)) output[key] = value;
+    else if (key === 'counts' && typeof value === 'object') {
+      output.counts = Object.fromEntries(Object.entries(value).filter(([,v])=>Number.isSafeInteger(v)));
+    }
+  }
+  return output;
+}
+
+function firstDay(now) {
+  const date = new Date(now);
+  date.setDate(date.getDate() - retentionDays + 1);
+  return dateKey(date);
+}
+
+function unsafeFile(file) {
+  try {
+    const stat = lstatSync(file);
+    return !stat.isFile() || stat.nlink !== 1;
+  } catch (err) { if (err.code !== 'ENOENT') throw err; return false; }
+}
+
+function append(dir, entry, date) {
+  const day = dateKey(date);
+  mkdirSync(dir, { recursive:true, mode:0o700 });
+  if (!lstatSync(dir).isDirectory()) throw new Error('日志目录不是普通目录');
+  const file = join(dir, 'boss-' + day + '.jsonl');
+  if (unsafeFile(file)) throw new Error('日志目标不是普通文件');
+  appendFileSync(file, JSON.stringify(entry) + '\n', {mode:0o600});
+  if (cleanupDates.get(dir) === day) return;
+  const cutoff = firstDay(date);
+  for (const item of readdirSync(dir,{withFileTypes:true})) {
+    const match = filePattern.exec(item.name);
+    if (!item.isFile() || !match || match[1] >= cutoff) continue;
+    const old = join(dir,item.name);
+    if (!unsafeFile(old)) {
+      try { unlinkSync(old); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+    }
+  }
+  cleanupDates.set(dir,day);
+}
+
+export function identify(details) {
+  const ctx = contexts.getStore();
+  if (ctx) Object.assign(ctx.details, pick(details));
+}
+
+export function identifyJob(job) {
+  const ctx = contexts.getStore();
+  if (!ctx) return;
+  for (const key of ['jobId','bossId','bossName','title','company','city']) delete ctx.details[key];
+  if (job) identify({jobId:job.jobId || job.id, bossId:job.bossId, bossName:job.bossName,
+    title:job.title, company:job.company, city:job.city});
+}
+
+export function record(stage, status = 'ok', details = {}) {
+  const ctx = contexts.getStore();
+  if (!ctx) return;
+  try {
+    const now = new Date();
+    const entry = {schema:1, at:now.toISOString(), source:ctx.source, operation:ctx.operation, trace:ctx.trace,
+      stage, status, ms:Math.max(0,now.getTime() - ctx.start), ...ctx.details, ...pick(details)};
+    if (stage === 'start' || issue(status)) Object.assign(entry,{version, node:process.version, platform:process.platform});
+    append(ctx.dir,entry,now);
+    writeErrors.delete(ctx.dir);
+    if (issue(status)) ctx.lastIssue = entry;
+  } catch (err) {
+    // Logging must not change delivery, reservation, user feedback or exit codes.
+    writeErrors.set(ctx.dir, String(err?.message || err));
+  }
+}
+
+function category(message) {
+  if (/安全验证|风控|滑块|操作频繁|频繁操作/.test(message)) return 'platform_verification';
+  if (/平台当日沟通|沟通人数上限|今日上限|明天再试/.test(message)) return 'platform_limit';
+  if (/账号已|登录|身份已/.test(message)) return 'session';
+  if (/聊天连接|socket (?:closed|error)|ECONNRESET|ECONNREFUSED|ENOTFOUND|fetch failed/i.test(message)) return 'connection';
+  if (/超时|timeout|timed out/i.test(message)) return 'timeout';
+  if (/回执|未能确认|待核实|无法确认点击|人工核实/.test(message)) return 'unconfirmed';
+  if (/图片选择器|选图|图片入口|选择单张/.test(message)) return 'image_picker';
+  if (/已变化|不一致|曾回复|已回复|不符|草稿/.test(message)) return 'state_changed';
+  if (/AI |模型|DEEPSEEK|model unavailable/.test(message)) return 'ai';
+  if (/EACCES|ENOSPC|EPERM|EROFS|文件权限/.test(message)) return 'filesystem';
+  return 'exception';
+}
+
+const guidance = {
+  platform_verification:'请先在专用浏览器查看平台提示，暂停自动操作',
+  platform_limit:'已遇到平台限制，请停止本轮操作并以平台提示为准',
+  session:'请核对专用 Chrome 中的登录状态和账号',
+  connection:'请检查专用浏览器和网络连接，核对断开前的最后一步',
+  timeout:'请核对超时前的最后一步和操作回执',
+  unconfirmed:'请在原会话和防重记录中核实结果，避免重复发送',
+  image_picker:'请在专用浏览器核对聊天窗口和图片入口是否可用',
+  state_changed:'请核对会话、岗位和本地草稿是否已变化',
+  ai:'请检查模型配置和服务响应',
+  filesystem:'请检查数据目录权限和磁盘空间',
+};
+
+export function failure(stage, err, details = {}) {
+  if (!contexts.getStore()) return;
+  const pending = !!details.pending;
+  const message = String(err?.message || err);
+  const code = category(message);
+  record(stage, pending ? 'pending' : (details.warning ? 'warn' : 'error'), {
+    error: message, code, advice:guidance[code], errorCode:err?.code, errorName:err?.name,
+    stack:err?.stack, cause:err?.cause?.message || err?.cause, ...details,
+    ...(pending ? {advice:'可能已经发出，请检查 BOSS 原会话及防重记录，禁止自动补发'} : {}),
+  });
+}
+
+// A fresh context for every request and background step prevents concurrent
+// tabs or a long-running timer from inheriting another operation's identifiers.
+export function diagnosticScope(env, source, operation, work, { quiet = false, ...details } = {}) {
+  const ctx = {dir:folder(env),source,operation,trace:randomUUID(),start:Date.now(),details:pick(details)};
+  return contexts.run(ctx, async () => {
+    if (!quiet) record('start','start');
+    try {
+      const value = await work(ctx);
+      if (!quiet && !ctx.lastIssue) record('end','ok');
+      return value;
+    } catch (err) {
+      if (!ctx.lastIssue || ctx.lastIssue.status === 'warn') failure('exception',err);
+      throw err;
+    }
+  });
+}
+
+// A bounded tail keeps both local HTTP and CLI reads cheap even after long runs.
+// Never take a filename from a request or follow a link to another data file.
+function readTail(file, budget) {
+  if (unsafeFile(file)) return {lines:[],bytes:0};
+  const fd = openSync(file,'r');
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) return {lines:[],bytes:0};
+    const bytes = Math.min(stat.size,budget);
+    const buffer = Buffer.alloc(bytes);
+    const length = readSync(fd,buffer,0,bytes,stat.size-bytes);
+    const lines = buffer.toString('utf8',0,length).split('\n');
+    if (bytes < stat.size) lines.shift();
+    return {lines,bytes};
+  } finally { closeSync(fd); }
+}
+
+export function readDiagnostics(env = process.env, { limit = 60, trace, runId, errorsOnly = false } = {}) {
+  const dir = folder(env);
+  const result = {dir, retentionDays, version, node:process.version, platform:process.platform, records:[],
+    skipped:0, truncated:false, writeError:writeErrors.get(dir) || ''};
+  let budget = 4 * 1024 * 1024;
+  const max = Math.max(1,Math.min(250,Number.isInteger(limit) ? limit : 60));
+  try {
+    if (!lstatSync(dir).isDirectory()) throw new Error('日志目录不是普通目录');
+    const files = readdirSync(dir).filter(name=>filePattern.test(name) && name.slice(5,15) >= firstDay(Date.now())).sort().reverse();
+    for (const name of files) {
+      const {lines,bytes} = readTail(join(dir,name),budget);
+      budget -= bytes;
+      for (let i = lines.length-1; i >= 0; i--) {
+        if (!lines[i]) continue;
+        let item;
+        try { item=JSON.parse(lines[i]); } catch { result.skipped++; continue; }
+        if (item?.schema !== 1 || !['trace','at','source','operation','stage','status'].every(k=>typeof item[k]==='string')) {
+          result.skipped++; continue;
+        }
+        if ((trace && !item.trace.startsWith(trace)) || (runId && runId !== item.runId && runId !== item.taskId) ||
+            (errorsOnly && !issue(item.status))) continue;
+        if (result.records.length === max) { result.truncated=true; return result; }
+        result.records.push(item);
+      }
+      if (!budget) { result.truncated=true; break; }
+    }
+  } catch (err) { if (err.code !== 'ENOENT') result.readError=err.message; }
+  return result;
+}

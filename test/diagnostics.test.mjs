@@ -1,0 +1,98 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { diagnosticScope, failure, identify, identifyJob, readDiagnostics, record } from '../src/core/diagnostics.mjs';
+import { dateKey } from '../src/core/safety.mjs';
+
+function fixture(t) {
+  const home = mkdtempSync(join(tmpdir(),'boss-log-'));
+  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  return {env:{BOSS_JOB_HOME:home},dir:join(home,'logs')};
+}
+
+test('并发任务隔离上下文，保留业务原文、根因和操作编号，只记录声明的字段',async t=>{
+  const {env} = fixture(t);
+  await Promise.all(['A','B'].map(key => diagnosticScope(env,'web','apply',async ()=>{
+    identify({runId:'run-'+key,headers:'private-headers'});
+    identifyJob({id:key,bossId:'hr-'+key,bossName:'林先生',company:'两字',title:'智能体研发',securityId:'private-token'});
+    await new Promise(resolve=>setImmediate(resolve));
+    record('apply.click','ok',{count:1,cookie:'private-cookie'});
+    failure('apply.receipt',Object.assign(new Error(key+' 聊天连接异常',{cause:new Error('www.example.org')}),{code:'ECONNRESET'}),{pending:true});
+  })));
+  const data = readDiagnostics(env,{errorsOnly:true});
+  assert.equal(data.records.length,2);
+  assert.equal(new Set(data.records.map(r=>r.trace)).size,2);
+  for (const r of data.records) {
+    assert.equal(r.bossId,'hr-'+r.jobId);
+    assert.equal(r.error,r.jobId+' 聊天连接异常');
+    assert.equal(r.runId,'run-'+r.jobId);
+    assert.equal(r.bossName,'林先生');
+    assert.equal(r.company,'两字');
+    assert.equal(r.code,'connection');
+    assert.equal(r.errorCode,'ECONNRESET');
+    assert.equal(r.status,'pending');
+    assert.match(r.stack,/diagnostics.test/);
+    assert.match(r.advice,/禁止自动补发/);
+    assert.equal(r.cause,'www.example.org');
+    const scoped = readDiagnostics(env,{trace:r.trace.slice(0,8)}).records;
+    assert.deepEqual(scoped.map(x=>x.stage),['apply.receipt','apply.click','start']);
+    assert.ok(scoped.every(x=>x.trace===r.trace));
+    assert.equal(readDiagnostics(env,{runId:r.runId}).records.length,2);
+  }
+  assert.doesNotMatch(JSON.stringify(readDiagnostics(env)),/private-/);
+});
+
+test('按本机日期轮转，只清理过期诊断文件，容忍半行和无关 JSON，读取不生成日志',async t=>{
+  const {env,dir} = fixture(t);
+  assert.deepEqual(readDiagnostics(env).records,[]);
+  assert.equal(existsSync(dir),false);
+  mkdirSync(dir);
+  for (const name of ['boss-2000-01-01.jsonl','audit.jsonl','boss-2000-01-01.jsonl.copy']) writeFileSync(join(dir,name),'');
+  await diagnosticScope(env,'cli','search',async ()=>{
+    identifyJob({id:'old',title:'old title'});
+    identifyJob({id:'new'});
+    record('search.filtered','ok',{counts:{scanned:15,invalid:'text'}});
+  });
+  const name = 'boss-'+dateKey()+'.jsonl';
+  assert.deepEqual(readdirSync(dir).sort(),['audit.jsonl','boss-2000-01-01.jsonl.copy',name].sort());
+  appendFileSync(join(dir,name),'{}\n{"unfinished"');
+  const data = readDiagnostics(env,{limit:2});
+  assert.equal(data.truncated,true);
+  assert.equal(data.skipped,2);
+  assert.equal(data.records.length,2);
+  assert.equal(data.records[0].jobId,'new');
+  assert.equal(data.records[0].title,undefined);
+  assert.deepEqual(data.records[1].counts,{scanned:15});
+  assert.equal(data.retentionDays,14);
+});
+
+test('日志写入失败不会改变业务结果和抛出的错误，轮询成功保持安静',async t=>{
+  const {env,dir} = fixture(t);
+  await diagnosticScope(env,'web','state',()=>true,{quiet:true});
+  assert.equal(existsSync(dir),false);
+  writeFileSync(dir,'occupied');
+  assert.equal(await diagnosticScope(env,'task','apply',()=>42),42);
+  const original = new Error('original error');
+  await assert.rejects(diagnosticScope(env,'task','apply',()=>{throw original;}),err=>err===original);
+  const result = readDiagnostics(env);
+  assert.ok(result.readError && result.writeError);
+  assert.deepEqual(result.records,[]);
+});
+
+test('分类平台提示、会话、网络和选图故障，单独的警告不吞掉后续异常',async t=>{
+  const {env} = fixture(t);
+  for (const [text,code] of [['BOSS 安全验证','platform_verification'],['沟通人数上限','platform_limit'],
+    ['登录过期','session'],['图片选择器不可用','image_picker'],['CDP timeout','timeout'],['AI 服务异常','ai']]) {
+    await assert.rejects(diagnosticScope(env,'task','apply',async ()=>{
+      failure('network',new Error('警告'),{warning:true});
+      throw new Error(text);
+    }));
+    const [error,warning] = readDiagnostics(env,{errorsOnly:true,limit:2}).records;
+    assert.equal(error.code,code);
+    assert.ok(error.advice);
+    assert.equal(warning.status,'warn');
+    assert.equal(error.trace,warning.trace);
+  }
+});

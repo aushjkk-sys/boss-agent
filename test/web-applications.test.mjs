@@ -131,6 +131,30 @@ test('本次上限和今日额度共同生效，组合按顺序预览和执行�
   assert.equal((await f.preview()).token,null);
 });
 
+test('BOSS 限额提示中止整批，点击前不计入统计，点击后待核实且不会对后续岗位发送', async t => {
+  for (const clicked of [true,false]) {
+    const seen = [];
+    const f = fixture(t,{options:{ contact:async (job,options)=>{
+      seen.push(job.id);
+      if (job.id==='b') {
+        if (clicked) options.reserve();
+        throw Error('检测到平台当日沟通人数上限提示，已立即熔断停止');
+      }
+      options.reserve();
+      return 'contacted';
+    } }});
+    const one = await f.app.next(await f.start());
+    f.tick(8000);
+    const stopped = await f.app.next(one);
+    assert.equal(stopped.state,'stopped');
+    assert.match(stopped.reason,/BOSS.*上限/);
+    assert.equal(stopped.quota.greets,clicked?2:1);
+    assert.deepEqual(stopped.entries.map(e=>e.status),['sent',clicked?'pending':'failed','waiting']);
+    await assert.rejects(f.app.next(stopped));
+    assert.deepEqual(seen,['a','b']);
+  }
+});
+
 test('账号、预览有效期、名单和招呼设置变化均阻止启动，执行中换号也停止', async t => {
   for (const change of [f=>{ f.actor.id='changed'; },f=>f.tick(600001),
     f=>saveGreetingSettings(template,f.env),f=>writeFileSync(f.file,JSON.stringify({jobs,simulationOnly:true}))]) {

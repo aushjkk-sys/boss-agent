@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { evalJs, sleep } from './cdp.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 import { chatsDir, replyLogFile } from './paths.mjs';
-import { classifyMessage, detectRiskState, getDailyUsage, recordReplyUsage } from './safety.mjs';
+import { classifyMessage, detectRiskState, getDailyUsage, recordReplyUsage, PAGE_RISK_EXPR } from './safety.mjs';
 
 export const CHAT_URL = 'https://www.zhipin.com/web/geek/chat';
 
@@ -124,8 +124,7 @@ export const READ_THREAD_EXPR = `(function () {
   });
   const hasResumeBtn = Array.from(document.querySelectorAll('.chat-conversation a, .chat-conversation button, .chat-op *')).some((el) => /发简历/.test((el.innerText || '').trim()));
   return {
-    href: location.href,
-    body: (document.body ? document.body.innerText : '').slice(0, 600),
+    ...${PAGE_RISK_EXPR},
     messageCount: messages.length,
     messages: messages.slice(-20),
     hasInput,
@@ -161,8 +160,7 @@ export function buildSendReplyExpr(text) {
     sendBtn.click();
     return {
       sent: true,
-      href: location.href,
-      body: (document.body ? document.body.innerText : '').slice(0, 600),
+      ...${PAGE_RISK_EXPR},
     };
   })()`;
 }
@@ -302,7 +300,12 @@ async function sendReply({
   env = process.env,
   now = () => Date.now(),
   readThreadImpl = readThread,
-  sendExprImpl = (c, msg) => evalJs(c, buildSendReplyExpr(msg), { timeoutMs: 8000 }),
+  sendExprImpl = async (c, msg) => {
+    const result = await evalJs(c, buildSendReplyExpr(msg), { timeoutMs: 8000 });
+    if (!result?.sent || detectRiskState(result).risk) return result;
+    await sleep(500);
+    return { ...result, ...await evalJs(c, PAGE_RISK_EXPR, { timeoutMs: 2500 }) };
+  },
 } = {}) {
   const message = String(text || '').trim();
   if (!message) throw new Error('回复内容 text 不能为空');

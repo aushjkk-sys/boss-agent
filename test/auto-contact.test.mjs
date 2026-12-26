@@ -182,6 +182,22 @@ test('预检查后页面被用户切走，最终同一次 JS 中重新核实并�
   assert.equal(p.events.includes('click'), false);
 });
 
+test('识别长 JD 之后短暂出现的可见限额提示，忽略隐藏提示，禁止按成功处理', async () => {
+  for (const visible of [false,true]) {
+    let elapsed = 0;
+    const p = page({ options:{ wait:async ms=>{ elapsed+=ms; } } });
+    const original = p.context.document.querySelectorAll;
+    p.context.document.body = { innerText:'岗位介绍'.repeat(300) };
+    p.context.document.querySelectorAll = selector =>
+      selector.includes('.toast,') && elapsed>0 && elapsed<1200 ? [{
+        innerText:'今日主动沟通人数已达上限', getBoundingClientRect:()=>({width:visible?250:0,height:60}),
+      }] : original(selector);
+    if (visible) await assert.rejects(p.run(),/沟通人数上限/);
+    else assert.equal(await p.run(),'contacted');
+    assert.deepEqual(p.events,['navigate','reserve','click','close']);
+  }
+});
+
 test('已沟通、页面跳走、点击无结果或出现平台上限不记新成功', async () => {
   const old = page({ options: { inspect: async () => after } });
   assert.equal(await old.run(), 'already_greeted');

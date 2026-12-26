@@ -1,5 +1,5 @@
 import { evalJs, sleep } from './cdp.mjs';
-import { detectRiskState } from './safety.mjs';
+import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 
 export function buildDetailUrl(job) {
   const id = typeof job === 'string' ? job : job?.id;
@@ -17,15 +17,13 @@ export const INSPECT_STARTCHAT_EXPR = `(function () {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   }) || btns[0] || null;
-  const body = (document.body ? document.body.innerText : '').slice(0, 600);
   return {
-    href: location.href,
+    ...${PAGE_RISK_EXPR},
     hasJd: Boolean(document.querySelector('.job-sec-text')),
     found: Boolean(visible),
     label: visible ? (visible.innerText || '').trim() : '',
     isFriend: visible ? String(visible.getAttribute('data-isfriend') || '') : '',
     dataUrl: visible ? String(visible.getAttribute('data-url') || '') : '',
-    body,
   };
 })()`;
 

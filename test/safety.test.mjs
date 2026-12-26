@@ -40,6 +40,10 @@ test('detectRiskState 准确识别验证码、当日上限与登录失效', () =
   assert.equal(detectRiskState({ body: '请完成安全验证后继续' }).type, 'captcha');
   assert.equal(detectRiskState({ href: 'https://www.zhipin.com/web/user/security-check' }).type, 'captcha');
   assert.equal(detectRiskState({ body: '今日沟通人数已达上限，明天再试' }).type, 'daily_limit');
+  for (const body of ['今日主动沟通人数已达到上限', '本日开聊次数已用完', '打招呼次数已耗尽', '今日发送消息已达上限']) {
+    assert.equal(detectRiskState({ body }).type, 'daily_limit');
+  }
+  assert.equal(detectRiskState({ body: '发送过于频繁' }).type, 'captcha');
   assert.equal(detectRiskState({ body: '登录后查看更多岗位' }).type, 'login_required');
   assert.equal(detectRiskState({ body: '岗位职责：负责产品设计', href: 'https://www.zhipin.com/job_detail/a.html' }).risk, false);
 });

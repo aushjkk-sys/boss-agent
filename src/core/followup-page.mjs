@@ -2,7 +2,7 @@ import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { CHAT_URL, INBOX_API_EXPR, normalizeInboxItem } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
 import { readRuntime } from './runtime.mjs';
-import { detectRiskState, classifyMessage } from './safety.mjs';
+import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
 import { inspectReplyHistory } from './reply-history.mjs';
 
 export class FollowupError extends Error {}
@@ -52,7 +52,7 @@ export function expectLatest(items, expected, { neverRepliedOnly = false } = {})
 }
 
 async function checkPage(cdp) {
-  const state = await evalJs(cdp, '({href:location.href, body:document.body?.innerText.slice(0,600)})', { timeoutMs: 3500 });
+  const state = await evalJs(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
   const risk = detectRiskState(state || {});
   if (risk.risk) stop(risk.reason);
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
@@ -272,6 +272,7 @@ export function deliverFollowup({ env, identity, expected, parts, text, reserve,
       if ((await run('send'))?.status !== 'clicked') stop('未能核实发送动作，请检查原会话');
       for (let i = 0; i < 9; i++) {
         await sleep(500);
+        await checkPage(tab);
         const receipt = await run('receipt');
         if (receipt?.status !== 'confirmed') continue;
         const matches = (await readList(tab)).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);

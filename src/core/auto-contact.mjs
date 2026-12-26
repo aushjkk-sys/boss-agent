@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { evalJs, sleep } from './cdp.mjs';
 import { findChrome } from './chrome.mjs';
 import { DETAIL_EXPR } from './detail.mjs';
-import { detectRiskState } from './safety.mjs';
+import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 import { openSession } from './session.mjs';
 
 // Re-read the original detail fields and click in the same page task. The tab
@@ -128,7 +128,10 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     const click = await evaluate(cdp, guardedClick(job, true, partial), { timeoutMs: 8000 });
     if (click?.status === 'changed' || click?.status === 'blocked') return click.status;
     if (click?.status !== 'clicked') throw new Error('无法确认点击结果');
-    await wait(2500);
+    // Short-lived limit notices may disappear by the normal receipt check.
+    await wait(500);
+    checkRisk(await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 }));
+    await wait(2000);
     let after = await inspect(cdp, 3000);
     checkRisk(after);
     if (greeting) {

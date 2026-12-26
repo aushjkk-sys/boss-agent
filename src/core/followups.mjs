@@ -278,7 +278,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       if (reserved) {
         entry.status = 'pending';
         run.state = 'stopped';
-        run.reason = entry.reason = '发送结果待核实，已停止且不会补发';
+        const why = err instanceof FollowupError && /上限|安全验证|操作频繁/.test(err.message) ? err.message + '。' : '';
+        run.reason = entry.reason = why + '发送结果待核实，已停止且不会补发';
       } else if (run.ticket !== current || run.state !== 'running') {
         entry.status = 'waiting';
       } else if (err instanceof FollowupSkip) {

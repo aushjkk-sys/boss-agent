@@ -22,7 +22,7 @@ const safeReason = reason => {
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
   if (/安全验证|频繁操作|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
-  if (/上限|额度/.test(text)) return '今日可用沟通额度不足';
+  if (/上限|额度|次数已用完|明天再试/.test(text)) return 'BOSS 提示沟通已达上限，本轮已停止';
   if (/过期|到期/.test(text)) return '本次授权已到期，请重新预览';
   if (/简历|设置已变化/.test(text)) return '简历或招呼语设置已变化，请重新预览';
   if (/已有投递/.test(text)) return '另一个投递或跟进任务正在使用该账号';
@@ -203,7 +203,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (interrupted && !reserved) entry.status = 'waiting';
       else {
         entry.status = reserved ? 'pending' : 'failed';
-        entry.reason = reserved ? '已尝试沟通，结果待核实，请勿补发' : safeReason(err.message);
+        const why = safeReason(err.message);
+        entry.reason = reserved ? why + '。本次结果待核实，请勿补发' : why;
         run.state = 'stopped';
         run.reason = entry.reason;
       }

@@ -21,9 +21,21 @@ export const DEFAULT_SAFETY = {
   daily: {},
 };
 
-const CAPTCHA_RE = /安全验证|请完成验证|验证身份|滑块验证|账号异常|操作过于频繁|行为异常/;
-const LIMIT_RE = /今日沟通.{0,8}上限|已达今日上限|沟通过多|次数已用完|明天再试|开聊人数已达上限/;
+const CAPTCHA_RE = /安全验证|请完成验证|验证身份|滑块验证|账号异常|(?:操作|发送|沟通|请求)(?:过于|太|过)?频繁|行为异常/;
+const LIMIT_RE = /(?:沟通|开聊|打招呼|聊天|发起会话|消息发送|发送消息).{0,14}(?:上限|已满|用完|用尽|耗尽|次数不足|额度不足|受限)|已达今日上限|沟通过多|次数已用完|明天再试/;
 const LOGIN_RE = /登录后查看|登录\/注册|请先登录|扫码登录/;
+
+// Platform alerts are often appended after the entire JD or inbox. Read
+// visible warnings separately, without copying a full conversation or JD.
+export const PAGE_RISK_EXPR = `(() => {
+  const notices = Array.from(document.querySelectorAll(
+    '.toast,.ui-toast,.toast-content,.boss-toast,.dialog-wrap,.dialog-content,.ui-dialog,[role="alert"],[role="dialog"]'
+  )).filter(el => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  }).map(el => (el.innerText || '').slice(0, 400));
+  return { href:location.href, body:[...notices, (document.body?.innerText || '').slice(0, 600)].join('\\n') };
+})()`;
 
 const HANDOFF_RULES = [
   {

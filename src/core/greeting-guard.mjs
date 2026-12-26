@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { readRuntime } from './runtime.mjs';
-import { detectRiskState } from './safety.mjs';
+import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 import { cleanDraft, GreetingError, validateSequence } from './greetings.mjs';
 import { INBOX_API_EXPR, normalizeInboxItem } from './chat.mjs';
 import { recruiterKey } from './tracker.mjs';
@@ -200,7 +200,10 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   if (inline) await checkGreetingInbox(cdp, job, recipientKey, evaluate, previous);
   beforeMessage?.(text);
   if (await run(inline ? 'send-inline' : 'send') !== 'clicked') throw new GreetingError('招呼框状态发生变化，已停止，请核实');
-  await wait(1200);
+  await wait(500);
+  const risk = detectRiskState(await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 }));
+  if (risk.risk) throw new GreetingError(risk.reason);
+  await wait(700);
   if (await run('confirm') !== 'confirmed') throw new GreetingError('无法确认招呼语发送结果，已停止，请勿重复发送');
 }
 

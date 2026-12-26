@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { greetingNotice } from './mode-notices.js';
 
 const $ = id => document.getElementById(id);
 const labels = { platform:'BOSS 平台', template:'随机模板', fallback:'备用模板', ai:'AI 文案' };
@@ -229,8 +230,17 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     await render();
   }
 
-  modes.forEach(r => listen(r,'change', () => { if (r.checked) { draft.mode = r.value; return render(); } }));
-  listen($('greetProvider'),'change', () => { draft.provider = $('greetProvider').value; return render(); });
+  modes.forEach(r => listen(r,'change', () => {
+    if (!r.checked) return;
+    draft.mode = r.value;
+    toast(greetingNotice(draft.mode,draft.provider));
+    return render();
+  }));
+  listen($('greetProvider'),'change', () => {
+    draft.provider = $('greetProvider').value;
+    toast(greetingNotice(draft.mode,draft.provider));
+    return render();
+  });
   listen($('greetExample'),'change', () => preview());
   click('generateGreeting', () => preview(true));
   listen($('sequenceInterval'), 'input', () => {

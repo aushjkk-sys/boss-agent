@@ -40,7 +40,7 @@ function toast(message) {
   clearTimeout(toastTimer);
   $('toast').textContent = message;
   $('toast').hidden = false;
-  toastTimer = setTimeout(() => $('toast').hidden = true, 3100);
+  toastTimer = setTimeout(() => $('toast').hidden = true, message.length > 26 ? 5600 : 3100);
 }
 function alertUser(message = '') {
   $('alert').hidden = !message;

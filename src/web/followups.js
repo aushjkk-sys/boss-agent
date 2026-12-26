@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { followupNotice } from './mode-notices.js';
 
 const $ = id => document.getElementById(id);
 const formatTime = t => new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
@@ -108,13 +109,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     const { mode, templates } = settings;
     const ai = mode === 'ai';
     $('followCopy').hidden = ai;
-    $('followModeHint').textContent = ({
-      fixed:'向每位 HR 发送上方这一条，可插入岗位变量。',
-      random:'每位 HR 从模板库选一条，以预览为准。',
-      sequence:'按上方顺序分别发送 2～3 条，可用箭头调整顺序。',
-      ai:config.aiAvailable ? '点击生成时，仅将岗位、公司和城市发给 DeepSeek。不会发送简历或聊天内容，可能产生费用。' :
-        '需要在启动管理台时配置 DEEPSEEK_API_KEY。未配置时不能生成或发送 AI 跟进消息。',
-    })[mode];
+    $('followModeHint').textContent = followupNotice(mode,config.aiAvailable);
     $('followAdd').hidden = ai || mode === 'fixed' || templates.length >= 3;
     $('followTemplates').innerHTML = (mode === 'fixed' ? templates.slice(0,1) : templates).map((s, i) =>
       '<div class="fu-template"><textarea rows="3" maxlength="200" aria-label="跟进文案 ' + (i+1) + '" data-copy="' + i +
@@ -356,6 +351,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   listen($('followModes'),'change',e => {
     settings.mode = e.target.value;
+    toast(followupNotice(settings.mode,config.aiAvailable));
     if (settings.mode === 'ai' || settings.mode === 'fixed') {
       settings.templates = settings.templates.filter((text, i) => text.trim() || (!i && settings.mode === 'fixed'));
       if (!settings.templates.length) settings.templates = [...config.settings.templates];

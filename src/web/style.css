@@ -213,7 +213,7 @@ dialog::backdrop { background:#07192865 }
 #dialogBody .meta { font-size:14px; color:var(--muted); margin:5px 0 12px }
 #dialogFoot { justify-content:flex-end; border-bottom:0; border-top:1px solid var(--line); flex-wrap:wrap }
 #dialogFoot:empty { display:none }
-#toast { position:fixed; z-index:15; bottom:30px; left:50%; transform:translateX(-50%); background:#193443; color:white; border-radius:9px; box-shadow:0 5px 20px #11233126; padding:12px 22px; font-size:14px; max-width:90vw; width:max-content }
+#toast { position:fixed; z-index:15; bottom:30px; left:50%; transform:translateX(-50%); background:#193443; color:white; border-radius:9px; box-shadow:0 5px 20px #11233126; padding:12px 22px; font-size:14px; max-width:min(90vw,580px); line-height:1.7; width:max-content; pointer-events:none }
 .spinning svg { animation:spin 1s linear infinite }
 @keyframes spin { to { transform:rotate(360deg) } }
 .mobile-meta { display:none }

@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { activityLabel } from './activity.js';
+import { chosenImage, imageReview } from './resume-image.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 智能' };
@@ -34,7 +35,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     }).join('');
     return '<div class="apply-bar apply-summary"><strong>本次将处理 ' + selected.length + ' 个岗位</strong>' +
       '<button id="applySettings">' + icon('message',16) + esc(modes[mode]) + ' · 修改</button></div>' +
-      (mode === 'platform' ? '<p>只点击「立即沟通」，招呼语由 BOSS 的自动招呼设置决定。</p>' :
+      (mode === 'platform' ? '<p>点击「立即沟通」后，招呼语由 BOSS 的自动招呼设置决定。</p>' :
         '<p>请先关闭 BOSS 的自动招呼。发送前会核对开关和会话，避免重复发送。</p>') +
       (remote ? '<div class="notice warn">本次仅展示备用模板。确认后会将简历和 JD 片段发给 DeepSeek 生成实际文案，可能产生费用。生成失败时使用备用模板。</div>' : '') +
       (skipped.length ? '<details class="apply-skips"' + (rows ? '' : ' open') + '><summary>跳过或暂缓 ' + skipped.length +
@@ -57,6 +58,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       '<span id="applyQuota">正在核对投递记录…</span></div><label>本次最多 <input id="applyLimit" aria-label="本次投递上限" ' +
       'type="number" min="1" max="' + ids.length + '" step="1" placeholder="全部"> 个</label></div>' +
       (data.prefs.activeStatus || data.prefs.activeDays ? '<p>招聘者须满足「' + esc(activityLabel(data.prefs)) + '」，投递时以最新详情为准，无法核实时跳过。</p>' : '') +
+      '<label class="picture-choice"><input type="checkbox" id="applyImage" autocomplete="off">本次在招呼确认后追加图片简历</label>' +
       '<div id="applyPreview" aria-live="polite"></div></section>',
       '<div id="applyHint" role="status"></div><button class="btn" id="applyCancel">取消</button>' +
       '<button class="btn primary" id="applyConfirm" disabled>核对名单中…</button>');
@@ -75,15 +77,18 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     }
     async function loadLatest(stamp) {
       try {
-        const result = await call('preview', { ...data, limit:limit.value ? Number(limit.value) : undefined });
+        const image = await chosenImage(api,$('applyImage').checked);
+        if (!current() || stamp !== sequence) return;
+        const result = await call('preview', { ...data, imageId:image?.id, limit:limit.value ? Number(limit.value) : undefined });
         if (!current() || stamp !== sequence) return;
         plan = result;
         updateUsage(plan.quota);
         $('applyQuota').textContent = '每岗随机间隔 ' + plan.quota.applyIntervalSeconds.join('～') + ' 秒 · BOSS 提示上限时停止';
-        body.innerHTML = reviewList(plan);
+        body.innerHTML = imageReview(plan.selected.length && !plan.demo ? image : null,
+          '仅限本次新联系且已确认招呼的招聘者，每人一张。') + reviewList(plan);
         click('applySettings', () => { closeDialog(); return navigate('greetings'); });
         hint.textContent = plan.demo ? '回测数据仅供预演' : !plan.selected.length ? '没有可投递的岗位' :
-          !plan.token ? '请先登录 BOSS，再重新预览' : '将真实联系招聘者，不发送简历附件';
+          !plan.token ? '请先登录 BOSS，再重新预览' : image ? '将真实联系招聘者并尝试发送图片' : '将真实联系招聘者，不发图片';
         confirm.textContent = plan.token ? '确认投递 ' + plan.selected.length + ' 个' : plan.demo ? '仅预演' : '确认投递';
         confirm.disabled = !plan.token;
       } catch (err) {
@@ -95,7 +100,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
         }
       }
     }
-    listen(limit,'input', () => {
+    function recheck() {
       clearTimeout(debounce);
       const stamp = ++sequence;
       plan = null;
@@ -106,15 +111,17 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       if (!limit.validity.valid) { hint.textContent = '留空投全部，或输入 1～' + ids.length + ' 的整数'; return; }
       hint.textContent = '正在更新名单…';
       debounce = setTimeout(() => load(stamp), 230);
-    });
+    }
+    listen(limit,'input',recheck);
+    listen($('applyImage'),'change',recheck);
     click('applyConfirm', async () => {
       if (submitting || !plan?.token || !current()) return;
       submitting = opening = true;
-      confirm.disabled = limit.disabled = $('applyCancel').disabled = $('applySettings').disabled = true;
+      confirm.disabled = limit.disabled = $('applyImage').disabled = $('applyCancel').disabled = $('applySettings').disabled = true;
       confirm.textContent = '正在核对账号…';
       update();
       try {
-        const started = await call('start', { token:plan.token, confirm:true });
+        const started = await call('start', { token:plan.token, confirm:true, imageId:plan.imageId });
         const proceed = current() && visible && state.view === 'jobs';
         if (current()) closeDialog();
         if (!proceed) {

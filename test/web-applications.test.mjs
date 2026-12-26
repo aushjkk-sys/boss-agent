@@ -11,6 +11,7 @@ import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
 import { startWeb } from '../src/web/server.mjs';
+import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
 const prefs = { directions:['Java'], cities:['杭州'] };
 const jobs = ['a','b','c','d'].map(id => ({ id, title:'Java 开发 ' + id, city:'杭州', company:'示例云',
@@ -45,6 +46,45 @@ function fixture(t, { data = jobs, options = {}, report = false } = {}) {
   const start = async patch => app.start({ token:(await preview(patch)).token, confirm:true });
   return { app, home, env, file, source, actor, request, preview, start, sent, deps, tick:ms => { now+=ms; } };
 }
+
+const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('一键海投图片绑定到预览版本，确认后删除不会继续投递',async t=>{
+  const f = fixture(t), imageId = picture(f.env);
+  const p = await f.preview({imageId});
+  assert.equal(p.imageId,imageId);
+  assert.doesNotMatch(JSON.stringify(p),/base64/);
+  await assert.rejects(f.app.start({token:p.token,confirm:true}),/核对图片/);
+  const job = await f.app.start({token:p.token,confirm:true,imageId});
+  removeResumeImage(f.env,imageId);
+  assert.equal((await f.app.next(job)).state,'stopped');
+  assert.equal(f.sent.length,0);
+});
+test('一键海投逐人追加图片，图片回执丢失时保留已确认的投递并停止后续岗位',async t=>{
+  for (const confirmed of [true,false]) {
+    let images = 0;
+    const f = fixture(t,{options:{imageOptions:{
+      inbox:async()=>({identity:f.actor.id,items:[{...jobs[0],jobId:'a',uid:1,mid:'1',time:f.deps.now(),
+        lastMsg:'您好',direction:'outgoing'}]}),
+      deliver:async ({expected,image,reserve})=>{
+        assert.equal(image.id,imageId);
+        reserve();
+        images++;
+        return confirmed ? {...expected,mid:'2',lastMsg:'[图片]'} : null;
+      },
+    }}});
+    const imageId = picture(f.env);
+    const p = await f.preview({imageId});
+    const job = await f.app.start({token:p.token,confirm:true,imageId});
+    const result = await f.app.next(job);
+    assert.equal(result.entries[0].status,'sent');
+    assert.equal(result.entries[1].status,'waiting');
+    assert.equal(result.state,confirmed ? 'running' : 'stopped');
+    assert.match(result.entries[0].reason,confirmed ? /图片简历已确认/ : /图片发送结果待核实/);
+    assert.equal(images,1);
+    assert.equal(f.sent.length,1);
+    assert.equal(loadTracker(f.env).jobs.a.status,'applied');
+  }
+});
 
 test('Web 海投按所选顺序预览，跳过失效、已投和同一招聘者，支持无评分的搜索卡片', async t => {
   const f = fixture(t,{ data:[jobs[0],jobs[1],{ ...jobs[2],bossId:jobs[0].bossId },{ ...jobs[3],valid:false }] });

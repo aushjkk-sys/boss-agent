@@ -11,6 +11,7 @@ import { filterPrefs } from '../core/matching.mjs';
 import { getDailyUsage, dateKey, randomApplyDelayMs, detectRiskState, PAGE_RISK_EXPR } from '../core/safety.mjs';
 import { loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { loadResume } from '../core/resume.mjs';
+import { imageId, requireImage } from '../core/resume-image.mjs';
 import { contactRecruiterKey } from '../core/tracker.mjs';
 import { InputError } from './workspace.mjs';
 
@@ -89,7 +90,7 @@ const isActive = run => ['running','paused'].includes(run?.state);
 // One server-owned preview, then one short-lived run. No worker, timers or
 // saved confirmation: only a fresh, single-use ticket can advance one posting.
 export function createApplications({ workspace, env, now = Date.now, getIdentity = sessionIdentity,
-  connect = connectBrowser, contact = contactJob, generate, random = Math.random }) {
+  connect = connectBrowser, contact = contactJob, generate, random = Math.random, imageOptions }) {
   let plan, run, working = false, nextAt = 0;
   const expired = task => now() >= task.until || dateKey(now()) !== task.day;
   const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的沟通统计文件'); } });
@@ -107,9 +108,11 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     expire();
     check(!working && !isActive(run), '已有投递任务，请先结束本轮');
   }
-  async function preview({ source, ids, prefs, limit }) {
+  async function preview({ source, ids, prefs, limit, imageId:requested }) {
     idle();
     plan = null;
+    const picture = imageId(requested);
+    requireImage(env,picture);
     check(limit === undefined || (Number.isSafeInteger(limit) && limit >= 1), '本次投递上限应为正整数');
     const batch = workspace.applicationBatch(source, ids, prefs);
     const settings = loadGreetingSettings(env);
@@ -122,9 +125,9 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     try {
       const account = entries.length && !demo ? await identity() : null;
       const token = account ? randomUUID() : null;
-      if (token) plan = { token, entries, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
+      if (token) plan = { token, entries, picture, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
         day:usage.day, version:version(settings), until:now() + 10 * minute };
-      return { token, demo, quota:usage, mode:settings.mode, remote:settings.mode === 'ai' && settings.provider === 'deepseek',
+      return { token, demo, imageId:picture, quota:usage, mode:settings.mode, remote:settings.mode === 'ai' && settings.provider === 'deepseek',
         selected:entries.map(({ job, item }) => ({ ...publicCard(job), greetingSource:item.greetingSource,
           messages:item.greetingMessages || (item.greeting ? [item.greeting] : []), intervalSeconds:item.intervalSeconds })),
         skipped:result.skipped.map(({ id, title, company, reason }) => ({ id, title, company,
@@ -144,9 +147,11 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       entries:run.entries.map(({ job, status, reason, confirmed }) => ({ ...publicCard(job), status, reason, confirmed })) };
   }
 
-  async function start({ token, confirm }) {
+  async function start({ token, confirm, imageId:approved }) {
     idle();
     check(token && token === plan?.token && confirm === true && !expired(plan), '请先确认当前有效的投递预览');
+    check(imageId(approved) === plan.picture,'请重新核对图片简历');
+    requireImage(env,plan.picture);
     const agreed = plan;
     plan = null;
     working = true;
@@ -191,6 +196,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         throw new InputError('任务已暂停或停止');
       }
       check(version(loadGreetingSettings(env)) === run.version, '简历或招呼语设置已变化');
+      requireImage(env,run.picture);
     };
     try {
       verifyScope();
@@ -198,6 +204,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       session = await connect(env);
       const result = await executeApply({ cdp:session.cdp, port:session.port, jobs:[entry.job],
         candidates:[entry.item], now, env, generate, verifyScope,
+        picture:run.picture ? {...imageOptions, id:run.picture, canSend:()=>run.state === 'running'} : null,
         getIdentity:async (_, port) => {
           check(await identity(port) === run.identity, '账号已变化');
           return run.identity;
@@ -216,13 +223,20 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       const outcome = result.results[0];
       if (outcome.status === 'pending') reserved = true;
       if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
-      if (result.aborted) throw new InputError(result.abortReason);
+      if (result.aborted && !outcome.attachment) throw new InputError(result.abortReason);
       if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
         entry.status = 'skipped';
         entry.reason = excluded || outcome.reason || 'BOSS 显示此前已经沟通';
       } else {
         entry.status = 'sent';
         entry.reason = outcome.greetingSource === 'fallback' ? '已使用备用模板' : '';
+        if (outcome.attachment) {
+          entry.reason = [entry.reason,outcome.attachment.reason].filter(Boolean).join('。');
+          if (result.aborted) {
+            run.state = 'stopped';
+            run.reason = '首次沟通已确认。' + outcome.attachment.reason;
+          }
+        }
       }
     } catch (err) {
       if (interrupted && !reserved) entry.status = 'waiting';

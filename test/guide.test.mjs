@@ -40,6 +40,11 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  const notices = results.split('id="guide-contact-notices"')[1].split('</section>')[0];
+  for (const word of ['测试账号实投','3 次任务 · 84 次尝试','确认沟通 82 人','78 个公司名','本机累计 152 次',
+    '已沟通 150 位','调试期间恢复 3 次','单次启动离线回放','120 次提醒只确认 1 次','尚未从零连续实投 150 家']) {
+    assert.ok(notices.includes(word),word);
+  }
   const edited = results.split('id="guide-edited-keywords"')[1].split('</section>')[0];
   for (const word of ['新版默认保留原词','用新提示词独立提取 3 次','另从 Web 提取 1 次','4 次均未加「工程师」','未新增投递','改版前的两组实投',
     '只搜「agent实习」','只提取 1 次','396 毫秒','智能体开发工程师','手动只留原词','没有再次调用 AI',

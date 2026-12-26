@@ -13,6 +13,7 @@ import { recordGreetUsage, getDailyUsage, PAGE_RISK_EXPR } from '../src/core/saf
 import { classifyTaskJob, saveGreetingSettings, loadGreetingSettings } from '../src/core/greetings.mjs';
 import { searchTaskPage } from '../src/core/search.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
+import { LAST_REASON, PAUSE_REASON } from '../src/core/contact-guard.mjs';
 import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
@@ -71,6 +72,82 @@ function fixture(t, overrides = {}) {
   };
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
+
+test('后台任务按平台最后一次提示结束，确认当岗后不再投下一个，不受本地计数影响',async t=>{
+  const calls=[];
+  const f=fixture(t,{contact:async(job,o)=>{
+    calls.push(job.id);
+    o.reserve();
+    o.onNotice({kind:'last'});
+    o.stopAfterContact(LAST_REASON);
+    return 'contacted';
+  }});
+  recordGreetUsage(3,f.env,f.now());
+  await f.start();
+  const done=await f.drain();
+  assert.equal(done.state,'stopped');
+  assert.equal(done.counts.sent,1);
+  assert.equal(done.counts.pending,0);
+  assert.match(done.reason,/已确认.*最后一次/);
+  assert.deepEqual(calls,['a']);
+  assert.equal(loadTracker(f.env).jobs.a.status,'applied');
+  assert.equal(getDailyUsage(f.env,f.now()).greets,4);
+});
+
+test('未知弹窗发生在点击后会暂停，人工恢复仍跳过已预留的岗位',async t=>{
+  const calls=[];
+  const f=fixture(t,{contact:async(job,o)=>{
+    calls.push(job.id);
+    o.reserve();
+    if(job.id==='a') throw Error(PAUSE_REASON);
+    return 'contacted';
+  }});
+  const {id}=await f.start();
+  const paused=await f.drain();
+  assert.equal(paused.state,'paused');
+  assert.equal(paused.counts.pending,1);
+  assert.deepEqual(calls,['a']);
+  await f.center.control({id,action:'resume',confirm:true});
+  const done=await f.drain();
+  assert.deepEqual(calls,['a','b','c']);
+  assert.equal(done.counts.pending,1);
+  assert.equal(done.counts.sent,2);
+  assert.equal(loadTracker(f.env).jobs.a.status,'pending');
+});
+
+test('人工恢复只核对暂停前的真实发出记录，过期或错岗回执不会补记成功',async t=>{
+  for (const which of ['new','late','wrong']) {
+    let calls=0, lookups=0, clickTime;
+    const f=fixture(t,{contact:async(_,o)=>{
+      calls++;
+      o.reserve();
+      clickTime=f.now();
+      throw Error(PAUSE_REASON);
+    },connect:async()=>({port:0,cdp:{close(){},async send(method,{expression}){
+      assert.equal(method,'Runtime.evaluate');
+      assert.match(expression,/getGeekFriendList/);
+      lookups++;
+      const ts=clickTime+(which==='late'?45000:200);
+      const job=raw('a');
+      const row={encryptJobId:which==='wrong'?'z':job.id,encryptBossId:job.bossId,
+        brandName:job.company,name:job.bossName,uid:100,lastTS:ts,unreadMsgCount:0,itemType:0,chatStatus:0,
+        lastMsg:'测试招呼',lastMessageInfo:{showText:'测试招呼',msgId:1,msgTime:ts,fromId:90,toId:100}};
+      return {result:{value:{code:0,list:[row]}}};
+    }}})});
+    const {id}=await f.start({limit:1});
+    await f.drain();
+    await f.center.control({id,action:'resume',confirm:true});
+    const done=await f.drain();
+    assert.equal(lookups,1);
+    assert.equal(calls,1);
+    assert.equal(done.counts.sent,Number(which==='new'));
+    assert.equal(done.counts.pending,Number(which!=='new'));
+    assert.equal(done.state,which==='new'?'done':'stopped');
+    assert.match(done.reason,which==='new'?/已达到/:/待核实/);
+    assert.equal(done.counts.attempted,1);
+    assert.equal(loadTracker(f.env).jobs.a.status,which==='new'?'applied':'pending');
+  }
+});
 
 test('后台日志按任务关联筛选和发送，原始平台提示与待核实记录同时保留',async t=>{
   const f = fixture(t,{
@@ -187,7 +264,7 @@ test('只用 AI 提词后，预览、翻页、暂停、恢复、复用均沿用�
   assert.deepEqual(copied.config,done.config);
 });
 
-test('预览只授权搜索条件，不能注入岗位或扩大数量，单次令牌不重放，按已尝试数停止', async t => {
+test('预览只授权搜索条件，不能注入岗位或扩大数量，单次令牌不重放，按已确认数停止', async t => {
   const f = fixture(t);
   for (const patch of [{ name:'' }, { prefs:{} }, { limit:0 }, { pages:1.2 }, { mode:'invalid' }, { ai:true }]) {
     await assert.rejects(f.center.preview({ ...params,...patch }));

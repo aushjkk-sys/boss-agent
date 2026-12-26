@@ -3,11 +3,13 @@ import { diagnosticScope, failure, identify, identifyJob, record } from '../core
 import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
 import { planSelectedJobs, executeApply } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
+import { PAUSE_REASON } from '../core/contact-guard.mjs';
 import { resolveCities } from '../core/city.mjs';
 import { searchTaskPage } from '../core/search.mjs';
 import { getDailyUsage, randomApplyDelayMs } from '../core/safety.mjs';
 import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
-import { contactRecruiterKey, recordSeen } from '../core/tracker.mjs';
+import { contactRecruiterKey, recordSeen, loadTracker, markJobStatus } from '../core/tracker.mjs';
+import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
 import { imageId } from '../core/resume-image.mjs';
 import { InputError } from './workspace.mjs';
 import { connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
@@ -126,6 +128,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       current = task;
       identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId});
       record(fresh ? 'task.created' : 'task.resumed');
+      if (!fresh && task.reason?.includes(PAUSE_REASON) && task.priorPending && task.config.mode === 'platform') {
+        task.recheckId = task.queue[0]?.id;
+      }
       task.state = 'running';
       task.reason = '';
       task.current = '';
@@ -196,8 +201,16 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     return task.account;
   }
   function advance(task) {
-    if (task.config.limit && task.counts.attempted >= task.config.limit) {
+    const { limit } = task.config;
+    const { sent, pending } = task.counts;
+    if (limit && sent >= limit) {
       finish(task, 'done', '已达到本次指定投递数量');
+      return;
+    }
+    // An uncertain click may already have succeeded. Reserve it against
+    // the authorized maximum without reporting it as a confirmed contact.
+    if (limit && sent + pending >= limit) {
+      finish(task, 'stopped', '仍有 ' + pending + ' 个沟通结果待核实，已停止以免超出本次投递数量');
       return;
     }
     if (task.queue.length || !task.loaded) return;
@@ -207,7 +220,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       task.group++;
       task.signatures = [];
       if (task.group >= totalGroups(task.config)) {
-        finish(task, 'done', '所有搜索组已完成');
+        finish(task, 'done', limit ? '所有搜索组已完成，符合条件的新岗位不足，已确认 ' + sent + ' / ' + limit + ' 个' : '所有搜索组已完成');
         return;
       }
       task.page = 1;
@@ -227,7 +240,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     }
     await verifyIdentity(task, session.port);
     const cityCode = task.cityCodes[Math.floor(task.group / config.prefs.keywords.length)];
-    const { jobs, hasMore } = await search({ cdp:session.cdp, query, city:cityCode, page:task.page });
+    const { jobs, hasMore } = await search({ cdp:session.cdp, query, city:cityCode, page:task.page, env });
     await verifyIdentity(task, session.port);
     check(Array.isArray(jobs) && typeof hasMore === 'boolean', '搜索结果无法确认');
     task.counts.pages++;
@@ -269,6 +282,25 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   async function applyOne(task, session) {
     const card = task.queue[0];
     const config = task.config;
+    if (task.recheckId === card.id) {
+      // Resume can settle an interrupted platform greeting by reading the
+      // existing chat. Neither branch retries the original click.
+      delete task.recheckId;
+      const prior = loadTracker(env).jobs[card.id];
+      const at = Date.parse(prior?.updatedAt);
+      const sameAttempt = prior?.status === 'pending' && at >= task.created && at <= task.updated;
+      if (sameAttempt && prior.recruiterKey && prior.recruiterKey === contactRecruiterKey(card,env) &&
+          await pausedPlatformReceipt(session.cdp,card,prior.recruiterKey,at).catch(()=>false)) {
+        await verifyIdentity(task,session.port);
+        markJobStatus([card.id],'applied',{env,job:card,now:now(),note:'暂停后已核实同一岗位和招聘者的发出记录'});
+        task.counts.pending = --task.priorPending;
+        task.counts.sent++;
+        task.queue.shift();
+        record('apply.reconciled','ok',{result:'outgoing'});
+        log(task,now,label(card),'已从原会话核实，未重复发送','ok');
+        return;
+      }
+    }
     const readSettings = () => settingsFor(config, env).settings;
     const result = planSelectedJobs({ jobs:[card], settings:readSettings(), env, now:now() });
     if (!result.selected.length) {
@@ -290,6 +322,12 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         verify(task);
         contactRecruiterKey(job, env);
         return contact(job, { ...options,
+          onNotice:({kind,count,remaining}) => {
+            const note = {reminder:'收到次数提醒',last:'本次是最后一次沟通',limit:'今日沟通已达上限'}[kind];
+            log(task,now,'BOSS 平台提示',note + (count == null ? '' : ' · 今日已沟通 ' + count + ' 次') +
+              (remaining == null ? '' : ' · 提示时还剩 ' + remaining + ' 次'),
+              kind === 'reminder' ? 'info' : 'warn');
+          },
           onSkip:why => { excluded = why; },
           prepareJob:async (cdp, source) => {
             const live = await detail(cdp, source, config.prefs, undefined, why => { excluded = why; });
@@ -310,7 +348,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
             options.reserve();
             task.pending = true;
             task.counts.attempted++;
-            task.counts.pending = 1;
+            task.counts.pending = (task.priorPending || 0) + 1;
             task.phase = '确认沟通结果';
             store.write(task);
           },
@@ -318,8 +356,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       },
     });
     const entry = outcome.results[0];
-    if (outcome.aborted && !entry?.attachment) {
-      if (entry?.status === 'pending') { task.pending = true; task.counts.pending = 1; }
+    if (outcome.aborted && !entry?.attachment && !entry?.stopReason) {
+      if (entry?.status === 'pending') { task.pending = true; task.counts.pending = (task.priorPending || 0) + 1; }
       if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
       throw new Error(outcome.abortReason);
     }
@@ -330,6 +368,11 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       log(task, now, label(card), excluded || '曾经沟通或已处理，已跳过', 'skip');
     } else {
       task.counts.sent++;
+      if (entry.stopReason) {
+        const complete = config.limit && task.counts.sent >= config.limit;
+        finish(task,complete ? 'done' : 'stopped',
+          (complete ? '已达到本次指定投递数量。' : '本次沟通已确认。') + entry.stopReason);
+      }
       const note = entry.confirmedCount ? '已确认 ' + entry.confirmedCount + ' 条组合消息' :
         entry.greetingSource === 'fallback' ? '已使用备用模板' : '已确认沟通';
       const picture = entry.attachment;
@@ -342,7 +385,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       }
     }
     task.pending = false;
-    task.counts.pending = 0;
+    task.counts.pending = task.priorPending || 0;
     task.queue.shift();
     task.nextAt = now() + randomApplyDelayMs(random);
   }
@@ -360,13 +403,21 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       record('browser.connected');
       if (task.queue.length) await applyOne(task, session);
       else await fetchPage(task, session);
-      if (task.state !== 'stopped') advance(task);
+      if (task.state !== 'stopped' && task.state !== 'done') advance(task);
     } catch (err) {
       if (err !== interrupted || task.pending) {
         failure('task.stopped',err,{pending:task.pending,counts:task.counts});
         const why = reasonFor(err);
         if (task.current) log(task, now, task.current, why, 'warn');
-        finish(task, 'stopped', why + (task.pending ? '。本次结果待核实，请勿补发' : ''));
+        const pause = why === PAUSE_REASON && task.state !== 'stopping';
+        finish(task, pause ? 'paused' : 'stopped', why + (task.pending ? '。本次结果待核实，请勿补发' : ''));
+        if (pause && task.pending) {
+          // A manual resume rechecks the persisted reservation and skips this
+          // job. Keep the original pending count visible after later successes.
+          task.priorPending = task.counts.pending;
+          task.pending = false;
+          task.nextAt = now() + randomApplyDelayMs(random);
+        }
       }
     } finally {
       try { session?.cdp.close(); } catch { /* Browser already closed. */ }

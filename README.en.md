@@ -1,6 +1,12 @@
-# boss-job-agent
+# boss-agent · Job search assistant for BOSS Zhipin
 
-[![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)]([https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml))
+> **Project origin**　[cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent) is a fork of [boss-job-agent](https://github.com/gro83j/boss-job-agent), originally created by **大肥鱼 ([gro83j](https://github.com/gro83j))**.
+>
+> This fork started from upstream [v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) at commit [`b621a04`](https://github.com/gro83j/boss-job-agent/commit/b621a04bf141a1d2fe64590a455ac0e9c832654a). It retains the original commit history, copyright notice, and [MIT license](LICENSE).
+>
+> The badges and `npx dsh-boss-job` commands below refer to the upstream project. To run this fork, use `node src/cli.mjs --help` from the repository root.
+
+[![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-boss-job.svg)](https://www.npmjs.com/package/dsh-boss-job)
 [![license](https://img.shields.io/npm/l/dsh-boss-job.svg)](LICENSE)
 [![M8ven Live](https://m8ven.ai/badge/mcp/gro83j-dsh-boss-job-k7gna2)](https://m8ven.ai/mcp/gro83j/dsh-boss-job)
@@ -70,7 +76,7 @@ npm test
 node src/cli.mjs --help
 ```
 
-Maintained by **gro83j** — Issues, PRs, and feedback are welcome (`805947599@qq.com`).
+Please report issues with this fork on [Gitee](https://gitee.com/cccrobin/boss-agent). For the original project, visit the [upstream repository](https://github.com/gro83j/boss-job-agent).
 
 ## License & Acknowledgements
 

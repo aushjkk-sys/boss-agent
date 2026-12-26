@@ -1,4 +1,10 @@
-# boss-job-agent
+# boss-agent · BOSS 直聘求职助手
+
+> **项目来源**　本仓库 [cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent) 基于原作者 **大肥鱼（[gro83j](https://github.com/gro83j)）** 的开源项目 [boss-job-agent](https://github.com/gro83j/boss-job-agent) 进行二次开发。
+>
+> 初始版本为上游 [v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1)（提交 [`b621a04`](https://github.com/gro83j/boss-job-agent/commit/b621a04bf141a1d2fe64590a455ac0e9c832654a)）。本仓库保留原始提交历史、版权声明和 [MIT 许可证](LICENSE)。
+>
+> 下方徽章及 `npx dsh-boss-job` 命令指向上游项目。要运行本仓库的代码，请在仓库根目录执行 `node src/cli.mjs --help`。
 
 [![CI](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gro83j/boss-job-agent/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-boss-job.svg)](https://www.npmjs.com/package/dsh-boss-job)
@@ -118,7 +124,7 @@ npm test                 # node:test 零依赖单元测试（91 用例）
 node src/cli.mjs --help
 ```
 
-本项目由个人开发者 **大肥鱼 (gro83j)** 维护，欢迎提交 Issue / PR 或通过邮箱交流：**805947599@qq.com**。
+本仓库的改动请在 [Gitee 项目](https://gitee.com/cccrobin/boss-agent) 反馈。原版相关问题请前往 [上游项目](https://github.com/gro83j/boss-job-agent)。
 
 ## License & 致谢
 

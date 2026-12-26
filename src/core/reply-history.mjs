@@ -1,3 +1,28 @@
+// Match the exact inbox message on the server. Do not export chat text, image
+// URLs or request credentials from the page. No automatic send or resend.
+export async function inspectSavedImage(target, request = fetch) {
+  const {bossId,securityId,source,self,uid,mid,time} = target;
+  if (!bossId || !securityId || !Number.isInteger(source) || !Number.isSafeInteger(self) ||
+      !Number.isSafeInteger(uid) || self === uid || !mid || !Number.isSafeInteger(time)) return 'unknown';
+  try {
+    const params = new URLSearchParams({bossId,securityId,src:source,maxMsgId:0,c:20,page:1});
+    const res = await request('https://www.zhipin.com/wapi/zpchat/geek/historyMsg?' + params, {
+      credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(8000),
+      headers:{'x-requested-with':'XMLHttpRequest'},
+    });
+    if (!res.ok) return 'blocked';
+    const data = await res.json();
+    if (data?.code !== 0 || !Array.isArray(data.zpData?.messages)) return 'blocked';
+    const found = data.zpData.messages.filter(m => String(m?.mid) === mid);
+    const m = found[0];
+    if (!found.length) return 'missing';
+    const image = m.body?.image;
+    return found.length === 1 && m.from?.uid === self && m.to?.uid === uid && m.time === time &&
+      m.type === 1 && m.body?.type === 3 && (image?.originImage || image?.tinyImage) &&
+      (m.status === 1 || m.status === 2) ? 'saved' : 'unknown';
+  } catch { return 'blocked'; }
+}
+
 // Runs inside the signed-in BOSS page. No conversation is opened or marked
 // read. Only a classification crosses back to Node, never the history bodies.
 export async function inspectReplyHistory(target, request = fetch) {

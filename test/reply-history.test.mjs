@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectReplyHistory } from '../src/core/reply-history.mjs';
+import { inspectReplyHistory, inspectSavedImage } from '../src/core/reply-history.mjs';
 import { expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
 
 const target = { bossId:'recruiter', jobId:'position', uid:100, self:7, mid:'30', time:4000, source:0, securityId:'test' };
@@ -10,6 +10,27 @@ const hr = { mid:15, time:3000, from:{ uid:100 }, to:{ uid:7 }, type:1, uncount:
 const job = { ...hr, mid:5, type:3, bizType:21050003, uncount:1, body:{ type:8, jobDesc:{} } };
 const pk = { ...hr, mid:9, type:4, bizType:317, uncount:1, body:{ type:16, articles:[{ title:'你与该职位竞争者PK情况' }] } };
 const page = { messages:[job, pk, own], minMsgId:5, hasMore:false };
+
+test('图片回执必须在服务器记录中匹配本人、接收人、消息编号、时间、类型和成功状态', async () => {
+  const picture={...own,body:{type:3,image:{originImage:{width:480,height:600}}},status:1};
+  const check = messages => inspectSavedImage(target,async (url,options)=>{
+    assert.equal(new URL(url).pathname,'/wapi/zpchat/geek/historyMsg');
+    assert.equal(new URL(url).searchParams.get('bossId'),target.bossId);
+    assert.equal(options.credentials,'same-origin');
+    return {ok:true,json:async()=>({code:0,zpData:{messages}})};
+  });
+  assert.equal(await check([job,pk,picture]),'saved');
+  assert.equal(await check([{...picture,status:2}]),'saved');
+  assert.equal(await check([{...picture,body:{type:3,image:{tinyImage:{width:96}}}}]),'saved');
+  assert.equal(await check([{...picture,body:{type:3}}]),'unknown');
+  assert.equal(await check([{...picture,body:{type:3,image:{}}}]),'unknown');
+  assert.equal(await check([{...picture,mid:31}]),'missing');
+  for (const change of [{status:0},{status:4},{time:4001},{from:{uid:22}},{to:{uid:200}},{body:{type:1}},{type:3}]) {
+    assert.equal(await check([{...picture,...change}]),'unknown');
+  }
+  assert.equal(await check([picture,picture]),'unknown');
+  assert.equal(await inspectSavedImage(target,async()=>({ok:false})),'blocked');
+});
 
 function read({ details = boss, pages = [page], calls = [] } = {}) {
   return inspectReplyHistory(target, async (url, options) => {

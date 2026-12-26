@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
+import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
   validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords } from '../core/greetings.mjs';
 import { check, keywordSuggestions } from './task-rules.mjs';
@@ -35,13 +36,13 @@ const assets = new Map([
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
 ]);
 
-async function jsonBody(req) {
+async function jsonBody(req, limit = 1024 * 1024) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new InputError('请求必须为 JSON');
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1024 * 1024) throw new InputError('请求超过 1 MB');
+    if (size > limit) throw new InputError(limit > 1024 * 1024 ? '图片简历最大 5 MB' : '请求超过 1 MB');
     chunks.push(chunk);
   }
   try {
@@ -165,6 +166,11 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       case '/api/preferences': return { prefs: persistPrefs(data.prefs, env) };
       case '/api/resume': return { text: loadResume(env) };
+      case '/api/resume/image': return { image:resumeImage(env,data.includeData === true) };
+      case '/api/resume/image/save': return { image:saveResumeImage(env,data) };
+      case '/api/resume/image/remove':
+        removeResumeImage(env,data.id);
+        return { image:null };
       case '/api/resume/save': {
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 200000) throw new InputError('简历不能为空，最多 20 万字');
         saveResume(data.text, env);
@@ -203,7 +209,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   }
 
   const server = createServer(async (req, res) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -228,11 +234,11 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
-      const result = await api(route, await jsonBody(req));
+      const result = await api(route, await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined));
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {
-      if (err instanceof InputError || err instanceof GreetingError || err instanceof FollowupError) {
+      if (err instanceof InputError || err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
         return json(400, { error: err.message });
       }
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });

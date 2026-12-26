@@ -1,0 +1,88 @@
+#guide { color:#405468; font-size:14px; line-height:1.75; overflow-wrap:anywhere }
+#guide h2,#guide strong,#guide summary { color:var(--ink) }
+#guide article,.guide-pair { display:grid; gap:18px; grid-template-columns:minmax(0,1fr) }
+.guide-pair { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) }
+.guide-menu,.guide-heading,.guide-examples { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+.guide-menu { margin-bottom:20px; border-bottom:1px solid #dbe3e9; gap:28px }
+.guide-menu button { border-bottom:3px solid transparent; margin-bottom:-1px; padding:0 1px 11px; color:#56697c; font-size:15px }
+.guide-menu button[aria-pressed=true] { color:var(--teal-deep); border-color:var(--teal); font-weight:600 }
+.guide-heading { justify-content:space-between; gap:6px 12px }
+.guide-heading time,.guide-sample small { font-size:13px; color:var(--muted) }
+.guide-card { min-width:0; padding:24px 26px }
+.guide-card p { margin-top:10px }
+.guide-steps { list-style:none; padding:0; margin:20px 0 0; counter-reset:guide-step }
+.guide-steps li { position:relative; padding-left:40px; counter-increment:guide-step }
+.guide-steps li+li { margin-top:17px }
+.guide-steps li::before { content:counter(guide-step); position:absolute; left:0; top:1px; width:26px; line-height:26px; border-radius:50%; background:var(--mint); color:var(--teal-deep); font-weight:600; text-align:center }
+.guide-steps li:not(:last-child)::after { content:""; position:absolute; top:32px; bottom:-12px; left:12px; border-left:1px solid #cae9e3 }
+.guide-steps strong,.guide-paths button { font-size:15px; font-weight:600 }
+.guide-steps p,.guide-paths p { margin-top:3px }
+.guide-tag { color:var(--teal-deep); background:var(--mint); font-size:12px; font-weight:600; padding:2px 9px; border-radius:6px }
+.guide-demo label { display:block; color:var(--ink); margin:18px 0 6px; font-weight:500 }
+#guideQuery { width:100%; height:42px; border:1px solid #d5dfe5; border-radius:8px; padding:0 12px }
+#guideQuery:focus { border-color:var(--teal); box-shadow:0 0 0 3px #008b7d18 }
+.guide-examples { margin-top:9px; gap:7px }
+.guide-examples button { font-size:13px; background:#f4f7f9; border-radius:6px; padding:3px 10px }
+.guide-examples button:hover { background:var(--mint) }
+.guide-output,.guide-sample { background:#f3f8f8; border-radius:10px; padding:15px 18px; margin:17px 0 0 }
+.guide-output div { display:grid; grid-template-columns:105px minmax(0,1fr); align-items:baseline; gap:8px }
+.guide-output div+div { margin-top:8px }
+.guide-output dt { color:#586c7b; font-size:13px }
+.guide-output dd { margin:0; font-weight:600; color:var(--teal-deep) }
+.guide-link,.guide-paths button { color:var(--teal-deep); font-weight:600 }
+.guide-link:hover,.guide-paths button:hover { text-decoration:underline }
+.guide-card>.guide-link { margin-top:16px }
+.guide-paths { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:16px }
+.guide-paths>div { padding-right:24px }
+.guide-paths>div+div { border-left:1px solid var(--line); padding-left:24px }
+.guide-paths>div:last-child { padding-right:0 }
+.guide-compare { margin:18px 0 }
+.guide-compare>div { display:grid; grid-template-columns:155px minmax(0,1fr); gap:8px; border-top:1px solid var(--line); padding:13px 0 }
+.guide-compare p,.guide-sample p { margin:0 }
+.guide-sample p+small { display:block; margin-top:10px }
+#guide .guide-note { padding:12px 16px; background:#eff8f6; color:#296458; border-left:3px solid #54b4a5; border-radius:2px 8px 8px 2px }
+.guide-scroll { overflow:auto; margin:18px 0 14px; border-radius:9px; border:1px solid var(--line) }
+#guide table { display:table; table-layout:auto; white-space:nowrap; font-variant-numeric:tabular-nums }
+#guide thead { display:table-header-group }
+#guide tbody { display:table-row-group }
+#guide tr { display:table-row; cursor:auto }
+#guide td,#guide th { display:table-cell; border:0; height:auto; padding:10px 16px }
+#guide thead th { color:#627689 }
+#guide tbody th,#guide td { border-top:1px solid var(--line); font-size:14px }
+#guide tbody th { color:var(--ink) }
+#guide-results tbody td:nth-child(3) { font-weight:600; color:var(--teal-deep) }
+.guide-questions h2 { margin-bottom:14px }
+.guide-questions details { border-top:1px solid var(--line) }
+.guide-questions details p { margin:0 0 17px 24px; max-width:74em }
+.guide-questions summary { padding:15px 0; cursor:pointer; font-size:15px; font-weight:500 }
+.guide-questions summary::marker { color:var(--teal-deep) }
+@media(max-width:1130px) {
+  .guide-card { padding:20px }
+  .guide-pair { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:850px) {
+  .guide-pair,.guide-paths { grid-template-columns:minmax(0,1fr) }
+  .guide-paths>div { padding:0 }
+  .guide-paths>div+div { padding:14px 0 0; border-left:0; margin-top:14px; border-top:1px solid var(--line) }
+}
+@media(max-width:620px) {
+  #guide article,.guide-pair { gap:14px }
+  .guide-card { padding:17px }
+  #guide h2 { font-size:17px }
+  .guide-menu { justify-content:space-between; gap:3px; margin-bottom:14px }
+  .guide-menu button { font-size:13px; padding:0 0 8px }
+  .guide-compare>div { grid-template-columns:1fr; gap:4px }
+  .guide-examples { gap:5px }
+  .guide-examples button { padding-inline:7px }
+  .guide-steps li { padding-left:35px }
+  .guide-output div { grid-template-columns:87px minmax(0,1fr) }
+  .guide-questions details p { margin-left:0 }
+  #guide table,#guide tbody { display:block; white-space:normal }
+  #guide thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+  #guide tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; padding:0 0 12px; border:0 }
+  #guide tbody th { background:#f3f7f9; padding:9px 12px }
+  #guide tbody th,#guide td { display:block; grid-column:1/-1; border:0; text-align:left }
+  #guide td { grid-column:auto; padding:0 12px }
+  #guide td::before { display:block; content:attr(data-label); color:var(--muted); font-size:12px; font-weight:400 }
+  #guide td:last-child:nth-child(even) { grid-column:1/-1 }
+}

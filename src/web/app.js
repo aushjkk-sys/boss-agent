@@ -3,6 +3,7 @@ import { createGreetingPanel } from './greetings.js';
 import { createFollowupPanel } from './followups.js';
 import { createApplicationPanel } from './applications.js';
 import { createTaskPanel } from './tasks.js';
+import { guideSection, openGuide, wireGuide } from './guide.js';
 
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -10,7 +11,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;'
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const date = time => new Date(time).toLocaleDateString('zh-CN');
-const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进' };
+const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明' };
 let greetingPanel, followupPanel, applicationPanel, taskPanel;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
@@ -444,7 +445,8 @@ async function navigate(view, batchId) {
   if (state.view === 'followups' && view !== 'followups') followupPanel.leave();
   if (state.view === 'jobs' && view !== 'jobs') applicationPanel.leave();
   state.view = view;
-  if (['greetings','followups','tasks'].includes(view)) window.history.replaceState(null, '', '#' + view);
+  if (view === 'guide') openGuide(batchId);
+  else if (['greetings','followups','tasks'].includes(view)) window.history.replaceState(null, '', '#' + view);
   else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
   resetPage();
   const jobs = view === 'jobs';
@@ -453,7 +455,7 @@ async function navigate(view, batchId) {
     if (el.dataset.view === view) el.setAttribute('aria-current','page');
     else el.removeAttribute('aria-current');
   }
-  $('section').textContent = settings || view === 'resume' || view === 'greetings' ? '个人管理' : '工作台';
+  $('section').textContent = settings || ['resume','greetings','guide'].includes(view) ? '个人管理' : '工作台';
   $('crumb').textContent = $('title').textContent = names[view];
   document.title = names[view] + ' · Boss Agent';
   $('filters').hidden = $('actions').hidden = !jobs && !settings;
@@ -468,6 +470,7 @@ async function navigate(view, batchId) {
   $('greetings').hidden = $('greetActions').hidden = view !== 'greetings';
   $('followups').hidden = $('followActions').hidden = view !== 'followups';
   $('tasks').hidden = view !== 'tasks';
+  $('guide').hidden = $('guideActions').hidden = view !== 'guide';
   $('taskActions').hidden = true;
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
@@ -562,15 +565,7 @@ function wire() {
   click('connect', login);
   click('close', closeDialog);
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
-  click('help', () => modal('使用帮助',
-    '<h3>筛选本地岗位</h3><p>输入方向和城市后按回车，可添加多个。修改条件会自动刷新列表。招聘类型选中任意一项即可，选择校招也会包含春招和秋招。</p>' +
-    '<h3>搜索新岗位</h3><p>登录 BOSS 后点击「搜索岗位」。每个城市与搜索词组合可查 1～3 页，最多 12 组。搜索会更新本地浏览记录，不会联系招聘者。</p>' +
-    '<h3>任务中心</h3><p>选择城市和关键词，核对条件后可让本机服务自动翻页、去重和投递。关掉管理台网页仍会执行。请保持服务和专用浏览器运行，在任务中心暂停或停止。服务重启后需手动继续。</p>' +
-    '<h3>一键海投</h3><p>在符合条件的岗位中勾选，或不勾选以使用全部结果。点击「一键海投」预览名单，数量留空则处理全部可投岗位。确认后各岗位间随机等待 8～15 秒，遇到 BOSS 限制时停止。切换页面会暂停后续岗位。待核实的沟通不会自动补发。</p>' +
-    '<h3>HR 跟进</h3><p>同步最近的会话，按未回复时长筛选，勾选后预览。只有点击确认发送才会联系名单里的 HR。离开跟进页会暂停后续消息，已经发出的消息无法撤回。</p>' +
-    '<h3>如何看待筛选结果</h3><p>已分析的回测用原报告里的方向和招聘类型。新搜索仅按关键词和职位卡片初筛，可在详情中按需读取 JD。筛选时不会调用外部 AI。</p>' +
-    '<h3>招呼语设置</h3><p>可选平台默认、模板随机、组合发送或 AI 智能。组合发送可勾选 2～3 条模板，调整顺序和最短间隔。预览不会联系招聘者。仅在主动选择 DeepSeek 并生成预览或授权投递后，才会把简历和 JD 摘要发送给 DeepSeek。</p>' +
-    '<h3>数据保存位置</h3><p>偏好、简历和历史记录保存在项目本机数据目录。收藏仅保存在当前浏览器和端口。今日投递统计包含回执待核实的尝试，BOSS 提示达到上限时自动停止。</p>'));
+  wireGuide({ navigate, listen, split });
   click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
   wireTags('directions');
   wireTags('cities');
@@ -657,7 +652,9 @@ async function init() {
   wire();
   if (data.taskActive && location.hash !== '#tasks') taskPanel.refresh().catch(onError);
   refreshConnection().catch(onError);
-  await navigate(['#greetings','#followups','#tasks'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
+  const section = guideSection(location.hash);
+  if (section) await navigate('guide',section);
+  else await navigate(['#greetings','#followups','#tasks'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
   if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
 }
 init().catch(onError);

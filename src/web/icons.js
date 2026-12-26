@@ -15,6 +15,8 @@ const shapes = {
   search: '<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
   bookmark: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.7L5 21V4a1 1 0 0 1 1-1Z"/>',
   send: '<path d="m3 10 18-7-7 18-3.4-7.6L3 10Zm7.6 3.4L21 3"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  book: '<path d="M12 6c-3-2-6-2.5-10-1v14c4-1.5 7-1 10 1 3-2 6-2.5 10-1V5c-4-1.5-7-1-10 1Zm0 0v14"/>',
   file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9ZM14 3v6h6M8 13h8m-8 4h6"/>',
   tune: '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/>',
   history: '<path d="M3.5 10A8.7 8.7 0 1 1 5 17m-2-7h5m-5 0V5m9 2v5l3.5 2"/>',

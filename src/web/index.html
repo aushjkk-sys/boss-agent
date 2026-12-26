@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/followups.css">
   <link rel="stylesheet" href="/applications.css">
   <link rel="stylesheet" href="/tasks.css">
+  <link rel="stylesheet" href="/guide.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -29,6 +30,7 @@
       <button data-view="resume"><i data-icon="file"></i>我的简历</button>
       <button data-view="greetings"><i data-icon="message"></i>招呼语设置</button>
       <button data-view="prefs"><i data-icon="tune"></i>偏好设置</button>
+      <button data-view="guide"><i data-icon="book"></i>使用说明</button>
     </nav>
     <div class="side-bottom">
       <div class="quota">
@@ -59,13 +61,14 @@
         <button id="connect"><span id="dot"></span><span id="connection">正在检测</span></button>
         <button class="icon-btn" id="check" aria-label="刷新连接状态" title="刷新连接状态"><i data-icon="refresh" data-size="16"></i></button>
         <span class="line"></span>
-        <button class="icon-btn" id="help" title="使用说明" aria-label="使用说明"><i data-icon="help" data-size="21"></i></button>
+        <button class="icon-btn" id="help" data-guide="start" title="使用说明" aria-label="使用说明"><i data-icon="help" data-size="21"></i></button>
         <button class="avatar" data-view="resume" title="我的简历" aria-label="我的简历"><i data-icon="user" data-size="19"></i></button>
       </div>
     </header>
     <div class="workspace">
       <div class="page-heading">
         <h1 id="title">岗位筛选</h1>
+        <div id="guideActions" class="actions" hidden><button class="btn primary" data-view="tasks"><i data-icon="grid" data-size="16"></i>打开任务中心</button></div>
         <div id="taskActions" class="actions" hidden><button class="btn primary" id="taskNew"><i data-icon="plus" data-size="16"></i>新建任务</button></div>
         <div id="followActions" class="actions" hidden>
           <span id="followSyncTime"></span>
@@ -177,7 +180,7 @@
                 <button type="button" class="tc-link" id="taskImport"><i data-icon="tune" data-size="16"></i>带入筛选条件</button>
               </div>
               <div class="tc-presets">
-                <div class="tc-row"><strong>AI 使用方式</strong></div>
+                <div class="tc-row"><strong>AI 使用方式</strong><button type="button" class="tc-link" data-guide="modes"><i data-icon="book" data-size="15"></i>模式说明</button></div>
                 <div id="taskPresets" role="group" aria-label="AI 使用方式">
                   <button type="button" data-preset="off">不用 AI</button>
                   <button type="button" data-preset="keywords">AI 只提关键词</button>
@@ -251,6 +254,122 @@
             </section>
           </div>
         </div>
+      </section>
+      <section id="guide" aria-label="使用说明" hidden>
+        <div class="guide-menu" role="group" aria-label="使用说明章节">
+          <button data-guide="start" aria-controls="guide-start">快速上手</button>
+          <button data-guide="modes" aria-controls="guide-modes">模式与招呼语</button>
+          <button data-guide="results" aria-controls="guide-results">实测数据</button>
+          <button data-guide="faq" aria-controls="guide-faq">常见问题</button>
+        </div>
+        <article id="guide-start" hidden>
+          <div class="guide-pair">
+            <section class="panel guide-card">
+              <h2>第一次使用，先核对一个岗位</h2>
+              <p>想先看看效果，可以只搜索和预览。确认投递后，招聘者会在 BOSS 收到真实沟通。</p>
+              <ol class="guide-steps">
+                <li><strong>登录 BOSS，核对在线简历</strong><p>点右上角「登录 BOSS」，在专用浏览器扫码，再回到这里刷新连接。请保持专用浏览器运行。</p></li>
+                <li><strong>输入城市和搜索词</strong><p>在「任务中心」填「全国」和「Java 校招」，检查方向为 Java、类型为校招。薪资、经验等没有要求就留空。</p></li>
+                <li><strong>选「不用 AI」，试投数量填 1</strong><p>第一次建议用「平台默认」，先核对 BOSS 的自动招呼开关。要发自己的话，可改用随机模板并关闭平台自动招呼。</p></li>
+                <li><strong>核对范围，再决定是否启动</strong><p>点「核对并启动」只看计划。点「确认启动海投」后会自动搜索和沟通。到「投递记录」查看结果，再决定是否扩大范围。</p></li>
+              </ol>
+            </section>
+            <section class="panel guide-card guide-demo">
+              <div class="guide-heading"><h2>试试关键词提取</h2><span class="guide-tag">本地演示</span></div>
+              <p>输入一个搜索词，看程序如何拆分。这里不会搜索、投递或调用 AI。</p>
+              <label for="guideQuery">搜索关键词</label>
+              <input id="guideQuery" value="Java 校招" maxlength="100" autocomplete="off" placeholder="输入岗位和招聘类型">
+              <div class="guide-examples" role="group" aria-label="试用示例">
+                <button data-example="Java 校招">Java 校招</button><button data-example="校招外卖员">校招外卖员</button><button data-example="产品经理实习生">产品经理实习生</button>
+              </div>
+              <dl class="guide-output" aria-live="polite">
+                <div><dt>BOSS 搜索词</dt><dd id="guideOriginal"></dd></div>
+                <div><dt>岗位方向</dt><dd id="guideDirection"></dd></div>
+                <div><dt>招聘类型</dt><dd id="guideType"></dd></div>
+              </dl>
+              <p>需要找同一种工作的不同叫法时，手动补充岗位方向，或让 AI 提取一次。想扩大搜索范围，请另外添加搜索词。</p>
+              <button class="guide-link" data-guide="modes">查看四种模式怎么选 <i data-icon="arrow" data-size="16"></i></button>
+            </section>
+          </div>
+          <section class="panel guide-card">
+            <h2>按你的目标选择入口</h2>
+            <div class="guide-paths">
+              <div><button data-view="jobs"><i data-icon="search"></i>岗位筛选</button><p>想先挑名单，用「搜索岗位」再勾选。点「一键海投」看名单，未勾选会使用全部符合项。确认后请留在本页。</p></div>
+              <div><button data-view="tasks"><i data-icon="grid"></i>任务中心</button><p>想连续投多组城市和关键词，用后台任务。关闭管理台页面仍会执行，需保留本机服务和浏览器。可随时暂停或停止。</p></div>
+              <div><button data-view="followups"><i data-icon="followups"></i>HR 跟进</button><p>想联系聊过的 HR，先同步会话。选「从未回复」会核对历史。勾选、预览文案，确认发送后留在跟进页。</p></div>
+            </div>
+          </section>
+        </article>
+        <article id="guide-modes" hidden>
+          <section class="panel guide-card">
+            <div class="guide-heading"><h2>任务中心的四种模式</h2><button class="guide-link" data-guide="results">看实测数据 <i data-icon="arrow" data-size="16"></i></button></div>
+            <p>岗位名称清楚时，推荐先用本地规则。切换模式只更改任务草稿，关键词提取、逐岗判断和首次招呼语可以分别调整。</p>
+            <div class="guide-compare">
+              <div><strong>不用 AI</strong><p>岗位名称明确，想快速海投。程序拆分关键词，按标题、标签和经验字段判断，投递时不调用模型。</p></div>
+              <div><strong>AI 只提关键词</strong><p>同一岗位有多个叫法。点「用 DeepSeek 提取一次」只发送搜索词。核对建议后用本地规则投递，翻页、继续和复用都不会重复提取。</p></div>
+              <div><strong>AI 逐岗读 JD</strong><p>标题含糊、应届要求写在正文时再开。DeepSeek 读取岗位方向、标题、经验和职位描述片段，判断方向和招聘类型。这个环节不读简历。</p></div>
+              <div><strong>全程 AI</strong><p>想为每个岗位定制开场白。除提取和判断外，还会把标题、JD 和本地简历片段交给 DeepSeek 写招呼语。生成失败会用备用模板。</p></div>
+            </div>
+            <p class="guide-note">DeepSeek 调用可能产生费用。需在启动管理台的环境中配置 <code>DEEPSEEK_API_KEY</code>。切换模式不会发起模型请求，逐岗判断失败会停止任务。</p>
+          </section>
+          <div class="guide-pair">
+            <section class="panel guide-card">
+              <h2>谁来发第一条消息？</h2>
+              <p><strong>平台默认</strong>只点一次「立即沟通」。是否发消息和发什么，由 BOSS 的设置决定。</p>
+              <p><strong>自定义招呼</strong>请先在 BOSS 网页端进入「头像 → 消息通知 → 设置打招呼语」，关闭自动招呼。切换本地模式不会替你改开关。</p>
+              <p>随机模板每岗一条。组合按顺序发送 2～3 条，逐条核对回执。AI 生成需要先保存本地简历。首次沟通不会附加简历文件。</p>
+              <button class="guide-link" data-view="greetings">去招呼语设置检测开关 <i data-icon="arrow" data-size="16"></i></button>
+            </section>
+            <section class="panel guide-card">
+              <h2>模板如何带入岗位名？</h2>
+              <p>模板直接替换 <code>{岗位}</code>、<code>{公司}</code> 和 <code>{城市}</code>。岗位取自职位完整标题，与筛选时提取的方向无关。</p>
+              <div class="guide-sample"><small>模板</small><p>您好，我对{岗位}很感兴趣，方便聊聊吗？</p><small>替换后</small><p>您好，我对<strong>Java 开发（27 届校招）</strong>很感兴趣，方便聊聊吗？</p></div>
+              <p>标题常有括号或宣传语时，推荐把模板写成「您好，想了解一下这个岗位的具体工作内容，方便聊聊吗？」</p>
+            </section>
+          </div>
+        </article>
+        <article id="guide-results" hidden>
+          <section class="panel guide-card">
+            <div class="guide-heading"><h2>实投 30 个岗位用了多久？</h2><time datetime="2026-12-26">2026 年 12 月 26 日</time></div>
+            <p>以下是历史测试记录。每组均核实了 30 次首次沟通，未发送简历附件。用时包括搜索、筛选、等待和发送。</p>
+            <div class="guide-scroll" role="region" aria-label="三组实投耗时" tabindex="0">
+              <table><thead><tr><th>搜索范围与方式</th><th>招呼语</th><th>运行用时</th><th>含中断总用时</th><th>中断次数</th></tr></thead>
+                <tbody>
+                  <tr><th>杭州 Java 后端 · 本地规则</th><td>平台默认</td><td>8 分 04 秒</td><td>8 分 04 秒</td><td>0 次</td></tr>
+                  <tr><th>全国 Java 校招 · 本地规则</th><td>随机模板</td><td>10 分 56 秒</td><td>14 分 29 秒</td><td>3 次</td></tr>
+                  <tr><th>全国 Java 校招 · AI 逐岗读 JD</th><td>随机模板</td><td>35 分 30 秒</td><td>45 分 04 秒</td><td>4 次</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>运行用时按各段任务计时相加，总用时包含中间排查与恢复。两组校招都搜过「Java 校招」「Java 应届生」，实际命中的岗位和顺序不同。AI 组判断 JD 共调用 139 次。耗时只作参考，不能据此判断准确率。</p>
+          </section>
+          <section class="panel guide-card">
+            <div class="guide-heading"><h2>换成同一批岗位，两种方式选了哪些？</h2><span class="guide-tag">只读回放</span></div>
+            <p>用 AI 组留存的 137 个去重岗位重跑当时的本地规则。按「实际做 Java 开发，且有全职校招机会」复核，证据不足单列。没有再次联系 HR。</p>
+            <div class="guide-scroll" role="region" aria-label="同一批岗位的筛选结果" tabindex="0">
+              <table><thead><tr><th>筛选方式</th><th>选中</th><th>确认符合</th><th>不符合</th><th>待核实</th><th>确认符合占比</th></tr></thead>
+                <tbody>
+                  <tr><th>本地规则回放</th><td>26</td><td>25</td><td>1</td><td>0</td><td>25 / 26 · 96.2%</td></tr>
+                  <tr><th>AI 当时的判断</th><td>30</td><td>28</td><td>0</td><td>2</td><td>28 / 30 · 93.3%</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>占比按确认符合数除以选中数计算，待核实也在分母中。样本来自 AI 读过的岗位，只反映这批结果，无法据此推算全部搜索结果的准确率或回复率。</p>
+            <p class="guide-note"><strong>实测经验</strong>　AI 多找到了 3 个正文里写明接受应届生的岗位。本地规则误选了一个接受 Java 转岗的 PHP 岗。职位叫法清楚时先用本地规则，招聘类型藏在正文时再开逐岗判断。</p>
+          </section>
+        </article>
+        <article id="guide-faq" hidden>
+          <section class="panel guide-card guide-questions">
+            <h2>操作与排查</h2>
+            <details open><summary>为什么搜得到，却没投递？</summary><p>先看任务的「执行记录」或一键海投预览中的「跳过或暂缓」。本地规则看标题、标签和招聘类型。选择校招包含春招、秋招，未标明类型的岗位可能被跳过。只支持网申、匿名代招、公司缺失和已联系的招聘者也会跳过。</p></details>
+            <details><summary>怎样设置薪资、页数和投递数量？</summary><p>月薪以千元计。最低填 12，默认按起薪时 10–15K 不通过，选择「区间有交集」则保留。面议保留。任务中心的页数留空会自动翻页，数量留空会处理全部搜索组或停在平台限制处。数量按尝试沟通计，跳过不占用。</p></details>
+            <details><summary>任务中断或出现「待核实」怎么办？</summary><p>先去 BOSS 原会话确认是否发出，避免补发。遇到验证、平台上限或登录变化时，先在专用浏览器处理。已暂停的任务可核对后继续，已停止的任务可复用条件。程序会按岗位和招聘者去重。</p></details>
+            <details><summary>关掉页面后还会投递吗？</summary><p>任务中心在本机后台运行，关掉管理台仍会继续。要中止请点「暂停」或「停止」。重启服务需手动继续。一键海投和 HR 跟进依赖当前页面，离开会暂停后续操作。已发出的消息无法撤回。</p></details>
+            <details><summary>「未回复」和「从未回复」有什么区别？</summary><p>「未回复」表示最后一条由你发出。「从未回复」还会核对历史，排除以前回复过或记录无法确认的会话。跟进默认等待 24 小时，可修改。面试、薪资、联系方式和简历请求请本人处理。</p></details>
+            <details><summary>简历和记录存在哪里？</summary><p>「我的简历」支持粘贴文字或导入 UTF-8 的 TXT、Markdown。保存只更新本机简历。偏好、任务和记录默认在 <code>~/.dsh-boss-job/</code>，可用 <code>BOSS_JOB_HOME</code> 指定目录。收藏只保存在当前浏览器和端口。开启外部 AI 前请检查资料。</p></details>
+            <details><summary>哪些功能来自原版，哪些是二次开发？</summary><p>原作者大肥鱼（gro83j）的 boss-job-agent v0.8.1 提供 CLI、Skill、MCP、搜索、筛选、报告、批量沟通和聊天辅助。本仓库增加了 Web 管理台、海投规则、后台任务、分环节 AI、组合招呼和批量跟进。详细来源和命令见仓库 README。</p></details>
+          </section>
+        </article>
       </section>
       <section class="panel subpage" id="history" hidden></section>
       <section id="followups" aria-label="HR 跟进" hidden>

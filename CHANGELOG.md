@@ -1,6 +1,13 @@
 # Changelog
 
-The first two entries cover the **cccrobin/boss-agent** fork. The upstream history follows below.
+The **cccrobin/boss-agent** fork's release notes appear above the upstream history.
+
+## [1.1.0] - 2026-12-27
+
+- Filter recruiter follow-ups by who sent the first message. Save the preference with the follow-up plan or combine it with the existing “never replied” filter.
+- Check the earliest message across history pages, ignoring platform job cards and PK notices. Exclude unverifiable conversations when a specific initiator is selected.
+- Recheck the selected filters before each text or image. Clear incompatible selections when the initiator filter changes.
+- Wait for the initial login check to finish before syncing conversations when opening the dashboard directly on the follow-ups page.
 
 ## [1.0.1] - 2026-12-27
 

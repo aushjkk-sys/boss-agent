@@ -2,17 +2,16 @@ import { defaultInspectDetail, buildDetailUrl, sameJob, DETAIL_READY_EXPR } from
 import { checkGreetingInbox, requireManualGreeting, sendInitialGreeting, inboxReceipt } from './greeting-guard.mjs';
 import { cleanDraft, prepareGreeting, usesModelApi, validateSequence } from './greetings.mjs';
 import { contactRecruiterKey, markJobStatus, reserveGreetingPart } from './tracker.mjs';
-import { loginCookieValue, readCookies } from './auth.mjs';
-import { readRuntime } from './runtime.mjs';
-import { createHash } from 'node:crypto';
 import { evalJs, sleep } from './cdp.mjs';
 import { findChrome } from './chrome.mjs';
 import { DETAIL_EXPR } from './detail.mjs';
 import { PAGE_RISK_EXPR } from './safety.mjs';
 import { WATCH_NOTICES_EXPR } from './platform-notice.mjs';
 import { contactGuard, checkLateNotice } from './contact-guard.mjs';
-import { openSession } from './session.mjs';
+import { logGreetingSurface, prepareFirstChat } from './first-chat.mjs';
+import { openSession, sessionIdentity } from './session.mjs';
 import { record } from './diagnostics.mjs';
+export { sessionIdentity };
 
 // Re-read the original detail fields and click in the same page task. The tab
 // might have navigated or the posting might have changed while the AI scored it.
@@ -35,7 +34,7 @@ export function guardedClick(job, click = true, partial = false) {
       return rect.width > 0 && rect.height > 0 && !el.disabled &&
         el.getAttribute('aria-disabled') !== 'true' && getComputedStyle(el).visibility === 'visible';
     });
-    const hasDialog = [...document.querySelectorAll('.dialog-wrap,.greet-boss-dialog,[role="dialog"]')].some(el => {
+    const hasDialog = [...document.querySelectorAll('.dialog-wrap,.startchat-dialog,.greet-boss-dialog,[role="dialog"]')].some(el => {
       const rect = el.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== 'hidden';
     });
@@ -49,15 +48,6 @@ export function guardedClick(job, click = true, partial = false) {
     btn.click();
     return { status: 'clicked' };
   })()`;
-}
-
-// Keep only a session fingerprint in the process, never expose cookies to MCP.
-export async function sessionIdentity(env, port = readRuntime(env)?.port) {
-  if (!port) return null;
-  const value = loginCookieValue((await readCookies(port)).filter(
-    c => /(^|\.)zhipin\.com$/i.test(c.domain || ''),
-  ));
-  return value ? createHash('sha256').update(value).digest('hex') : null;
 }
 
 // Keep remote generation behind the live page, account and platform checks.
@@ -90,6 +80,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
   if (!existing && !chromePath && connect === openSession) throw new Error('未找到 Chrome 或 Edge');
   const session = existing || await connect({ chromePath, env });
   const { cdp } = session;
+  let greetingAttempted = false, confirmedParts = 0;
   try {
     if (!identity || await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
     const url = buildDetailUrl({ id: job.id });
@@ -125,7 +116,8 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     const ready = await evaluate(cdp, guardedClick(job, false, partial), { timeoutMs: 8000 });
     if (ready?.status !== 'ready') throw new Error('岗位内容或按钮已变化，请核实');
     if (greeting || resolveGreeting) await requireManualGreeting(env, probe);
-    if (sequence) await checkGreetingInbox(cdp, job, recipientKey, evaluate);
+    const canMatchChat = !!(recipientKey && job.bossId && job.bossName && job.title && job.company);
+    const inboxBefore = (sequence || canMatchChat) ? await checkGreetingInbox(cdp, job, recipientKey, evaluate) : null;
     if (resolveGreeting) {
       if (await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
       verifySettings();
@@ -145,7 +137,20 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     if (click?.status !== 'clicked') throw new Error('无法确认点击结果');
     // Short-lived limit notices may disappear by the normal receipt check.
     await wait(500);
-    await guard.check(await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 }),'clicked');
+    let early;
+    try {
+      early = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 });
+    } catch (err) {
+      // A full navigation can destroy the page context between the click and
+      // the notice probe. Retry only that read, never the click.
+      if (!greeting || !/execution context was destroyed|cannot find context with specified id/i.test(err.message)) throw err;
+      record('contact.navigation','info',{reason:err.message});
+      await wait(350);
+      early = await evaluate(cdp,PAGE_RISK_EXPR,{timeoutMs:2500});
+    }
+    record('contact.afterClick','info',{pagePath:URL.canParse(early?.href) ? new URL(early.href).pathname : '',
+      count:early?.live?.length,result:early?.watching ? 'original' : 'unobserved'});
+    await guard.check(early,'clicked');
     await wait(2000);
     let after = await inspect(cdp, 3000);
     const previouslyDismissed = guard.dismissed;
@@ -177,12 +182,36 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       }
     }
     if (greeting) {
-      if (!after?.found || !sameJob(after.href, url) || !['立即沟通', '继续沟通'].includes(after.label) ||
-          (isContacted(after) && !recipientKey)) {
+      let surface = logGreetingSurface(after,url);
+      // The first snapshot can precede the dialog or a same-tab redirect.
+      // Wait for that transition by reading only. Never repeat the contact.
+      for (const delay of [450,1000,1800]) {
+        if (surface !== 'detail' || guard.terminal || after.live?.length) break;
+        await wait(delay);
+        await verify();
+        after = await inspect(cdp,1000);
+        await guard.check(after,'clicked');
+        surface = logGreetingSurface(after,url);
+      }
+      const useChat = surface === 'chat' || (surface === 'detail' && (!after.found || isContacted(after)));
+      let chatPart;
+      if (useChat) {
+        if (guard.terminal || !canMatchChat || inboxBefore !== 0 || after.live?.length ||
+            after.history?.some(n => n.receipt)) throw new Error(guard.reason || '首聊会话无法唯一核实，未追加招呼');
+        chatPart = await prepareFirstChat({
+          cdp,job,fromDetail:surface === 'detail',evaluate,wait,env,probe,verify,
+          checkPage:async page => {
+            await guard.check(page,'receipt');
+            if (guard.terminal) throw new Error(guard.reason);
+          },
+        });
+      } else if (surface === 'other' || (surface !== 'inline' &&
+          (!after?.found || !['立即沟通', '继续沟通'].includes(after.label))) ||
+          ((surface === 'inline' || isContacted(after)) && !recipientKey)) {
         throw new Error('已进入沟通或页面已变化，未追加招呼，请核实');
       }
-      record('greeting.send','start',{total:sequence?.messages?.length || 1});
-      await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait,
+      record('greeting.send','start',{total:sequence?.messages?.length || 1,sourceType:surface});
+      await sendInitialGreeting({ cdp, job, recipientKey, text: greeting, sequence, evaluate, wait, chatPart,
         checkPage:page => guard.check(page,'receipt'),
         verifyAccount:async () => {
           if (await getIdentity(env, session.port) !== identity) throw new Error('确认回执时账号已变化');
@@ -193,8 +222,11 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
             throw new Error(guard.reason);
           }
           if (sequence) reserveGreetingPart(job, text, env);
+          greetingAttempted = true;
+          record('greeting.attempt','start',{step:confirmedParts + 1,total:sequence?.messages.length || 1});
         },
         onConfirmed: (count, total) => {
+          confirmedParts = count;
           record('greeting.receipt','ok',{confirmed:count,total});
           return markJobStatus([job.id], 'pending', {
             env, job, greetingProgress: { confirmed: count, total },
@@ -208,14 +240,32 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
           if (sequence) {
             const state = await inspect(cdp, 3000);
             await guard.check(state,'receipt');
-            if (!state?.found || !sameJob(state.href, url) || !isContacted(state)) throw new Error('原岗位沟通状态已变化');
+            if (!sameJob(state?.href, url) || (!state.inline && (!state.found || !isContacted(state)))) {
+              throw new Error('原岗位沟通状态已变化');
+            }
           }
           if (await getIdentity(env, session.port) !== identity) throw new Error('发送前账号已变化');
           verifySettings();
         },
       });
+      if (!sequence) {
+        confirmedParts = 1;
+        record('greeting.receipt','ok',{confirmed:1,total:1});
+      }
+      // The independent chat has already confirmed every outgoing bubble
+      // against the inbox. There is no detail button on this page.
+      if (chatPart) return 'contacted';
       after = await inspect(cdp, 3000);
       await guard.check(after,'receipt');
+      if ((!after?.found || !isContacted(after)) && surface === 'inline' && sameJob(after?.href,url)) {
+        await verify();
+        const last = sequence?.messages.at(-1) || greeting;
+        if (await inboxReceipt(cdp,evaluate,job,recipientKey,last,clickedAt)) {
+          record('greeting.inbox','ok',{sourceType:'inline',direction:'outgoing'});
+          if (guard.terminal) stopAfterContact?.(guard.reason);
+          return 'contacted';
+        }
+      }
     }
     if (!after?.found || !sameJob(after.href, url) || !isContacted(after)) {
       throw new Error(guard.reason || '未能在原岗位确认「继续沟通」，请人工核实');
@@ -225,6 +275,14 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       stopAfterContact?.(guard.reason);
     }
     return 'contacted';
+  } catch (err) {
+    if (greeting && err instanceof Error) {
+      err.greetingAttempted = greetingAttempted;
+      if (sequence) err.confirmedCount ??= confirmedParts;
+      record('greeting.stopped','info',{greetingAttempted,confirmed:confirmedParts,
+        total:sequence?.messages.length || 1,reason:err.message});
+    }
+    throw err;
   } finally {
     if (!existing) cdp.close();
   }

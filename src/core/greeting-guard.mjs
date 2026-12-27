@@ -6,6 +6,7 @@ import { cleanDraft, GreetingError, validateSequence } from './greetings.mjs';
 import { INBOX_API_EXPR, normalizeInboxItem, conversation } from './chat.mjs';
 import { buildDetailUrl, sameJob, INSPECT_STARTCHAT_EXPR } from './contact-page.mjs';
 import { recruiterKey } from './tracker.mjs';
+import { record } from './diagnostics.mjs';
 
 const settingsUrl = 'https://www.zhipin.com/web/geek/notify-set';
 
@@ -72,6 +73,7 @@ export async function readPlatformGreeting(env = process.env, { includeSample = 
 
 export async function requireManualGreeting(env, probe = readPlatformGreeting) {
   const status = await probe(env);
+  record('greeting.platform',status === 'off' ? 'ok' : 'warn',{result:status});
   if (status === 'on') throw new GreetingError('BOSS 自动招呼已开启，请在「消息通知 → 设置打招呼语」关闭后再使用自定义招呼');
   if (status !== 'off') throw new GreetingError('无法确认 BOSS 自动招呼已关闭，为防止重复发送已暂停');
 }
@@ -84,8 +86,11 @@ function inComposer(jobId, text, phase, recipient, step) {
   const expected = () => location.origin === 'https://www.zhipin.com' && location.pathname === '/job_detail/' + jobId + '.html';
   if (!expected() || document.querySelector('.header-login-btn')) return 'unverified';
   const getRoots = () => {
-    const dialogs = [...document.querySelectorAll('.dialog-wrap,.greet-boss-dialog,[role="dialog"]')].filter(visible);
-    return dialogs.filter(el => !dialogs.some(other => other !== el && other.contains(el)));
+    const dialogs = [...document.querySelectorAll('.dialog-wrap,.startchat-dialog,.greet-boss-dialog,[role="dialog"]')].filter(visible);
+    const roots = dialogs.filter(el => !dialogs.some(other => other !== el && other.contains(el)));
+    if (roots.length !== 1) return roots;
+    const chats = dialogs.filter(el => el.classList.contains('startchat-dialog'));
+    return chats.length ? chats : roots;
   };
   const roots = getRoots();
   if (roots.length !== 1) return 'unverified';
@@ -107,7 +112,7 @@ function inComposer(jobId, text, phase, recipient, step) {
     const rows = [...list.querySelectorAll('.message-item')];
     return rows.length === messages.length && rows.every((row, i) =>
       row === list.children[i] && row.querySelector('.text')?.innerText.trim() === messages[i] &&
-      /^(已发送|已送达|已读)$/.test(row.querySelector('.status')?.innerText.trim() || ''));
+      /^(已发送|已送达|送达|已读)$/.test(row.querySelector('.status')?.innerText.trim() || ''));
   };
   const previous = step?.previous || [];
   const tag = count => count ? step.token + ':' + count : undefined;
@@ -132,7 +137,11 @@ function inComposer(jobId, text, phase, recipient, step) {
   }
   const newContact = () => {
     const buttons = [...document.querySelectorAll('.btn-startchat')].filter(visible);
-    if (inline && buttons.length === 1 && buttons[0].innerText.trim() === '继续沟通') return matchesRecipient();
+    // Some layouts remove the detail button while the dialog covers the JD.
+    // The live dialog, original job URL, recipient and history must still match.
+    if (inline && (!buttons.length || (buttons.length === 1 && buttons[0].innerText.trim() === '继续沟通'))) {
+      return matchesRecipient();
+    }
     return buttons.length === 1 && buttons[0].innerText.trim() === '立即沟通' &&
       ['0', 'false', null, ''].includes(buttons[0].getAttribute('data-isfriend'));
   };
@@ -172,7 +181,7 @@ function inComposer(jobId, text, phase, recipient, step) {
 
 // CLI job details can lack a separate brand. Accept the legal name without its
 // corporate suffix in that case, but never treat an arbitrary prefix as a match.
-function companyNames(job) {
+export function companyNames(job) {
   const legal = (job.company || '').trim();
   const brand = (job.verifiedBrand || '').trim() || legal.replace(/(?:股份有限公司|有限责任公司|有限公司)$/u, '').trim();
   return [legal, brand].filter(Boolean);
@@ -188,23 +197,27 @@ export function composerExpression(jobId, text, phase, job = {}, identified = !!
 export async function checkGreetingInbox(cdp, job, recipientKey, evaluate = evalJs, previous = '') {
   const recent = await evaluate(cdp, INBOX_API_EXPR, { timeoutMs: 6000 });
   if (recent?.code !== 0 || !Array.isArray(recent.list)) throw new GreetingError('无法核对最近沟通，未追加招呼');
-  const matches = recent.list.map(normalizeInboxItem).filter(e => e &&
-    (recruiterKey(e) === recipientKey || e.jobId === job.id));
+  const matches = recent.list.map((raw,index)=>({raw,item:normalizeInboxItem(raw,index)})).filter(({item}) => item &&
+    (recruiterKey(item) === recipientKey || item.jobId === job.id));
+  record('greeting.inboxCheck','info',{count:matches.length,result:previous ? 'verify_previous' : 'verify_empty'});
   // A new empty chat may not have appeared in the inbox yet.
   if (matches.length > 1) throw new GreetingError('当前招聘者有其他会话，未追加招呼');
   if (previous && matches.length !== 1) throw new GreetingError('无法确认上一条消息对应的会话');
-  for (const e of matches) {
+  for (const {item:e,raw} of matches) {
     if ((e.company && !companyNames(job).includes(e.company)) || (e.bossName && e.bossName !== job.bossName) ||
         (e.chatStatus != null && e.chatStatus !== 0)) {
       throw new GreetingError('当前招聘者或会话信息已变化，未追加招呼');
     }
-    if (recruiterKey(e) !== recipientKey || e.jobId !== job.id || !previous && (e.lastMsg || e.unreadCount)) {
+    if (recruiterKey(e) !== recipientKey || e.jobId !== job.id || !previous && (e.lastMsg || e.unreadCount || raw.lastMessageInfo?.msgId)) {
       throw new GreetingError('当前招聘者已有消息或其他会话，未追加招呼');
     }
-    if (previous && (e.unreadCount || e.lastMsg !== previous)) {
+    const last = previous && raw.lastMessageInfo ? conversation(raw) : null;
+    if (last) record('greeting.previous','info',{mid:last.mid,direction:last.direction,reason:last.reason});
+    if (previous && (e.unreadCount || e.lastMsg !== previous || (last && (last.direction !== 'outgoing' || last.reason)))) {
       throw new GreetingError('对方可能已回复或会话已变化，停止后续消息');
     }
   }
+  return matches.length;
 }
 
 // A slow popup can lag behind the inbox. Accept only a fresh outbound
@@ -240,6 +253,8 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   if (!cleanDraft(text)) throw new GreetingError('招呼语无效，已停止');
   const run = phase => evaluate(cdp, composerExpression(job.id, text, phase, job, !!recipientKey, step), { timeoutMs: 5000 });
   const first = await run('inspect');
+  const part = (step?.previous.length || 0) + 1;
+  record('greeting.composer','info',{step:part,result:first});
   const previous = step?.previous.at(-1);
   if (first === 'existing') throw new GreetingError(previous ? '对方可能已回复或会话已变化' : '检测到已有沟通或平台消息，未追加招呼，请核实');
   const inline = first === 'empty-inline';
@@ -251,6 +266,7 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   beforeMessage?.(text);
   const clickedAt = Date.now();
   if (await run(inline ? 'send-inline' : 'send') !== 'clicked') throw new GreetingError('招呼框状态发生变化，已停止，请核实');
+  record('greeting.clicked','ok',{step:part,sourceType:inline ? 'inline' : 'dialog'});
   await wait(500);
   const checkNotice = async () => {
     const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 2500 });
@@ -264,6 +280,7 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
   await checkNotice();
   await wait(700);
   let receipt = await run('confirm');
+  record('greeting.dialogReceipt','info',{step:part,receipt});
   // Poll reads only. The original click is never replayed. A confirmed
   // receipt normally needs no extra round-trip; a slow one gets about 1 min.
   const pauses = [1000, 2000, 3500, 5000, 7000, 9000, 10000, 12000, 12000];
@@ -274,6 +291,7 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
     if (!sameJob(page?.href, buildDetailUrl(job.id))) throw new GreetingError('当前岗位已变化，无法确认招呼语发送结果');
     await verifyAccount?.();
     receipt = await run('confirm');
+    record('greeting.dialogReceipt','info',{step:part,receipt,delayMs:delay});
     if (receipt === 'pending' && !step && verifyAccount && (i === 2 || i === 4 || i === 6 || i === pauses.length-1) &&
         await inboxReceipt(cdp, evaluate, job, recipientKey, text, clickedAt)) {
       await verifyAccount();
@@ -285,7 +303,10 @@ async function sendPart({ cdp, job, recipientKey = recruiterKey(job), text, eval
 }
 
 export async function sendInitialGreeting(options) {
-  if (!options.sequence) return sendPart(options);
+  // Select the surface once, before any send attempt. A failed receipt must
+  // never switch to a second composer and reissue the same message.
+  const send = options.chatPart || sendPart;
+  if (!options.sequence) return send(options);
   const { messages, intervalSeconds } = options.sequence;
   validateSequence(messages, intervalSeconds);
   const token = randomUUID();
@@ -293,7 +314,7 @@ export async function sendInitialGreeting(options) {
   try {
     for (const text of messages) {
       if (previous.length) await (options.wait || sleep)(intervalSeconds * 1000);
-      await sendPart({ ...options, text }, { token, previous });
+      await send({ ...options, text }, { token, previous });
       previous.push(text);
       options.onConfirmed?.(previous.length, messages.length);
     }

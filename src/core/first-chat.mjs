@@ -1,0 +1,199 @@
+import { randomUUID } from 'node:crypto';
+import { CHAT_URL, INBOX_API_EXPR, conversation } from './chat.mjs';
+import { sameJob, buildDetailUrl, INSPECT_STARTCHAT_EXPR } from './contact-page.mjs';
+import { chatExpression } from './followup-page.mjs';
+import { companyNames, requireManualGreeting } from './greeting-guard.mjs';
+import { GreetingError } from './greetings.mjs';
+import { inspectFirstHistory } from './reply-history.mjs';
+import { PAGE_RISK_EXPR } from './safety.mjs';
+import { record } from './diagnostics.mjs';
+
+const stop = message => { throw new GreetingError(message); };
+const changed = (reason = '已有消息或身份已变化') => stop('首聊会话' + reason + '，未继续发送');
+const unavailable = () => stop('未确认当前岗位的空白首聊会话，未追加招呼，请核实');
+
+export function greetingSurface(page, url) {
+  if (sameJob(page?.href, CHAT_URL)) return 'chat';
+  if (!sameJob(page?.href, url)) return 'other';
+  if (page.inline) return 'inline';
+  if (page.hasComposer || page.hasDialog) return 'dialog';
+  return page.hasComposer === false ? 'detail' : 'unverified';
+}
+
+export function logGreetingSurface(page, url) {
+  const result = greetingSurface(page, url);
+  record('greeting.surface',result === 'other' ? 'warn' : 'info',{
+    result, pagePath:URL.canParse(page?.href) ? new URL(page.href).pathname : '',
+    buttonFound:page?.found, buttonLabel:page?.label, hasJd:page?.hasJd,
+    hasComposer:page?.hasComposer, hasDialog:page?.hasDialog,
+  });
+  return result;
+}
+
+// Read only the currently open chat's identity. Security tokens stay in the
+// page. An old selected conversation is never a substitute for a new one.
+const ACTIVE = `(() => {
+  const views = [...document.querySelectorAll('.chat-conversation .chat-record')];
+  const view = views.length === 1 && views[0].__vue__;
+  if (!view || view.loading !== false || !view.boss) return null;
+  const b = view.boss;
+  return { bossId:b.encryptBossId, jobId:b.encryptJobId, uid:b.uid, company:b.brandName,
+    bossName:b.name, bossTitle:b.title, unread:b.unreadCount, last:b.lastMsgId || b.lastText };
+})()`;
+
+function historyExpression(target, previous) {
+  const { bossId, jobId, uid } = target;
+  const expected = { bossId, jobId, uid, previous:previous.map(({mid,time,self}) => ({mid,time,self})) };
+  return '(async () => { const b = document.querySelector(".chat-conversation .chat-record")?.__vue__?.boss;' +
+    'return (' + inspectFirstHistory + ')({...'+ JSON.stringify(expected) +
+    ',securityId:b?.securityId,source:b?.friendSource}); })()';
+}
+
+function matches(item, job) {
+  return item?.bossId === job.bossId && item.jobId === job.id && Number.isSafeInteger(item.uid) && item.uid > 0 &&
+    item.bossName === job.bossName && companyNames(job).includes(item.company) && !!item.bossTitle;
+}
+
+// This path is entered only before the first message, after a single verified
+// contact click. All subsequent reads refer to the same two IDs and the same
+// browser tab. Neither an ambiguous result nor a timeout triggers another send.
+export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, verify, checkPage, env, probe }) {
+  const read = expression => evaluate(cdp,expression,{timeoutMs:9500});
+  const check = async (url = CHAT_URL) => {
+    await verify();
+    const state = await read(PAGE_RISK_EXPR);
+    await checkPage(state);
+    if (!sameJob(state?.href,url) || state.live?.some(n => n.modal)) unavailable();
+  };
+  const inbox = async () => {
+    const list = await read(INBOX_API_EXPR);
+    if (list?.code !== 0 || !Array.isArray(list.list)) stop('无法核对首聊会话，已停止');
+    const hits = list.list.filter(r => r && (r.encryptBossId === job.bossId || r.encryptJobId === job.id));
+    record('greeting.inboxCheck','info',{count:hits.length,result:'check_chat',mid:hits[0]?.lastMessageInfo?.msgId});
+    if (hits.length > 1) changed('匹配到多个岗位或招聘者');
+    if (!hits.length) return null;
+    const raw = hits[0], item = conversation(raw);
+    if (!matches(item,job)) changed('岗位或招聘者信息不一致');
+    if (raw.unreadMsgCount !== 0 || raw.filtered || raw.isFiltered ||
+        raw.itemType !== 0 || raw.chatStatus !== 0) changed('存在未读消息或状态异常');
+    return { ...item, self:raw.lastMessageInfo?.fromId };
+  };
+  const empty = row => {
+    if (row && (row.lastMsg || row.mid || row.unreadCount || row.unread || row.last)) changed('已存在消息');
+    return row;
+  };
+  let target;
+  if (fromDetail) {
+    // Only a newly listed, uniquely identified empty row can justify leaving
+    // the original detail page. Never follow a URL supplied by the listing.
+    const url = buildDetailUrl(job.id);
+    await check(url);
+    target = empty(await inbox());
+    if (!target) unavailable();
+    await check(url);
+    const current = await read(INSPECT_STARTCHAT_EXPR);
+    await checkPage(current);
+    if (greetingSurface(current,url) !== 'detail' || current.live?.length) unavailable();
+    const nav = await cdp.send('Page.navigate',{url:CHAT_URL},{timeoutMs:15000});
+    if (nav?.errorText) unavailable();
+  }
+  const first = { token:randomUUID(), previous:[] };
+  const run = async (phase,text) => {
+    const result = await read(chatExpression(target,phase,[],text,null,first));
+    record('greeting.chat','info',{step:first.previous.length+1,sourceType:phase,result:result?.status,mid:result?.mid});
+    return result;
+  };
+  let opened = false, ready = false;
+  for (let i = 0; i < 20; i++) {
+    if (i || fromDetail) await wait(350);
+    const state = await read(PAGE_RISK_EXPR);
+    await checkPage(state);
+    if (fromDetail && sameJob(state?.href,buildDetailUrl(job.id)) && !opened) continue;
+    if (!sameJob(state?.href,CHAT_URL) || state.live?.some(n=>n.modal)) unavailable();
+    const active = await read(ACTIVE);
+    if (!target && active) {
+      if (!matches(active,job)) changed('当前打开的聊天与岗位或招聘者不符');
+      target = empty(active);
+    }
+    if (!target && (i === 2 || i === 8)) target = empty(await inbox());
+    if (!target) continue;
+    target.title = job.title;
+    if (!active || !matches(active,job)) {
+      if (active && !fromDetail) changed();
+      if (!opened && (await run('locate')).status === 'ready') {
+        await verify();
+        if ((await run('open')).status !== 'opened') changed();
+        opened = true;
+      }
+      continue;
+    }
+    if (empty(active).uid !== target.uid) changed();
+    const stateNow = (await run('inspect')).status;
+    if (stateNow === 'ready') { ready = true; break; }
+    if (stateNow !== 'missing') changed(stateNow === 'draft' ? '已有草稿或编辑器不可用' : '记录不为空或页面已变化');
+  }
+  if (!ready) unavailable();
+  record('greeting.open','ok',{sourceType:fromDetail ? 'inbox' : 'chat'});
+  const verifyThread = async (checkHistory = false) => {
+    const row = await inbox(), previous = first.previous.at(-1);
+    if (row && row.uid !== target.uid) changed();
+    if (!previous) empty(row);
+    else if (!row || row.reason || row.direction !== 'outgoing' || row.mid !== previous.mid ||
+      row.lastMsg !== previous.text || row.time !== previous.time || row.self !== previous.self) changed();
+    if (!checkHistory) return;
+    const history = await read(historyExpression(target,first.previous));
+    record('greeting.history',history === 'matched' ? 'ok' : 'warn',{history,confirmed:first.previous.length});
+    if (history !== 'matched') stop('无法核实首聊历史或对方已回复，未继续发送');
+  };
+
+  return async ({text,beforeMessage}) => {
+    const step = first.previous.length + 1;
+    await check();
+    await requireManualGreeting(env,probe);
+    if ((await run('inspect')).status !== 'ready') changed();
+    await verifyThread(true);
+    if ((await run('stage',text)).status !== 'staged') changed();
+    let attempted = false;
+    try {
+      let enabled = false;
+      for (let i = 0; i < 4; i++) {
+        await wait(250);
+        if ((await run('update',text)).status !== 'updated') changed();
+        await wait(400);
+        const result = (await run('check',text)).status;
+        if (result === 'enabled') { enabled = true; break; }
+        if (result !== 'disabled') changed();
+      }
+      if (!enabled) stop('首聊发送按钮不可用，未继续发送');
+      await check();
+      await verifyThread();
+      await verify();
+      beforeMessage?.(text);
+      attempted = true;
+      const clickedAt = Date.now();
+      if ((await run('send',text)).status !== 'clicked') changed();
+      record('greeting.clicked','ok',{sourceType:'chat',step});
+      for (const delay of [500,700,1200,2000,3000,5000]) {
+        await wait(delay);
+        await check();
+        const receipt = await run('receipt',text);
+        if (receipt.status === 'waiting') continue;
+        if (receipt.status !== 'confirmed') changed();
+        const row = await inbox();
+        if (!row || row.mid === first.previous.at(-1)?.mid || (!row.mid && !row.lastMsg)) continue;
+        if (row.uid !== target.uid || row.reason || row.direction !== 'outgoing' || row.mid !== receipt.mid ||
+            row.lastMsg !== text || row.time < clickedAt - 5000 || row.time > Date.now() + 5000) {
+          record('greeting.inbox','warn',{step,mid:row.mid,receipt:receipt.mid,direction:row.direction,result:'mismatch'});
+          changed('聊天页回执与消息列表不一致');
+        }
+        await verify();
+        first.previous.push({mid:row.mid,time:row.time,self:row.self,text});
+        record('greeting.inbox','ok',{step,mid:row.mid,direction:row.direction});
+        return;
+      }
+      stop('无法确认招呼语发送结果，已停止，请勿重复发送');
+    } finally {
+      if (!attempted) await run('clear',text).catch(()=>{});
+    }
+  };
+}

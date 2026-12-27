@@ -1,5 +1,6 @@
 import { evalJs, sleep } from './cdp.mjs';
 import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
+import { record } from './diagnostics.mjs';
 
 export function buildDetailUrl(job) {
   const id = typeof job === 'string' ? job : job?.id;
@@ -19,14 +20,20 @@ export const DETAIL_READY_EXPR = `(document.readyState !== 'loading' &&
 
 export const INSPECT_STARTCHAT_EXPR = `(function () {
   const btns = Array.from(document.querySelectorAll('a.btn.btn-startchat, .btn-startchat'));
-  const visible = btns.find((el) => {
+  const shown = el => {
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  }) || btns[0] || null;
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' &&
+      !el.closest?.('[aria-hidden="true"],.v-leave-active');
+  };
+  const visible = btns.find(shown) || btns[0] || null;
+  const composers = [...document.querySelectorAll('.startchat-dialog,.greet-boss-dialog')].filter(shown);
   return {
     ...${PAGE_RISK_EXPR},
     ready: ${DETAIL_READY_EXPR},
     hasJd: Boolean(document.querySelector('.job-sec-text')),
+    inline: composers.some(el => el.classList.contains('startchat-dialog')),
+    hasComposer: composers.length > 0,
+    hasDialog: [...document.querySelectorAll('.dialog-wrap,[role="dialog"]')].some(shown),
     found: Boolean(visible),
     onlineOnly: !btns.length && !document.querySelector('.header-login-btn') &&
       [...document.querySelectorAll('a.btn-online-apply')].some(el =>
@@ -46,18 +53,25 @@ export function sameJob(href, expected) {
 
 export async function defaultInspectDetail(cdp, timeoutMs = 14000, expectedUrl) {
   const deadline = Date.now() + timeoutMs;
-  let last = null;
+  let last = null, lastError;
   while (Date.now() < deadline) {
     try {
       last = await evalJs(cdp, INSPECT_STARTCHAT_EXPR, { timeoutMs: 5000 });
+      lastError = undefined;
       const risk = detectRiskState(last);
       if (risk.risk) return last;
+      if (!expectedUrl && last.ready && (last.hasComposer ||
+          sameJob(last.href, 'https://www.zhipin.com/web/geek/chat'))) return last;
       if (last.ready !== false && (last.found || last.onlineOnly) && last.hasJd &&
           (!expectedUrl || sameJob(last.href, expectedUrl))) return last;
-    } catch {
+    } catch (err) {
       // navigation in flight
+      lastError = err;
     }
     await sleep(500);
   }
-  return last;
+  record('contact.inspect','info',{result:'timeout',delayMs:timeoutMs,reason:lastError?.message,
+    pagePath:URL.canParse(last?.href) ? new URL(last.href).pathname : '',buttonFound:last?.found,
+    buttonLabel:last?.label,hasJd:last?.hasJd,hasDialog:last?.hasDialog,hasComposer:last?.hasComposer});
+  return lastError ? null : last;
 }

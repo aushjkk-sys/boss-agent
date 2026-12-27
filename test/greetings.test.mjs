@@ -420,7 +420,8 @@ function sequenceFixture(t, overrides = {}) {
       delays.push(ms);
       if (ms >= 3000) overrides.duringWait?.(p, env, sent);
     },
-    inspect: async () => ({ ...base, label: clicked ? '继续沟通' : '立即沟通' }),
+    inspect: async () => ({ ...base, label: clicked ? '继续沟通' : '立即沟通',
+      ...(clicked ? overrides.afterClick?.(p, sent) : {}) }),
     evaluate: async (_, expr) => {
       if (expr === INBOX_API_EXPR) {
         const entry = { encryptBossId: item.bossId, encryptJobId: item.id, lastMsg: sent.at(-1), unreadMsgCount: 0 };
@@ -438,6 +439,21 @@ function sequenceFixture(t, overrides = {}) {
     getIdentity: async () => 'same-session', delay: async () => {} });
   return { env, plan, item, run, sent, delays, p, clicked: () => clicked };
 }
+
+test('详情页按钮暂时消失、弹窗迟到时只读等待，收到“送达”后仍可继续组合发送',async t=>{
+  let reads=0;
+  const f=sequenceFixture(t,{settings:{sequence:[0,1]},receipt:'送达',
+    afterClick:(p,sent)=>{
+      if (++reads === 1) return {found:false,hasComposer:false};
+      const select=p.context.document.querySelectorAll;
+      if (reads===2) p.context.document.querySelectorAll=key=>key==='.btn-startchat'?[]:select(key);
+      return {found:sent.length===2,inline:true,hasComposer:true};
+    }});
+  const result=await f.run();
+  assert.equal(result.aborted,false,result.abortReason);
+  assert.equal(f.sent.length,2);
+  assert.equal(f.delays.filter(d=>d===450).length,1);
+});
 
 test('同一首聊框连续发送两条或三条，逐条核实，每位招聘者只计一次投递', async t => {
   for (const sequence of [[0, 2], [2, 0, 1]]) {

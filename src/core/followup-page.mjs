@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncResource } from 'node:async_hooks';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { CHAT_URL, inboxPageExpression, conversation } from './chat.mjs';
-import { sessionIdentity } from './auto-contact.mjs';
+import { sessionIdentity } from './session.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
 import { inspectConversationHistory, inspectSavedImage } from './reply-history.mjs';
@@ -182,7 +182,7 @@ export function readFollowupInbox(env, { checkHistory = false, checkInitiator = 
 
 // Runs in a dedicated BOSS tab. The name is only a lookup hint. Before any
 // send, the active header AND exact last message id must match the API.
-function inChat(target, phase, parts, text, picture) {
+function inChat(target, phase, parts, text, picture, first) {
   const visible = el => el?.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 &&
     getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"],.v-leave-active');
   const value = node => (node?.innerText || '').trim();
@@ -197,6 +197,7 @@ function inChat(target, phase, parts, text, picture) {
   if (!onPage()) return { status: 'blocked' };
   const matching = () => [...document.querySelectorAll('.user-list .friend-content')].filter(el => {
     const source = el.parentElement?.__vue__?.source;
+    if (first && !source) return false;
     if (source && (source.encryptBossId !== target.bossId ||
         (target.jobId && source.encryptJobId !== target.jobId) || (target.uid && source.uid !== target.uid))) return false;
     const fields = el.querySelector('.name-box')?.children;
@@ -217,7 +218,8 @@ function inChat(target, phase, parts, text, picture) {
     list.dispatchEvent(new Event('scroll'));
     return {status:'scrolling', count:data.length, found:index >= 0};
   }
-  if (matches.length !== 1) return { status: matches.length ? 'ambiguous' : 'missing' };
+  if (matches.length > 1) return { status: 'ambiguous' };
+  if (!matches.length && (!first || phase === 'open')) return { status:'missing' };
   const friend = matches[0];
   // The inbox may escape punctuation that the sidebar and bubble render
   // literally. Compare one display layer only. API snapshots stay byte-exact.
@@ -245,10 +247,23 @@ function inChat(target, phase, parts, text, picture) {
     // original DOM text still matches the complete saved job title.
     const titleMatches = !target.title || title === target.title ||
       (position?.textContent?.trim() === target.title && title === target.title.replace(/[ \t\r\n\f]+/g, ' '));
-    const bossId = root.querySelector('.chat-record')?.__vue__?.boss?.encryptBossId;
+    const record = root.querySelector('.chat-record')?.__vue__;
+    const bossId = record?.boss?.encryptBossId;
+    // A redirected first contact has no old message ID to authenticate it.
+    // Bind both encrypted IDs to the active chat, even when no sidebar row
+    // exists yet. Never use the first visible row or a name alone.
+    if (first) {
+      const boss = record?.boss;
+      if (record?.loading !== false || !record.isToTop || bossId !== target.bossId ||
+          boss.encryptJobId !== target.jobId || boss.uid !== target.uid ||
+          boss.name !== target.bossName || boss.brandName !== target.company ||
+          boss.title !== target.bossTitle || boss.unreadCount || !connected()) return false;
+    }
+    const selected = [...document.querySelectorAll('.user-list .friend-content.selected')].filter(visible);
     return onPage() && root.isConnected && one(document, '.chat-conversation') === root &&
       (!bossId || bossId === target.bossId) &&
-      one(document, '.user-list .friend-content.selected') === friend && matching()[0] === friend &&
+      (friend ? selected.length === 1 && selected[0] === friend && matching()[0] === friend :
+        first && !selected.length && !matching().length) &&
       value(header?.[0]) === target.bossName && (full || compact) && titleMatches;
   };
   // BOSS sometimes appends its own comparison card after a greeting. It is
@@ -262,8 +277,14 @@ function inChat(target, phase, parts, text, picture) {
   const photo = row => !body(row) && row?.querySelector(
     ':scope .image-content img,:scope .image-message img,:scope .img-content img,:scope .item-image .message-image-content img.message-image');
   const connected = () => window.ChatWebsocket?.client?.isConnected?.() === true;
+  const prefixMatches = log => log.length === first.previous.length &&
+    log.every((row,i) => own(row) && row.dataset.mid === first.previous[i].mid &&
+      body(row) === first.previous[i].text);
+  const firstTag = n => n ? first.token + ':' + n : undefined;
   const baseline = () => {
     const log = rows();
+    if (first) return current() && prefixMatches(log) &&
+      root.dataset.bossFirstChat === firstTag(first.previous.length);
     const last = log.at(-1);
     const matchesBody = target.lastIsImage ? own(last) && photo(last) : matchesPrevious(body(last));
     return current() && last?.dataset.mid === target.mid && matchesBody &&
@@ -276,6 +297,14 @@ function inChat(target, phase, parts, text, picture) {
     const indicator = last?.querySelector('.message-status');
     const label = value(indicator);
     const content = phase === 'image-receipt' ? photo(last) : body(last) === text;
+    if (first) {
+      if (!current() || root.dataset.bossFirstChat !== firstTag(first.previous.length + 1)) return {status:'changed'};
+      if (indicator?.classList?.contains('status-error')) return {status:'error'};
+      if (prefixMatches(log)) return {status:'waiting'};
+      if (!prefixMatches(log.slice(0,-1)) || !own(last) || !content) return {status:'changed'};
+      if (!last.dataset.mid || !/^(已发送|已送达|送达|已读)$/.test(label)) return {status:'waiting'};
+      return {status:'confirmed',mid:last.dataset.mid};
+    }
     if (phase === 'image-receipt' && own(last) && content && last.dataset.mid !== target.mid) {
       if (indicator?.classList?.contains('status-error')) return {status:'error'};
       if (indicator?.classList?.contains('status-loading')) return {status:'loading'};
@@ -350,7 +379,8 @@ function inChat(target, phase, parts, text, picture) {
     })();
   }
   if (phase === 'inspect' || phase === 'stage') {
-    if (editor.textContent || root.dataset.bossFollowup) return { status: 'draft' };
+    const continuing = first?.previous.length && root.dataset.bossFollowup === 'attempted';
+    if (editor.textContent || (root.dataset.bossFollowup && !continuing)) return { status: 'draft' };
     const hr = rows().filter(row => row.classList.contains('item-friend') && body(row)).at(-1);
     if (phase === 'inspect') return { status: 'ready', latestHR: body(hr) };
     editor.focus();
@@ -378,15 +408,16 @@ function inChat(target, phase, parts, text, picture) {
       btn.getAttribute('aria-disabled') === 'true') return { status: 'disabled' };
   if (phase === 'check') return { status: 'enabled' };
   if (phase !== 'send') return { status: 'blocked' };
+  if (first) root.dataset.bossFirstChat = firstTag(first.previous.length + 1);
   root.dataset.bossFollowup = 'attempted';
   btn.click();
   return { status: 'clicked' };
 }
 
-export function chatExpression(item, phase, parts = [], text = '', picture) {
+export function chatExpression(item, phase, parts = [], text = '', picture, first) {
   const { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
   const target = { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
-  return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text, picture]) + ')';
+  return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text, picture, first]) + ')';
 }
 
 // The inbox and editor can be ready while the chat transport is still
@@ -618,10 +649,13 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         const matches = (await currentList(tab,{...expected,sourcePage:1},{imageReceipt:proof}))
           .filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
         const last = matches[0];
-        if (image) record('image.inbox','info',{count:matches.length,mid:last?.mid,history:last?.imageSaved,
-          direction:last?.direction,result:last?.mid === receipt.mid ? 'matched' : 'mismatch'});
-        if (matches.length === 1 && sameThread(last, expected) && last.mid === receipt.mid &&
-            last.direction === 'outgoing' && (image ? last.imageSaved === true : last.lastMsg === text) && !last.reason) {
+        const mismatch = matches.length !== 1 ? '无法唯一定位会话' : !sameThread(last,expected) ? '会话身份不一致' :
+          last.mid !== receipt.mid ? '聊天窗口与会话列表的消息编号不同' : last.direction !== 'outgoing' ? '消息方向不符' :
+          last.reason || (image ? last.imageSaved !== true ? '图片尚未在服务器历史中确认' : '' :
+            last.lastMsg !== text ? '会话列表文字与发送内容不同' : '');
+        record(image ? 'image.inbox' : 'chat.inbox','info',{count:matches.length,mid:last?.mid,history:last?.imageSaved,
+          receipt:receipt.mid,direction:last?.direction,result:mismatch ? 'mismatch' : 'matched',reason:mismatch || undefined});
+        if (!mismatch) {
           await verify();
           return last;
         }

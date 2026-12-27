@@ -23,6 +23,46 @@ export async function inspectSavedImage(target, request = fetch) {
   } catch { return 'blocked'; }
 }
 
+// The full chat can appear before a new row reaches the inbox. An empty
+// editor alone cannot distinguish this from an older conversation loading.
+// Require the server's complete history to contain only platform cards and
+// the exact outgoing messages already confirmed by this invocation.
+export async function inspectFirstHistory(target, request = fetch) {
+  const { bossId, jobId, uid, securityId, source, previous } = target;
+  if (!bossId || !jobId || !securityId || !Number.isSafeInteger(uid) || uid <= 0 ||
+      !Number.isInteger(source) || !Array.isArray(previous)) return 'unknown';
+  const signal = AbortSignal.timeout(8000);
+  const get = async (method, args) => {
+    const query = new URLSearchParams({bossId, securityId, ...args});
+    const res = await request('https://www.zhipin.com/wapi/zpchat/geek/' + method + '?' + query,
+      {credentials:'same-origin',redirect:'error',signal,headers:{'x-requested-with':'XMLHttpRequest'}});
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.code === 0 ? data.zpData : null;
+  };
+  try {
+    const details = await get('getBossData',{bossSource:source});
+    if (!details) return 'blocked';
+    const boss = details.data;
+    if (boss?.bossId !== uid || boss.encryptBossId !== bossId || boss.encryptJobId !== jobId ||
+        boss.bothTalked !== false) return 'changed';
+    const history = await get('historyMsg',{src:source,maxMsgId:0,c:20,page:1});
+    if (!history) return 'blocked';
+    if (history.hasMore !== false || !Array.isArray(history.messages)) return 'unknown';
+    const pending = new Set(previous.map(p => p.mid));
+    for (const m of history.messages) {
+      if (m?.from?.uid === uid && m.uncount === 1 && (
+        (m.type === 3 && m.bizType === 21050003 && m.body?.type === 8 && m.body.jobDesc) ||
+        (m.type === 4 && m.bizType === 317 && m.body?.type === 16 &&
+          JSON.stringify(m.body.articles || []).includes('你与该职位竞争者PK情况')))) continue;
+      const known = previous.find(p => p.mid === String(m?.mid));
+      if (!known || !pending.delete(known.mid) || m.to?.uid !== uid || m.from?.uid !== known.self ||
+          m.time !== known.time || m.uncount !== 0) return 'changed';
+    }
+    return pending.size ? 'unknown' : 'matched';
+  } catch { return 'blocked'; }
+}
+
 // Serialized into the signed-in page. Only classifications leave the page.
 // A reply check can finish early. Identifying the opener requires every page.
 export async function inspectConversationHistory(target, request = fetch) {

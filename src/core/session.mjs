@@ -1,5 +1,16 @@
 import { CDP, ensurePage } from './cdp.mjs';
-import { ensureChrome } from './auth.mjs';
+import { ensureChrome, loginCookieValue, readCookies } from './auth.mjs';
+import { createHash } from 'node:crypto';
+import { readRuntime } from './runtime.mjs';
+
+// Only the fingerprint is shared by first contacts and existing threads.
+export async function sessionIdentity(env, port = readRuntime(env)?.port) {
+  if (!port) return null;
+  const value = loginCookieValue((await readCookies(port)).filter(
+    c => /(^|\.)zhipin\.com$/i.test(c.domain || ''),
+  ));
+  return value ? createHash('sha256').update(value).digest('hex') : null;
+}
 
 /**
  * One live page + one CDP socket. Callers own the socket and must close it.

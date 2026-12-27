@@ -20,7 +20,7 @@ const issue = status => ['error','pending','warn'].includes(status);
 const fields = new Set(('runId taskId jobId bossId bossName company title city query page group index step total count ' +
   'mode ai jobTypeMode jobTypes sourceType imageOnly hasImage imageType size width height statusCode transport connected receipt ' +
   'mid previousMid result reason confirmed attempted pending elapsedMs counts delayMs direction history initiator ' +
-  'pagePath buttonLabel buttonFound hasJd hasComposer hasDialog imageStatus greetingAttempted ' +
+  'pagePath buttonLabel buttonFound hasJd hasComposer hasDialog imageStatus greetingAttempted attemptedCount contactClicked ' +
   'error errorCode errorName stack cause advice code exitCode').split(' '));
 
 function pick(details) {
@@ -78,6 +78,8 @@ function append(dir, entry, date) {
   if (lstatSync(notices,{throwIfNoEntry:false})?.isDirectory()) expireFiles(notices,evidencePattern,cutoff);
   cleanupDates.set(dir,day);
 }
+
+export function currentTrace() { return contexts.getStore()?.trace; }
 
 export function identify(details) {
   const ctx = contexts.getStore();

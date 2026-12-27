@@ -11,6 +11,7 @@ import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
 import { LAST_REASON } from '../src/core/contact-guard.mjs';
+import { diagnosticScope } from '../src/core/diagnostics.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
@@ -63,6 +64,25 @@ test('一键海投未确认首聊时展示图片未启动，并保留同一岗�
   assert.match(result.reason,/图片未启动发送/);
   assert.equal(result.entries[0].status,'pending');
   assert.equal(loadTracker(f.env).jobs.a.status,'pending');
+});
+
+test('一键海投区分未尝试、缺回执及证据不足，状态查询仍指向出错的那次投递',async t=>{
+  for (const attemptedCount of [1,2,undefined]) {
+    const f=fixture(t,{options:{contact:async(_,o)=>{
+      o.reserve();
+      throw Object.assign(new Error('对方可能已回复'),{confirmedCount:1,attemptedCount,greetingAttempted:true,contactClicked:true});
+    }}});
+    saveGreetingSettings(sequence,f.env);
+    const job=await f.start();
+    let trace;
+    await diagnosticScope(f.env,'web','applications/next',ctx=>{trace=ctx.trace;return f.app.next(job);});
+    const result=f.app.status(job), first=result.entries[0];
+    assert.match(result.reason,/文字已确认 1\/2 条/);
+    assert.match(result.reason,attemptedCount===2 ? /第 2 条已尝试发送/ : attemptedCount===1 ? /第 2 条未开始/ : /第 2 条是否发出待核实/);
+    assert.equal(first.trace,trace);
+    assert.equal(first.delivery.total,2);
+    assert.equal(result.entries[1].status,'waiting');
+  }
 });
 
 test('一键海投预览不调用 AI，确认后只补判未知类型，跳过不明确岗位且不占投递次数',async t=>{
@@ -160,6 +180,8 @@ test('一键海投逐人追加图片，图片回执丢失时保留已确认的�
     assert.equal(result.entries[1].status,'waiting');
     assert.equal(result.state,confirmed ? 'running' : 'stopped');
     assert.match(result.entries[0].reason,confirmed ? /图片简历已确认/ : /图片发送结果待核实/);
+    assert.equal(result.entries[0].delivery.image,confirmed ? 'sent' : 'pending');
+    if (!confirmed) assert.match(result.reason,/首次沟通已确认.*只需核对原会话中的图片/);
     assert.equal(images,1);
     assert.equal(f.sent.length,1);
     assert.equal(loadTracker(f.env).jobs.a.status,'applied');

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
+import { currentTrace, failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
+import { deliveryFacts, deliveryReason } from './delivery.js';
 import { executeApply, planSelectedJobs } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
 import { PAUSE_REASON, LAST_REASON } from '../core/contact-guard.mjs';
@@ -30,15 +31,19 @@ export const safeReason = reason => {
   if (text.includes(LAST_REASON)) return LAST_REASON;
   if (/AI 判断/.test(text)) return 'AI 判断失败，未投递该岗位，任务已停止';
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
-  if (/安全验证|频繁操作|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
+  if (/安全验证|频繁操作|操作频繁|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
   if (/上限|额度|次数已用完|明天再试/.test(text)) return 'BOSS 提示沟通已达上限，本轮已停止';
   if (/过期|到期/.test(text)) return '本次授权已到期，请重新预览';
   if (/简历|设置已变化/.test(text)) return '简历、AI 配置或招呼语设置已变化，请重新预览';
   if (/已有投递/.test(text)) return '另一个投递或跟进任务正在使用该账号';
-  if (/首聊会话|空白首聊|首聊历史|未确认当前岗位有空白招呼框|已进入沟通或页面已变化/.test(text)) {
-    return '无法核实首聊窗口或会话记录，已停止';
+  if (/首聊会话|空白首聊|首聊历史|空白招呼框|已进入沟通或页面已变化|已经进入沟通，未追加招呼/.test(text)) {
+    return '未能核实首次沟通窗口或会话记录';
   }
+  if (/未能在原岗位确认|未能确认沟通结果|无法确认点击/.test(text)) return '未能在原岗位确认沟通结果';
+  if (/超时|timed? ?out/i.test(text)) return '等待专用浏览器响应超时，请检查窗口和网络连接';
+  if (/未找到.*浏览器|未找到 Chrome/.test(text)) return '未找到专用浏览器，请先安装 Chrome 或 Edge';
+  if (/连接异常|ECONNRESET|ECONNREFUSED|socket closed|fetch failed/i.test(text)) return '连接中断，请检查网络和专用浏览器';
   if (/已有消息|其他会话|对方可能已回复/.test(text)) return '会话已有消息或已变化，已停止';
   if (/无法确认招呼语发送结果/.test(text)) return '未收到可核实的发送回执，已停止';
   if (/招聘者|岗位信息|岗位内容|岗位详情|授权岗位|目标岗位/.test(text)) return '岗位或招聘者信息已变化，请重新搜索并核对';
@@ -162,7 +167,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     expire();
     return { runId:run.id, state:run.state, working, reason:run.reason, ticket:run.ticket,
       delayMs:Math.max(0, nextAt - now()), quota:quota(),
-      entries:run.entries.map(({ job, status, reason, confirmed }) => ({ ...publicCard(job), status, reason, confirmed })) };
+      entries:run.entries.map(({ job, status, reason, confirmed, delivery, trace }) =>
+        ({ ...publicCard(job), status, reason, confirmed, delivery, trace })) };
   }
 
   async function start({ token, confirm, imageId:approved }) {
@@ -210,7 +216,9 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     identify({runId:run.id,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture,
       jobTypeMode:typeMode(run.prefs),jobTypes:run.prefs.jobTypes.join('、') || '不限'});
     identifyJob(entry.job);
-    let session, interrupted = false, reserved = false, excluded = '', imageNotStarted = false;
+    let session, interrupted = false, reserved = false, excluded = '';
+    delete entry.trace;
+    delete entry.delivery;
     const verifyScope = () => {
       expire();
       if (run.state === 'stopped' || (!reserved && run.state === 'paused')) {
@@ -251,7 +259,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
             } });
         } });
       const outcome = result.results[0];
-      imageNotStarted = outcome.imageStatus === 'not_started';
+      if (!['skipped','already_greeted'].includes(outcome.status)) entry.delivery = deliveryFacts(outcome);
       if (outcome.status === 'pending') reserved = true;
       if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
       if (result.aborted && !outcome.attachment && !outcome.stopReason) throw new InputError(result.abortReason);
@@ -263,13 +271,14 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         entry.reason = outcome.greetingSource === 'fallback' ? '已使用备用模板' : '';
         if (outcome.stopReason) {
           run.state = 'stopped';
-          run.reason = '本次沟通已确认。' + outcome.stopReason;
+          run.reason = deliveryReason(outcome.stopReason,entry.delivery);
+          entry.reason = run.reason;
         }
         if (outcome.attachment) {
           entry.reason = [entry.reason,outcome.attachment.reason].filter(Boolean).join('。');
           if (result.aborted) {
             run.state = 'stopped';
-            run.reason = '首次沟通已确认。' + outcome.attachment.reason;
+            run.reason = deliveryReason(outcome.attachment.reason,entry.delivery);
           }
         }
       }
@@ -279,13 +288,15 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         failure('applications.next',err,{pending:reserved});
         entry.status = reserved ? 'pending' : 'failed';
         const why = safeReason(err.message);
-        entry.reason = why + (imageNotStarted ? '。图片未启动发送' : '') + (reserved ? '。本次结果待核实，请勿补发' : '');
+        entry.reason = deliveryReason(why,entry.delivery || {contact:reserved ? 'unknown' : 'not_started',
+          image:run.picture ? 'not_started' : undefined});
         const pause = why === PAUSE_REASON && run.state === 'running';
         if (pause && !reserved) entry.status = 'waiting';
         run.state = pause && run.entries.some(e => e.status === 'waiting') ? 'paused' : 'stopped';
         run.reason = entry.reason;
       }
     } finally {
+      if (entry.reason && !['running','done'].includes(run.state)) entry.trace = currentTrace();
       record('applications.result','info',{result:entry.status,reason:entry.reason,confirmed:entry.confirmed});
       try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
       working = false;

@@ -177,7 +177,7 @@ test('后台组合和单条首聊失败会明确说明图片从未启动，错�
     const f=fixture(t,{contact:async(job,o)=>{
       o.reserve();
       throw Object.assign(new Error('未确认当前岗位的空白首聊会话，未追加招呼，请核实'),
-        {greetingAttempted:false,confirmedCount:0});
+        {greetingAttempted:false,confirmedCount:0,contactClicked:true});
     },imageOptions:{inbox:async()=>assert.fail('未确认招呼不应进入发图流程')}});
     saveGreetingSettings({mode,templates:['您好','请问在招吗？'],sequence:[0,1],intervalSeconds:5},f.env);
     const imageId=picture(f.env);
@@ -190,6 +190,9 @@ test('后台组合和单条首聊失败会明确说明图片从未启动，错�
     assert.equal(done.counts.pictures.failed,0);
     const rows=readDiagnostics(f.env,{runId:id,limit:100}).records;
     const failed=rows.find(r=>r.stage==='apply.failed');
+    assert.equal(done.issue.trace,failed.trace);
+    assert.match(done.reason,/已点「立即沟通」.*自定义招呼尚未尝试发送/);
+    assert.equal(done.issue.delivery.total,mode==='sequence'?2:1);
     assert.equal(failed.greetingAttempted,false);
     assert.equal(failed.total,mode==='sequence'?2:1);
     assert.equal(failed.imageStatus,'not_started');
@@ -199,6 +202,24 @@ test('后台组合和单条首聊失败会明确说明图片从未启动，错�
     assert.equal(image.attempted,false);
     assert.equal(rows.find(r=>r.stage==='task.settled').counts.pictures.notStarted,1);
     assert.ok(!rows.some(r=>r.stage==='image.reserved'||r.stage==='image.afterContact'));
+  }
+});
+
+test('后台保留最后一条已尝试序号，区分第二条未开始和回执未知',async t=>{
+  for (const attemptedCount of [1,2]) {
+    const f=fixture(t,{contact:async(_,o)=>{
+      o.reserve();
+      throw Object.assign(new Error('无法确认招呼语发送结果'),{
+        greetingAttempted:true,contactClicked:true,confirmedCount:1,attemptedCount});
+    }});
+    saveGreetingSettings({mode:'sequence',templates:['您好','请问在招吗？'],sequence:[0,1],intervalSeconds:5},f.env);
+    await f.start({mode:'sequence'});
+    const done=await f.drain();
+    assert.equal(done.state,'stopped');
+    assert.equal(done.counts.pending,1);
+    assert.match(done.reason,attemptedCount===2 ? /1\/2 条，第 2 条已尝试发送，未收到确认/ : /1\/2 条，第 2 条未开始/);
+    assert.equal(done.issue.delivery.attempted,attemptedCount);
+    assert.equal(readDiagnostics(f.env,{trace:done.issue.trace}).records.find(r=>r.stage==='apply.failed').attemptedCount,attemptedCount);
   }
 });
 

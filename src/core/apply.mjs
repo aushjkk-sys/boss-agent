@@ -253,6 +253,8 @@ async function executeApproved({
       }) : null;
       results.push({ id, title, company, status, customGreetingSent,
         ...(stopReason ? { stopReason } : {}),
+        ...(!old ? { greetingTotal:total } : {}),
+        ...(!old && picture && !imageStarted ? { imageStatus:'not_started' } : {}),
         ...(attachment ? {attachment} : {}),
         ...(!old && draft.messages ? { confirmedCount: draft.messages.length } : {}),
         ...(!old ? { greetingSource: draft.source, reason: draft.note } : {}) });
@@ -269,10 +271,14 @@ async function executeApproved({
       }
     } catch (err) {
       failure('apply.failed',err,{pending:reserved,confirmed:err.confirmedCount,total,
+        attemptedCount:err.attemptedCount,contactClicked:err.contactClicked,
         greetingAttempted:err.greetingAttempted,imageStatus:picture && !imageStarted ? 'not_started' : undefined});
       abortReason = err.message;
       warnings.push(abortReason);
-      results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason,
+      results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason, greetingTotal:total,
+        ...(err.contactClicked === true ? {contactClicked:true} : {}),
+        ...(err.greetingAttempted !== undefined ? {greetingAttempted:err.greetingAttempted} : {}),
+        ...(err.attemptedCount != null ? {attemptedCount:err.attemptedCount} : {}),
         ...(picture && !imageStarted ? { imageStatus:'not_started' } : {}),
         ...(err.confirmedCount != null ? { confirmedCount: err.confirmedCount } : {}) });
       break;

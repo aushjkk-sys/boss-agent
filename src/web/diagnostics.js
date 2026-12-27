@@ -1,3 +1,4 @@
+import { textProgress } from './delivery.js';
 const $ = id => document.getElementById(id);
 const names = {
   'followups/next':'HR 跟进', 'followups/preview':'跟进预览', 'followups/sync':'同步会话',
@@ -11,7 +12,7 @@ const names = {
 const statuses = {pending:'待核实',error:'失败',warn:'提醒',ok:'完成',skip:'已跳过',start:'已开始',info:'记录'};
 const isIssue = row => ['error','pending','warn'].includes(row.status);
 const statusName = row => Object.hasOwn(statuses,row.status) ? statuses[row.status] : row.status;
-const label = row => (row.source === 'task' ? '后台 · ' : '') + (Object.hasOwn(names,row.operation) ? names[row.operation] : row.operation);
+const label = row => (['task','worker'].includes(row.source) ? '后台 · ' : '') + (Object.hasOwn(names,row.operation) ? names[row.operation] : row.operation);
 const time = row => new Date(row.at).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 
 // Use only the directory and identifiers in the prompt. Log text may include
@@ -43,12 +44,22 @@ export function groupDiagnostics(records) {
 }
 
 export function deliverySummary(row, rows) {
-  const beforeImage = rows.some(r=>r.stage==='image.notStarted') || row.imageStatus === 'not_started';
-  const greeting = rows.find(r=>r.stage==='greeting.stopped');
+  // CLI batches can share a trace across jobs. Don't borrow another job's receipt.
+  const events = rows.filter(r=>!row.jobId || r.jobId === row.jobId);
+  const beforeImage = events.some(r=>r.stage==='image.notStarted') || row.imageStatus === 'not_started';
+  const greeting = events.find(r=>r.stage==='greeting.stopped');
   const parts = [row.error || row.reason || row.result || row.stage];
-  if (greeting) {
+  if (greeting?.attemptedCount != null) {
+    parts.push(textProgress({...greeting,attempted:greeting.attemptedCount}));
+  } else if (greeting) {
     parts.push(greeting.greetingAttempted ? '自定义招呼已确认 ' + greeting.confirmed + '/' + greeting.total + ' 条' :
       '自定义招呼尚未尝试发送');
+  }
+  if (events.some(r=>r.stage==='image.afterContact' && r.imageStatus==='pending')) {
+    const last = events.find(r=>r.stage==='greeting.receipt' && r.status==='ok');
+    if (last) parts.push(textProgress(last));
+    parts.push('图片已尝试发送，未收到确认。只需核对原会话中的图片，勿重投或补发');
+    return parts.join('。');
   }
   if (beforeImage) parts.push('未启动图片发送');
   if (row.status === 'pending' && greeting?.greetingAttempted === false) parts.push('请检查 BOSS 原会话，勿补发');

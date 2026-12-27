@@ -31,6 +31,7 @@ const assets = new Map([
   ['/resume-image.css', ['resume-image.css', 'text/css']],
   ['/guide.js', ['guide.js', 'text/javascript']],
   ['/diagnostics.js', ['diagnostics.js', 'text/javascript']],
+  ['/delivery.js', ['delivery.js', 'text/javascript']],
   ['/guide.css', ['guide.css', 'text/css']],
   ['/mode-notices.js', ['mode-notices.js', 'text/javascript']],
   ['/tasks.js', ['tasks.js', 'text/javascript']],

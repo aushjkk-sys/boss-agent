@@ -14,6 +14,12 @@ test('排查页面展示文字进度、图片未启动，旧版只有选图标�
   const image={stage:'image.notStarted'};
   assert.match(deliverySummary(row,[row,image,stopped]),/尚未尝试发送。未启动图片发送。请检查 BOSS 原会话/);
   assert.match(deliverySummary(row,[row,image,{...stopped,greetingAttempted:true,confirmed:1}]),/1\/2 条。未启动图片发送/);
+  const second = {...stopped,greetingAttempted:true,confirmed:1,attemptedCount:2};
+  assert.match(deliverySummary(row,[row,second]),/第 2 条已尝试发送，未收到确认/);
+  assert.match(deliverySummary(row,[row,{...second,attemptedCount:1}]),/第 2 条未开始/);
+  assert.doesNotMatch(deliverySummary({...row,jobId:'a'},[{...image,jobId:'b'}]),/图片/);
+  assert.match(deliverySummary(row,[{stage:'image.afterContact',imageStatus:'pending'},
+    {stage:'greeting.receipt',status:'ok',confirmed:2,total:2}]),/2\/2 条.*只需核对原会话中的图片/);
 });
 
 function fixture(t) {

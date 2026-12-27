@@ -195,6 +195,9 @@ test('首条后收到回复、会话被替换、切换开关、出现草稿或�
     const result=await f.run();
     assert.equal(result.aborted,true,result.abortReason);
     assert.equal(result.results[0].confirmedCount,opts.noReceipt?0:1,result.abortReason);
+    assert.equal(result.results[0].attemptedCount,1);
+    assert.equal(result.results[0].contactClicked,true);
+    assert.equal(f.diagnostics().find(r=>r.stage==='greeting.stopped').attemptedCount,1);
     assert.equal(loadTracker(f.env).jobs[job.id].status,'pending');
     assert.equal((await f.run()).greetedCount,0);
     assert.equal(f.messages.length,1);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { aiStatus } from '../core/ai-config.mjs';
-import { diagnosticScope, failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
+import { currentTrace, diagnosticScope, failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
+import { deliveryFacts, deliveryReason } from './delivery.js';
 import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
 import { planSelectedJobs, executeApply } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
@@ -148,6 +149,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       }
       task.state = 'running';
       task.reason = '';
+      delete task.issue;
       task.current = '';
       log(task, now, fresh ? '已启动任务' : '已恢复进度', '共 ' + totalGroups(task.config) + ' 组城市与关键词');
       queueStep(task);
@@ -400,10 +402,10 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (entry?.status === 'pending') { task.pending = true; task.counts.pending = (task.priorPending || 0) + 1; }
       if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
       const error = new Error(outcome.abortReason);
+      if (entry) error.delivery = deliveryFacts(entry);
       if (entry?.imageStatus === 'not_started') {
         task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
         task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
-        error.imageStatus = entry.imageStatus;
       }
       throw error;
     }
@@ -414,10 +416,16 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       log(task, now, label(card), excluded || '曾经沟通或已处理，已跳过', 'skip');
     } else {
       task.counts.sent++;
+      const delivery = deliveryFacts(entry);
       if (entry.stopReason) {
         const complete = config.limit && task.counts.sent >= config.limit;
+        if (delivery.image === 'not_started') {
+          task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
+          task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
+        }
         finish(task,complete ? 'done' : 'stopped',
-          (complete ? '已达到本次指定投递数量。' : '本次沟通已确认。') + entry.stopReason);
+          (complete ? '已达到本次指定投递数量。' : '') + deliveryReason(entry.stopReason,delivery));
+        if (!complete || delivery.image) task.issue = {trace:currentTrace(),label:label(card),delivery};
       }
       const note = entry.confirmedCount ? '已确认 ' + entry.confirmedCount + ' 条组合消息' :
         entry.greetingSource === 'fallback' ? '已使用备用模板' : '已确认沟通';
@@ -427,7 +435,10 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (picture) {
         task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
         task.counts.pictures[picture.status]++;
-        if (outcome.aborted) finish(task,'stopped','首次沟通已确认。' + picture.reason);
+        if (outcome.aborted) {
+          task.issue = {trace:currentTrace(),label:label(card),delivery};
+          finish(task,'stopped',deliveryReason(picture.reason,delivery));
+        }
       }
     }
     task.pending = false;
@@ -452,12 +463,16 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (task.state !== 'stopped' && task.state !== 'done') advance(task);
     } catch (err) {
       if (err !== interrupted || task.pending) {
-        failure('task.stopped',err,{pending:task.pending,counts:task.counts,imageStatus:err.imageStatus});
+        const delivery = err.delivery || (task.current ? {contact:task.pending ? 'unknown' : 'not_started',
+          image:task.config.imageId ? 'not_started' : undefined} : undefined);
+        task.issue = {trace:currentTrace(),label:task.current || task.phase,delivery};
+        failure('task.stopped',err,{pending:task.pending,counts:task.counts,imageStatus:delivery?.image,
+          confirmed:delivery?.confirmed,total:delivery?.total,attemptedCount:delivery?.attempted});
         const reason = reasonFor(err);
-        const why = reason + (err.imageStatus === 'not_started' ? '。图片未启动发送' : '');
+        const why = delivery ? deliveryReason(reason,delivery) : reason;
         if (task.current) log(task, now, task.current, why, 'warn');
         const pause = reason === PAUSE_REASON && task.state !== 'stopping';
-        finish(task, pause ? 'paused' : 'stopped', why + (task.pending ? '。本次结果待核实，请勿补发' : ''));
+        finish(task, pause ? 'paused' : 'stopped', why);
         if (pause && task.pending) {
           // A manual resume rechecks the persisted reservation and skips this
           // job. Keep the original pending count visible after later successes.

@@ -80,7 +80,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
   if (!existing && !chromePath && connect === openSession) throw new Error('未找到 Chrome 或 Edge');
   const session = existing || await connect({ chromePath, env });
   const { cdp } = session;
-  let greetingAttempted = false, confirmedParts = 0;
+  let contactClicked = false, attemptedCount = 0, confirmedParts = 0;
   try {
     if (!identity || await getIdentity(env, session.port) !== identity) throw new Error('登录已失效或账号已变化');
     const url = buildDetailUrl({ id: job.id });
@@ -135,6 +135,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     record('contact.click',click?.status === 'clicked' ? 'ok' : 'warn',{result:click?.status});
     if (click?.status === 'changed' || click?.status === 'blocked') return click.status;
     if (click?.status !== 'clicked') throw new Error('无法确认点击结果');
+    contactClicked = true;
     // Short-lived limit notices may disappear by the normal receipt check.
     await wait(500);
     let early;
@@ -222,7 +223,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
             throw new Error(guard.reason);
           }
           if (sequence) reserveGreetingPart(job, text, env);
-          greetingAttempted = true;
+          attemptedCount = confirmedParts + 1;
           record('greeting.attempt','start',{step:confirmedParts + 1,total:sequence?.messages.length || 1});
         },
         onConfirmed: (count, total) => {
@@ -276,10 +277,12 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     }
     return 'contacted';
   } catch (err) {
+    if (contactClicked && err instanceof Error) err.contactClicked = true;
     if (greeting && err instanceof Error) {
-      err.greetingAttempted = greetingAttempted;
-      if (sequence) err.confirmedCount ??= confirmedParts;
-      record('greeting.stopped','info',{greetingAttempted,confirmed:confirmedParts,
+      err.greetingAttempted = attemptedCount > 0;
+      err.attemptedCount = attemptedCount;
+      err.confirmedCount ??= confirmedParts;
+      record('greeting.stopped','info',{greetingAttempted:err.greetingAttempted,attemptedCount,confirmed:confirmedParts,
         total:sequence?.messages.length || 1,reason:err.message});
     }
     throw err;

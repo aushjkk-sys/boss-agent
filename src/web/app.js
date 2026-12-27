@@ -17,6 +17,7 @@ const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', da
 const date = time => new Date(time).toLocaleDateString('zh-CN');
 const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明' };
 let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagnostics;
+let initialConnection;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
@@ -487,7 +488,11 @@ async function navigate(view, batchId) {
   window.scrollTo(0,0);
   if (view === 'guide' && batchId === 'logs') await diagnostics.open();
   if (view === 'greetings') await greetingPanel.open(batchId);
-  if (view === 'followups') await followupPanel.open();
+  if (view === 'followups') {
+    // Both the startup login check and inbox sync need exclusive browser access.
+    await initialConnection;
+    if (state.view === 'followups') await followupPanel.open();
+  }
   if (view === 'tasks') await taskPanel.open();
   if (view === 'resume') {
     await imagePanel.open();
@@ -674,7 +679,7 @@ async function init() {
   populate(data.prefs);
   wire();
   if (data.taskActive && location.hash !== '#tasks') taskPanel.refresh().catch(onError);
-  refreshConnection().catch(onError);
+  initialConnection = refreshConnection().catch(onError);
   const section = guideSection(location.hash);
   if (section) await navigate('guide',section);
   else await navigate(['#greetings','#followups','#tasks'].includes(location.hash) ? location.hash.slice(1) : 'jobs');

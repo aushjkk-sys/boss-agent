@@ -78,6 +78,12 @@ The dedicated Chrome window briefly opens a chat tab. Let the connection settle 
 
 Plans bind to the approved image digest. Replacing or deleting the file invalidates those plans. In one data directory, all three paths share a single attempt per recruiter and image. An uncertain image receipt stops delivery for manual review. A confirmed first contact still counts as successful.
 
+### Hiring type filters
+
+Open **类型筛选** in **岗位筛选** or **任务中心**. Choose **宽松** (default) to keep unclassified listings and reject detected conflicts. **严格** also rejects unknown types. **不限制** ignores hiring type, as does leaving the type selection empty. All other filters and duplicate checks still apply. Selecting **校招** includes spring and autumn campus recruiting. Save preferences on the job list or change the setting for one task. Existing paused tasks retain the previous strict behavior.
+
+**智能补判** sends the title, experience field and a job description excerpt to the configured model only for unknown types after you confirm an application run. It may cost money. An inconclusive result skips the job. A failed request stops the run. Full JD review reuses its own classification. The local-only and keyword-only presets switch this option back to **宽松**. Logs separate conflicting types from missing ones.
+
 ### Choosing an AI mode
 
 **AI 只提关键词** is the recommended mode for bulk applications. Each fresh extraction keeps the original role terms after separating hiring types. The selected model receives only your search terms and suggests short aliases, translations or abbreviations. The dashboard removes redundant title variants and keeps any title you explicitly entered, such as `Java后端工程师`. Paging through jobs or reusing a selection does not repeat extraction. Add separate search terms to expand the BOSS query.

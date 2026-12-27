@@ -399,7 +399,13 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (outcome.aborted && !entry?.attachment && !entry?.stopReason) {
       if (entry?.status === 'pending') { task.pending = true; task.counts.pending = (task.priorPending || 0) + 1; }
       if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
-      throw new Error(outcome.abortReason);
+      const error = new Error(outcome.abortReason);
+      if (entry?.imageStatus === 'not_started') {
+        task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
+        task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
+        error.imageStatus = entry.imageStatus;
+      }
+      throw error;
     }
     if (entry.status === 'skipped' || entry.status === 'already_greeted') {
       record('apply.skipped','skip',{reason:excluded || entry.reason || entry.status});
@@ -446,10 +452,11 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (task.state !== 'stopped' && task.state !== 'done') advance(task);
     } catch (err) {
       if (err !== interrupted || task.pending) {
-        failure('task.stopped',err,{pending:task.pending,counts:task.counts});
-        const why = reasonFor(err);
+        failure('task.stopped',err,{pending:task.pending,counts:task.counts,imageStatus:err.imageStatus});
+        const reason = reasonFor(err);
+        const why = reason + (err.imageStatus === 'not_started' ? '。图片未启动发送' : '');
         if (task.current) log(task, now, task.current, why, 'warn');
-        const pause = why === PAUSE_REASON && task.state !== 'stopping';
+        const pause = reason === PAUSE_REASON && task.state !== 'stopping';
         finish(task, pause ? 'paused' : 'stopped', why + (task.pending ? '。本次结果待核实，请勿补发' : ''));
         if (pause && task.pending) {
           // A manual resume rechecks the persisted reservation and skips this

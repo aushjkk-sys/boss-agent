@@ -172,6 +172,36 @@ test('后台日志按任务关联筛选和发送，原始平台提示与待核�
 });
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('后台组合和单条首聊失败会明确说明图片从未启动，错误和图片事件指向同一次操作',async t=>{
+  for (const mode of ['sequence','template']) {
+    const f=fixture(t,{contact:async(job,o)=>{
+      o.reserve();
+      throw Object.assign(new Error('未确认当前岗位的空白首聊会话，未追加招呼，请核实'),
+        {greetingAttempted:false,confirmedCount:0});
+    },imageOptions:{inbox:async()=>assert.fail('未确认招呼不应进入发图流程')}});
+    saveGreetingSettings({mode,templates:['您好','请问在招吗？'],sequence:[0,1],intervalSeconds:5},f.env);
+    const imageId=picture(f.env);
+    const {token}=await f.center.preview({...params,mode,imageId,limit:1});
+    const {id}=await f.center.start({token,confirm:true,imageId});
+    const done=await f.drain();
+    assert.equal(done.state,'stopped');
+    assert.match(done.reason,/图片未启动发送/);
+    assert.equal(done.counts.pictures.notStarted,1);
+    assert.equal(done.counts.pictures.failed,0);
+    const rows=readDiagnostics(f.env,{runId:id,limit:100}).records;
+    const failed=rows.find(r=>r.stage==='apply.failed');
+    assert.equal(failed.greetingAttempted,false);
+    assert.equal(failed.total,mode==='sequence'?2:1);
+    assert.equal(failed.imageStatus,'not_started');
+    assert.equal(failed.code,'greeting_surface');
+    const image=rows.find(r=>r.stage==='image.notStarted');
+    assert.equal(image.trace,failed.trace);
+    assert.equal(image.attempted,false);
+    assert.equal(rows.find(r=>r.stage==='task.settled').counts.pictures.notStarted,1);
+    assert.ok(!rows.some(r=>r.stage==='image.reserved'||r.stage==='image.afterContact'));
+  }
+});
+
 test('后台图片随预览确认、恢复时再核对，文件不写入任务，删除后无法启动',async t=>{
   const f = fixture(t);
   const imageId = picture(f.env);

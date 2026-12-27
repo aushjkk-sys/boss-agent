@@ -36,6 +36,9 @@ export const safeReason = reason => {
   if (/过期|到期/.test(text)) return '本次授权已到期，请重新预览';
   if (/简历|设置已变化/.test(text)) return '简历、AI 配置或招呼语设置已变化，请重新预览';
   if (/已有投递/.test(text)) return '另一个投递或跟进任务正在使用该账号';
+  if (/首聊会话|空白首聊|首聊历史|未确认当前岗位有空白招呼框|已进入沟通或页面已变化/.test(text)) {
+    return '无法核实首聊窗口或会话记录，已停止';
+  }
   if (/已有消息|其他会话|对方可能已回复/.test(text)) return '会话已有消息或已变化，已停止';
   if (/无法确认招呼语发送结果/.test(text)) return '未收到可核实的发送回执，已停止';
   if (/招聘者|岗位信息|岗位内容|岗位详情|授权岗位|目标岗位/.test(text)) return '岗位或招聘者信息已变化，请重新搜索并核对';
@@ -207,7 +210,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     identify({runId:run.id,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture,
       jobTypeMode:typeMode(run.prefs),jobTypes:run.prefs.jobTypes.join('、') || '不限'});
     identifyJob(entry.job);
-    let session, interrupted = false, reserved = false, excluded = '';
+    let session, interrupted = false, reserved = false, excluded = '', imageNotStarted = false;
     const verifyScope = () => {
       expire();
       if (run.state === 'stopped' || (!reserved && run.state === 'paused')) {
@@ -248,6 +251,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
             } });
         } });
       const outcome = result.results[0];
+      imageNotStarted = outcome.imageStatus === 'not_started';
       if (outcome.status === 'pending') reserved = true;
       if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
       if (result.aborted && !outcome.attachment && !outcome.stopReason) throw new InputError(result.abortReason);
@@ -275,7 +279,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         failure('applications.next',err,{pending:reserved});
         entry.status = reserved ? 'pending' : 'failed';
         const why = safeReason(err.message);
-        entry.reason = reserved ? why + '。本次结果待核实，请勿补发' : why;
+        entry.reason = why + (imageNotStarted ? '。图片未启动发送' : '') + (reserved ? '。本次结果待核实，请勿补发' : '');
         const pause = why === PAUSE_REASON && run.state === 'running';
         if (pause && !reserved) entry.status = 'waiting';
         run.state = pause && run.entries.some(e => e.status === 'waiting') ? 'paused' : 'stopped';

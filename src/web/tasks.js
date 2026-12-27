@@ -349,7 +349,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       ' 页 · ' + esc(progress.detail) + '</small></div>' +
       (typeStats ? '<div class="tc-current">' + esc(typeStats) + '</div>' : '') +
       (c.pictures ? '<div class="tc-current">图片简历 · 已发 ' + esc(c.pictures.sent) + ' · 跳过 ' +
-        esc(c.pictures.skipped) + ' · 待核实 ' + esc(c.pictures.pending) + ' · 失败 ' + esc(c.pictures.failed) + '</div>' : ''));
+        esc(c.pictures.skipped) + ' · 待核实 ' + esc(c.pictures.pending) + ' · 失败 ' + esc(c.pictures.failed) +
+        (c.pictures.notStarted ? ' · 未启动 ' + esc(c.pictures.notStarted) : '') + '</div>' : ''));
     setHtml('taskLog',task.log.map(e => '<div class="tc-log-item" data-kind="' + esc(e.kind) + '"><time>' +
       clock(e.at) + '</time><div>' + esc(e.title) + (e.note ? '<small>' + esc(e.note) + '</small>' : '') + '</div></div>').join(''));
   }

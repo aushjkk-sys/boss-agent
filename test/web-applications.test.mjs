@@ -49,6 +49,22 @@ function fixture(t, { data = jobs, options = {}, report = false } = {}) {
 }
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('一键海投未确认首聊时展示图片未启动，并保留同一岗位的防重标记',async t=>{
+  const f=fixture(t,{options:{contact:async(_,o)=>{
+    o.reserve();
+    throw new Error('未确认当前岗位的空白首聊会话，未追加招呼，请核实');
+  }}});
+  saveGreetingSettings(sequence,f.env);
+  const imageId=picture(f.env);
+  const {token}=await f.preview({limit:1,imageId});
+  const run=await f.app.start({token,confirm:true,imageId});
+  const result=await f.app.next(run);
+  assert.equal(result.state,'stopped');
+  assert.match(result.reason,/图片未启动发送/);
+  assert.equal(result.entries[0].status,'pending');
+  assert.equal(loadTracker(f.env).jobs.a.status,'pending');
+});
+
 test('一键海投预览不调用 AI，确认后只补判未知类型，跳过不明确岗位且不占投递次数',async t=>{
   const checked=[],sent=[];
   const f=fixture(t,{data:[jobs[0],{...jobs[1],title:'Java 春招'},jobs[2],{...jobs[3],title:'Java 实习'}],

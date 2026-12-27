@@ -3,6 +3,7 @@ import { aiPreset, createDirectionDraft, presetOptions, programKeywords } from '
 import { greetingNotice, taskNotice } from './mode-notices.js';
 import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary } from './job-types.js';
 import { activityPicker, activityLabel } from './activity.js';
+import { exclusions, exclusionEditor } from './exclusions.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
 
@@ -11,8 +12,6 @@ const modes = { platform:'平台默认', template:'随机模板', sequence:'组�
 const sources = { manual:'手动填写', local:'程序提取', ai:'AI 提取模式' };
 const termSources = { original:'原词', ai:'AI 建议', shortened:'AI 建议简化', manual:'手动添加', saved:'已保存' };
 const titles = { running:'运行中', paused:'已暂停', pausing:'暂停中', stopping:'停止中', stopped:'已停止', done:'已完成' };
-const extras = { taskTitles:'excludeTitles', taskJd:'excludeJdKeywords',
-  taskCategories:'excludeCategories', taskAvoid:'avoid' };
 const active = task => ['running','pausing','stopping'].includes(task?.state);
 const number = (id, scale = 1) => $(id).value ? Math.round(Number($(id).value) * scale) : null;
 const set = (id, value) => { $(id).value = value ?? ''; };
@@ -42,6 +41,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   state, prefs, updateUsage, split, fmt, outcome }) {
   const call = (action, data) => api('tasks/' + action, data);
   const activity = activityPicker('taskActivity','taskDays');
+  const excluded = exclusionEditor($('taskExclusions'), split, true);
   setupTypePicker($('taskTypeMode'));
   let initialized = false, viewing = false, selected = '', editing = true, first = true;
   let types = [], timer, generation = 0, busy = false, data;
@@ -229,7 +229,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     set('taskPages',config.pages);
     set('taskLimit',config.limit);
     $('taskOnePerCompany').checked = !!config.onePerCompany;
-    for (const [id,key] of Object.entries(extras)) set(id,keywords(p[key]));
+    excluded.fill(p);
     const explicit = p.directions?.length && keywords(p.directions) !== keywords(terms);
     set('taskKeywordSource',config.keywordSource || (explicit || config.name ? 'manual' : 'local'));
     if (source() === 'ai') rememberDirections(terms,{ directions:p.directions, jobTypes:types },true);
@@ -247,7 +247,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const p = { cities, keywords:terms, jobTypes:types, jobTypeMode:$('taskTypeMode').value,
       maxRequiredMonths:number('taskMonths'), ...activity.read(),
       salary:{ mode:$('taskSalary').value, floor:number('taskFloor',1000), ceiling:number('taskCeiling',1000) } };
-    for (const [id,key] of Object.entries(extras)) p[key] = split($(id).value);
+    Object.assign(p, excluded.read());
     p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
     if (!p.directions.length && source() === 'manual') p.directions = terms;
     return { name:$('taskName').value.trim() || (auto + ' 海投').slice(0,60), prefs:p, mode:$('taskMode').value,
@@ -282,8 +282,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('图片简历',withPicture ? '招呼确认后发一张' : '不发送') +
       (p.maxRequiredMonths != null ? value('经验上限',p.maxRequiredMonths + ' 个月') : '') +
       (p.activeStatus || p.activeDays ? value('招聘者',activityLabel(p)) : '') +
-      [['excludeTitles','排除标题'],['excludeJdKeywords','排除 JD'],['excludeCategories','排除类目'],['avoid','避开词']]
-        .map(([k,title]) => p[k]?.length ? value(title,keywords(p[k])) : '').join('') + '</dl>';
+      exclusions.map(([key,,title]) => p[key]?.length ? value('排除 · ' + title,keywords(p[key])) : '').join('') + '</dl>';
   }
   function summary() {
     if (!data) return;
@@ -294,7 +293,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '<div class="tc-footnote">' + icon('shield',17) +
       '<span>后台自动翻页，按岗位和招聘者去重。投递间隔 8～15 秒。普通次数提醒自动确认，达到目标或平台上限即停止。</span></div>');
     if (!editing) return;
-    const enabled = [...Object.keys(extras),'taskMonths','taskActivity'].filter(id => $(id).value.trim()).length +
+    const enabled = ['taskMonths','taskActivity'].filter(id => $(id).value.trim()).length +
       Number($('taskSalary').value === 'overlap');
     $('taskExtraCount').textContent = enabled ? '已启用 ' + enabled + ' 项' : '';
     const defaults = data.defaults;
@@ -343,7 +342,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       task.state === 'stopping' ? '正在停止，不会开始下一岗' : (delay ? delay + ' 秒后' : '正在') +
       task.phase + (task.current ? ' · ' + task.current : ''));
     const progress = taskProgress(task);
-    const typeStats = [['类型不符筛除',c.typeConflict],['未标明筛除',c.typeUnknown],
+    const typeStats = [['命中「不投哪些」',c.excluded],['类型不符筛除',c.typeConflict],['未标明筛除',c.typeUnknown],
       ['未标明保留',c.typeKept],['AI 补判',c.typeChecks]].filter(([,v]) => v).map(([k,v]) => k + ' ' + v).join(' · ');
     setHtml('taskProgress','<div class="tc-row"><strong>' + esc(task.city + ' · ' + task.query) + ' · 第 ' + task.page +
       ' 页</strong><span>' + esc(progress.text) + '</span></div>' +

@@ -115,6 +115,18 @@ header { height:64px; justify-content:space-between; border-bottom:1px solid var
 #advancedButton[aria-expanded=true],#advancedButton.active { color:var(--teal) }
 #advancedButton[aria-expanded=true] i:last-child { transform:rotate(180deg) }
 .advanced { border-top:1px solid var(--line); padding-top:20px; margin-top:20px; row-gap:17px }
+.exclusions { border-top:1px solid var(--line); margin-top:16px; padding-top:14px }
+#taskExclusions { margin:0; padding:13px 0 }
+.exclusions summary { font-size:14px; font-weight:500; color:#415568; cursor:pointer }
+.exclusions summary span { font-size:13px; font-weight:400; color:#778899; margin-left:8px }
+.exclusions.has-exclusions summary span { color:var(--teal-deep); font-weight:500 }
+.exclusions p { color:#607488; font-size:13px; line-height:1.65; margin:10px 0 0 }
+.exclusion-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 20px; margin:15px 0 }
+.exclusion-fields .field:first-child { grid-column:1/-1 }
+.exclusion-fields input { width:100%; min-width:0 }
+.exclusion-shortcuts { display:flex; gap:7px; flex-wrap:wrap }
+.exclusion-shortcuts button { color:#526679; border-radius:6px; background:#f4f7f9; border:1px solid var(--line); padding:4px 11px; font-size:13px }
+.exclusion-shortcuts button:hover,.exclusion-shortcuts button[aria-pressed=true] { color:var(--teal-deep); background:var(--mint); border-color:#8cd7cc }
 .select-box select { width:100%; outline:none }
 .select-box i { pointer-events:none; color:var(--muted); position:absolute; right:12px }
 .explain { font-size:13px; color:var(--muted); align-self:center; padding-top:18px }
@@ -193,6 +205,7 @@ th.type-cell { white-space:nowrap }
 .job-name,.company,.truncate { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .job-name { color:#1c3040; font-weight:600; font-size:16px; width:100%; text-align:left; line-height:1.5 }
 .company { font-size:13px; color:#758597; margin-top:4px }
+.excluded-reason { margin-top:4px; color:#976020; font-size:12px }
 .salary { color:#e7693d; font-size:16px; font-weight:600; white-space:nowrap }
 .chip { display:inline-block; font-size:13px; font-weight:500; text-align:center; padding:2px 9px; line-height:20px; background:#eff3f7; color:#697d93; border-radius:5px; margin:2px 4px 2px 0; white-space:nowrap }
 .chip.social { color:#396bd6; background:#edf3ff }

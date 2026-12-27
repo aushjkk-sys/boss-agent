@@ -5,6 +5,7 @@ import { createApplicationPanel } from './applications.js';
 import { createTaskPanel } from './tasks.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
 import { activityPicker } from './activity.js';
+import { exclusionEditor } from './exclusions.js';
 import { createImagePanel } from './resume-image.js';
 import { createDiagnostics, createTraceViewer } from './diagnostics.js';
 import { createFeedback, requestApi } from './feedback.js';
@@ -24,7 +25,7 @@ let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagn
 let initialConnection;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
-const advancedWords = ['keywords','excludeTitles','excludeJdKeywords','excludeCategories','avoid'];
+const exclusions = exclusionEditor($('exclusions'), split);
 const favoriteKey = 'boss-agent.favorites.v1';
 const size = 10;
 const state = {
@@ -121,13 +122,14 @@ function populate(p) {
   $('mode').value = p.salary?.mode || 'floor';
   $('maxRequiredMonths').value = p.maxRequiredMonths ?? '';
   activity.fill(p);
-  for (const field of advancedWords) $(field).value = (p[field] || []).join('，');
+  $('keywords').value = (p.keywords || []).join('，');
+  exclusions.fill(p);
   updateAdvanced();
 }
 function updateAdvanced() {
   showTypePolicy({jobTypes:state.jobTypes,jobTypeMode:$('jobTypeMode').value}, $('jobTypeHint'), $('types'));
   $('salaryNote').textContent = $('mode').value === 'floor' ? '起薪须达到最低值，且低于最高值。面议岗位保留。' : '岗位薪资与期望区间有交集即保留，含端点。面议岗位保留。';
-  state.advanced = $('mode').value !== 'floor' || [...advancedWords,'activeStatus','maxRequiredMonths'].some(id => $(id).value.trim());
+  state.advanced = $('mode').value !== 'floor' || ['keywords','activeStatus','maxRequiredMonths'].some(id => $(id).value.trim());
   $('advancedButton').classList.toggle('active', state.advanced);
 }
 function number(id, factor = 1) {
@@ -144,8 +146,7 @@ function prefs() {
   const p = { ...state.tags, jobTypes:state.jobTypes, jobTypeMode:$('jobTypeMode').value,
     salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
     maxRequiredMonths:number('maxRequiredMonths'), ...activity.read() };
-  for (const key of advancedWords) p[key] = split($(key).value);
-  return p;
+  return { ...p, keywords:split($('keywords').value), ...exclusions.read() };
 }
 function commitTags() { addTag('directions'); addTag('cities'); }
 let timer;
@@ -181,7 +182,7 @@ async function preview(keepPosition = false) {
 async function selectBatch(id, reset = false) {
   state.source = id;
   fillSources();
-  if (reset && source()) populate({ directions:source().directions, cities:source().cities });
+  if (reset && source()) populate({ directions:source().directions, cities:source().cities, ...exclusions.read() });
   await preview();
 }
 async function refreshConnection(show = false) {
@@ -296,6 +297,7 @@ function row(j, index) {
     '<td class="job-cell"><div class="job-main">' + emblem(j) + '<div class="job-copy"><button class="job-name" title="' + esc(title) + '">' + esc(title) + '</button>' +
     '<div class="company" title="' + esc(j.company) + '">' + esc(j.company || '公司未标明') +
     (!tracker && j.status && j.status !== 'seen' && statuses[j.status] ? '<span class="apply-mark">' + esc(statuses[j.status]) + '</span>' : '') + '</div>' +
+    (state.view === 'jobs' && j.excluded ? '<small class="excluded-reason truncate" title="' + esc(j.excluded) + '">' + esc(j.excluded) + '</small>' : '') +
     '<div class="mobile-meta">' + salary(j) + chips(j) + '<small>' + esc(locationOf(j) + ' · ' + second) + '</small></div></div></div></td>' +
     '<td class="salary-cell">' + salary(j) + '</td><td class="area-cell"><span class="truncate" title="' + esc(j.area) + '">' + esc(locationOf(j)) + '</span></td>' +
     '<td class="exp-cell"><span class="truncate" title="' + esc(second) + '">' + esc(second) + '</span></td><td class="type-cell">' + chips(j) + '</td>' +
@@ -599,7 +601,7 @@ function wire() {
     drawTypes();
     schedulePreview();
   });
-  for (const field of ['floor','ceiling','mode','activeStatus','activeDays','maxRequiredMonths',...advancedWords]) $(field).addEventListener('input',schedulePreview);
+  for (const field of ['floor','ceiling','mode','activeStatus','activeDays','maxRequiredMonths','keywords','exclusions']) $(field).addEventListener('input',schedulePreview);
   click('advancedButton', () => setAdvanced(!state.expanded));
   click('reset', () => { populate({}); $('searchPages').value = '1'; $('onlyNew').checked = false; alertUser(); schedulePreview(); });
   click('save', async () => {

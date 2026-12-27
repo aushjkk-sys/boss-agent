@@ -26,15 +26,16 @@ const setup = (t,opts={}) => {
   const actions = [], messages = [], history = [];
   let href = url, clicked = false, switched = false;
   const source = {encryptJobId:job.id,encryptBossId:job.bossId,uid:17,name:job.bossName,
-    brandName:job.company,title:'研发负责人',chatStatus:0,itemType:0,unreadMsgCount:0};
+    brandName:opts.blankBrand ? '' : job.company,title:'研发负责人',chatStatus:0,itemType:0,unreadMsgCount:0};
   const boss = {...source,securityId:'secret-never-log',friendSource:0,unreadCount:0,...opts.boss};
   const view = {boss,loading:false,isToTop:true};
   const element = props => ({dataset:{},isConnected:true,getBoundingClientRect:()=>({width:80,height:25}),
     closest:()=>null,querySelector:()=>null,getAttribute:()=>null,...props});
   const label = innerText => ({innerText});
-  const header = {children:[source.name,source.brandName,'',source.title].map(label)};
+  const header = {children:[source.name,opts.headerBrand ?? job.company,'',source.title].map(label)};
+  const sidebar = opts.blankBrand ? {children:[source.name,opts.sidebarBrand ?? ''].map(label)} : header;
   const record = element({__vue__:view});
-  const friend = element({parentElement:{__vue__:{source}},querySelector:s=>s==='.name-box'?header:null,
+  const friend = element({parentElement:{__vue__:{source}},querySelector:s=>s==='.name-box'?sidebar:null,
     click(){actions.push('open');switched=true;}});
   const editor = element({textContent:opts.draft || '',focus(){},dispatchEvent(){}});
   const button = element({innerText:'发送',classList:{contains:()=>false},click(){
@@ -51,7 +52,8 @@ const setup = (t,opts={}) => {
     querySelectorAll:s=>s==='.im-list .message-item'?messages:s.includes('#chat-input')?[editor]:s.includes('btn-send')?[button]:[]});
   const active = () => !opts.fromDetail || switched;
   const document = {
-    querySelector:s=>s==='.chat-conversation .chat-record'&&active()?record:null,
+    querySelector:s=>s==='.chat-conversation .chat-record'&&active()?record:
+      s==='.chat-conversation .base-info'&&active()?header:null,
     querySelectorAll:s=>{
       if (s==='.chat-conversation .chat-record') return active()?[record]:[];
       if (s==='.chat-conversation') return active()?[root]:[];
@@ -91,7 +93,7 @@ const setup = (t,opts={}) => {
   const inspect = async()=>({href,found:!clicked||href===url,hasJd:href===url,
     hasComposer:false,label:!clicked?'立即沟通':href===url?'继续沟通':''});
   const wait=async ms=>{
-    if(ms===5000 && messages.length) opts.between?.({source,history,editor,view,root});
+    if(ms===5000 && messages.length) opts.between?.({source,history,editor,view,root,header});
   };
   const picture=opts.picture ? {
     id:saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id,
@@ -160,6 +162,47 @@ test('模拟勾选图片时，只有全部文字核实成功才交给图片流�
         assert.ok(!stages.includes('image.afterContact'));
       }
     }
+  }
+});
+
+test('首聊列表公司为空时，以原岗位、完整页头、同一选中行和服务器公司名核实单条与组合回执',async t=>{
+  for (const mode of ['template','sequence']) {
+    const f=setup(t,{mode,blankBrand:true,server:{companyName:job.company}});
+    const result=await f.run();
+    assert.equal(result.aborted,false,result.abortReason);
+    assert.equal(f.actions.filter(a=>a==='contact').length,1);
+    assert.equal(f.actions.includes('open'),false);
+    assert.equal(f.messages.length,mode==='sequence'?2:1);
+    assert.ok(f.diagnostics().some(r=>r.stage==='greeting.employer'&&r.status==='ok'));
+  }
+});
+
+test('缺公司时任何身份歧义、非空历史、未读或缺少选中行都不发送',async t=>{
+  for(const change of [
+    {server:{}},{server:{companyName:'其他企业'}},{headerBrand:'别的公司'},{headerBrand:''},
+    {sidebarBrand:'其他企业'},{noRow:true},{boss:{brandName:'另一家'}},{boss:{uid:99}},
+    {server:{companyName:job.company,bothTalked:true}},{history:{hasMore:true}},
+    {list:()=>[]},{list:r=>[{...r,brandName:'其他公司'}]},{list:r=>[{...r,title:'其他职位'}]},
+    {list:r=>[{...r,unreadMsgCount:1}]},{list:r=>[{...r,encryptJobId:'other'}]},
+  ]){
+    const f=setup(t,{blankBrand:true,server:{companyName:job.company},...change});
+    assert.equal((await f.run()).aborted,true,JSON.stringify(change));
+    assert.deepEqual(f.actions.filter(a=>a!=='detail'),['contact']);
+    assert.equal(f.messages.length,0);
+  }
+});
+
+test('空公司列表的组合发送中，页头、服务器回执或招聘者身份变动立即停止',async t=>{
+  for (const between of [
+    ({header})=>{header.children[1].innerText='其他企业';},
+    ({source})=>{source.uid=50;},
+    ({source})=>{source.brandName='其他企业';},
+    ({history})=>{history.push({mid:902,from:{uid:17},uncount:0});},
+  ]) {
+    const f=setup(t,{blankBrand:true,server:{companyName:job.company},between});
+    const result=await f.run();
+    assert.equal(result.aborted,true);
+    assert.equal(f.messages.length,1);
   }
 });
 

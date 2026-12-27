@@ -37,13 +37,20 @@ const ACTIVE = `(() => {
   const view = views.length === 1 && views[0].__vue__;
   if (!view || view.loading !== false || !view.boss) return null;
   const b = view.boss;
-  return { bossId:b.encryptBossId, jobId:b.encryptJobId, uid:b.uid, company:b.brandName,
+  // Some chats omit the brand in the list but render it in the full header.
+  // Only an explicitly empty field qualifies. Never replace conflicting data.
+  const header = document.querySelector('.chat-conversation .base-info')?.children;
+  const companyFromHeader = b.brandName === '' && !b.company;
+  if (companyFromHeader && (header?.length !== 4 || !header[1]?.innerText?.trim())) return null;
+  const company = companyFromHeader ? header[1].innerText.trim() : b.brandName;
+  return { bossId:b.encryptBossId, jobId:b.encryptJobId, uid:b.uid, company, companyFromHeader,
     bossName:b.name, bossTitle:b.title, unread:b.unreadCount, last:b.lastMsgId || b.lastText };
 })()`;
 
 function historyExpression(target, previous) {
   const { bossId, jobId, uid } = target;
   const expected = { bossId, jobId, uid, previous:previous.map(({mid,time,self}) => ({mid,time,self})) };
+  if (target.companyFromHeader) expected.expectedCompany = target.company;
   return '(async () => { const b = document.querySelector(".chat-conversation .chat-record")?.__vue__?.boss;' +
     'return (' + inspectFirstHistory + ')({...'+ JSON.stringify(expected) +
     ',securityId:b?.securityId,source:b?.friendSource}); })()';
@@ -65,6 +72,7 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
     await checkPage(state);
     if (!sameJob(state?.href,url) || state.live?.some(n => n.modal)) unavailable();
   };
+  let target;
   const inbox = async () => {
     const list = await read(INBOX_API_EXPR);
     if (list?.code !== 0 || !Array.isArray(list.list)) stop('无法核对首聊会话，已停止');
@@ -72,7 +80,15 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
     record('greeting.inboxCheck','info',{count:hits.length,result:'check_chat',mid:hits[0]?.lastMessageInfo?.msgId});
     if (hits.length > 1) changed('匹配到多个岗位或招聘者');
     if (!hits.length) return null;
-    const raw = hits[0], item = conversation(raw);
+    const raw = hits[0];
+    // An empty list row cannot identify or open a contact on its own.
+    if (!target && !fromDetail && raw.brandName === '' && !raw.company) return null;
+    if (target?.companyFromHeader && (raw.brandName !== '' || raw.company || raw.uid !== target.uid ||
+        raw.title !== target.bossTitle || raw.name !== target.bossName ||
+        raw.encryptBossId !== target.bossId || raw.encryptJobId !== target.jobId)) changed('列表与当前会话身份不符');
+    // Only the exact row bound to the verified server and header can use
+    // this name for receipt validation. General inbox matching stays strict.
+    const item = conversation(target?.companyFromHeader ? {...raw,brandName:target.company} : raw);
     if (!matches(item,job)) changed('岗位或招聘者信息不一致');
     if (raw.unreadMsgCount !== 0 || raw.filtered || raw.isFiltered ||
         raw.itemType !== 0 || raw.chatStatus !== 0) changed('存在未读消息或状态异常');
@@ -82,7 +98,6 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
     if (row && (row.lastMsg || row.mid || row.unreadCount || row.unread || row.last)) changed('已存在消息');
     return row;
   };
-  let target;
   if (fromDetail) {
     // Only a newly listed, uniquely identified empty row can justify leaving
     // the original detail page. Never follow a URL supplied by the listing.
@@ -114,11 +129,19 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
     if (!target && active) {
       if (!matches(active,job)) changed('当前打开的聊天与岗位或招聘者不符');
       target = empty(active);
+      if (active.companyFromHeader) {
+        if (fromDetail || !job.title || /[.]{3}|…|[*＊]/.test(active.company)) changed('公司信息不完整');
+        const history = await read(historyExpression(active,[]));
+        record('greeting.employer',history === 'matched' ? 'ok' : 'warn',{history,result:'header_and_server'});
+        if (history !== 'matched') changed('公司名称或首聊历史未通过服务器核对');
+        first.companyFromHeader = true;
+      }
     }
     if (!target && (i === 2 || i === 8)) target = empty(await inbox());
     if (!target) continue;
     target.title = job.title;
     if (!active || !matches(active,job)) {
+      if (target.companyFromHeader) changed('原会话不再处于选中状态');
       if (active && !fromDetail) changed();
       if (!opened && (await run('locate')).status === 'ready') {
         await verify();
@@ -127,7 +150,7 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
       }
       continue;
     }
-    if (empty(active).uid !== target.uid) changed();
+    if (empty(active).uid !== target.uid || !!active.companyFromHeader !== !!target.companyFromHeader) changed();
     const stateNow = (await run('inspect')).status;
     if (stateNow === 'ready') { ready = true; break; }
     if (stateNow !== 'missing') changed(stateNow === 'draft' ? '已有草稿或编辑器不可用' : '记录不为空或页面已变化');
@@ -136,6 +159,7 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
   record('greeting.open','ok',{sourceType:fromDetail ? 'inbox' : 'chat'});
   const verifyThread = async (checkHistory = false) => {
     const row = await inbox(), previous = first.previous.at(-1);
+    if (target.companyFromHeader && !row) changed('未找到已核实的会话列表项');
     if (row && row.uid !== target.uid) changed();
     if (!previous) empty(row);
     else if (!row || row.reason || row.direction !== 'outgoing' || row.mid !== previous.mid ||

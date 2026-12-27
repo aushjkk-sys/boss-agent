@@ -46,6 +46,8 @@ export async function inspectFirstHistory(target, request = fetch) {
     const boss = details.data;
     if (boss?.bossId !== uid || boss.encryptBossId !== bossId || boss.encryptJobId !== jobId ||
         boss.bothTalked !== false) return 'changed';
+    if (target.expectedCompany !== undefined &&
+        (!target.expectedCompany || boss.companyName !== target.expectedCompany)) return 'changed';
     const history = await get('historyMsg',{src:source,maxMsgId:0,c:20,page:1});
     if (!history) return 'blocked';
     if (history.hasMore !== false || !Array.isArray(history.messages)) return 'unknown';

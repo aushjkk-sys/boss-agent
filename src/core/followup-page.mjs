@@ -195,12 +195,16 @@ function inChat(target, phase, parts, text, picture, first) {
   const onPage = () => location.origin === 'https://www.zhipin.com' && location.pathname === '/web/geek/chat' &&
     !document.querySelector('.header-login-btn') && (!dialogs().length || phase === 'image-confirm');
   if (!onPage()) return { status: 'blocked' };
+  const headerCompany = first?.companyFromHeader === true && !!target.company;
   const matching = () => [...document.querySelectorAll('.user-list .friend-content')].filter(el => {
     const source = el.parentElement?.__vue__?.source;
     if (first && !source) return false;
     if (source && (source.encryptBossId !== target.bossId ||
         (target.jobId && source.encryptJobId !== target.jobId) || (target.uid && source.uid !== target.uid))) return false;
     const fields = el.querySelector('.name-box')?.children;
+    if (headerCompany) return visible(el) && fields?.length === 2 && !value(fields[1]) &&
+      value(fields[0]) === target.bossName && source.name === target.bossName &&
+      source.title === target.bossTitle && source.brandName === '' && !source.company;
     return visible(el) && value(fields?.[0]) === target.bossName && value(fields?.[1]) === target.company &&
       value(fields?.[3]) === target.bossTitle;
   });
@@ -221,6 +225,7 @@ function inChat(target, phase, parts, text, picture, first) {
   if (matches.length > 1) return { status: 'ambiguous' };
   if (!matches.length && (!first || phase === 'open')) return { status:'missing' };
   const friend = matches[0];
+  if (headerCompany && !friend) return {status:'missing'};
   // The inbox may escape punctuation that the sidebar and bubble render
   // literally. Compare one display layer only. API snapshots stay byte-exact.
   const matchesPrevious = displayed => displayed === target.lastMsg ||
@@ -256,7 +261,9 @@ function inChat(target, phase, parts, text, picture, first) {
       const boss = record?.boss;
       if (record?.loading !== false || !record.isToTop || bossId !== target.bossId ||
           boss.encryptJobId !== target.jobId || boss.uid !== target.uid ||
-          boss.name !== target.bossName || boss.brandName !== target.company ||
+          boss.name !== target.bossName ||
+          (headerCompany ? (!full || header?.length !== 4 || boss.brandName !== '' || boss.company) :
+            boss.brandName !== target.company) ||
           boss.title !== target.bossTitle || boss.unreadCount || !connected()) return false;
     }
     const selected = [...document.querySelectorAll('.user-list .friend-content.selected')].filter(visible);

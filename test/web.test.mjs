@@ -180,6 +180,27 @@ test('回测比搜索批次更新时，进入管理台仍默认展示可投递�
   assert.deepEqual(result.prefs.cities,['杭州']);
 });
 
+test('岗位筛选默认宽松，切换模式后立即重筛，只有明确保存才改变偏好',async t=>{
+  const {api,home}=await setup(t);
+  write(home,'jobs/a/search-test.json',[
+    {id:'a',title:'Java 开发',exp:'经验不限'}, {id:'b',title:'Java 社招'}, {id:'c',title:'Java 实习',exp:'在校/应届'},
+    {id:'d',title:'Java 秋招'}, {id:'e',title:'销售'}]);
+  const state=await api('state'), source=state.initialSource;
+  const base={directions:['Java'],jobTypes:['校招']};
+  assert.equal(state.prefs.jobTypeMode,'loose');
+  for (const [mode,ids] of [['loose','ad'],['strict','d'],['smart','ad'],['off','abcd']]) {
+    const prefs={...base,jobTypeMode:mode};
+    const {jobs}=await api('preview',{source,prefs});
+    assert.equal(jobs.filter(j=>!j.excluded).map(j=>j.id).join(''),ids);
+    assert.deepEqual(jobs.filter(j=>j.needsTypeCheck).map(j=>j.id),mode==='smart'?['a']:[]);
+    if(mode==='strict') assert.deepEqual(jobs.slice(0,2).map(j=>j.excluded),['招聘类型未标明','招聘类型不符']);
+  }
+  assert.equal((await api('state')).saved,false);
+  await api('preferences',{prefs:{...base,jobTypeMode:'smart'}});
+  for (const jobTypeMode of ['all','constructor',null,3]) await api('preferences',{prefs:{...base,jobTypeMode}},400);
+  assert.equal((await api('state')).prefs.jobTypeMode,'smart');
+});
+
 test('保存偏好允许清空数组，保留城市编码和隐藏字段，拒绝损坏配置', async t => {
   const { api, home } = await setup(t);
   const file = write(home,'preferences.json',{ cities:[{ name:'杭州', code:'012' }], notes:'private-note',

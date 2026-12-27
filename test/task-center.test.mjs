@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createTaskCenter } from '../src/web/task-center.mjs';
 import { readDiagnostics } from '../src/core/diagnostics.mjs';
-import { taskConfig, taskCard, filterCard } from '../src/web/task-rules.mjs';
+import { taskConfig, taskCard, filterCard, settingsFor } from '../src/web/task-rules.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
 import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { recordGreetUsage, getDailyUsage, PAGE_RISK_EXPR } from '../src/core/safety.mjs';
-import { classifyTaskJob, saveGreetingSettings, loadGreetingSettings } from '../src/core/greetings.mjs';
+import { classifyTaskJob, classifyJobType, saveGreetingSettings, loadGreetingSettings } from '../src/core/greetings.mjs';
 import { searchTaskPage } from '../src/core/search.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
 import { LAST_REASON, PAUSE_REASON } from '../src/core/contact-guard.mjs';
@@ -374,6 +374,123 @@ test('同一数据目录下任务、普通投递和其他管理台互斥，切�
     assert.match(stopped.reason,/账号|设置/);
     other.close();
   }
+});
+
+test('同一批岗位切换类型模式，宽松只保留未知或匹配，明确的方向、城市和起薪限制始终生效',async t=>{
+  const search = async()=>page([raw('campus',{title:'Java 秋招'}),raw('unknown',{exp:'经验不限'}),
+    raw('intern',{title:'Java 实习',exp:'在校/应届'}),raw('social',{title:'Java 社招'}),
+    raw('salary',{exp:'',salaryRaw:'7-9K'}),raw('city',{city:'上海'}),raw('other',{title:'前端'})]);
+  for (const [mode,want] of [[undefined,['campus','unknown']],['strict',['campus']],['off',['campus','unknown','intern','social']]]) {
+    const f = fixture(t,{search});
+    await f.start({prefs:{...params.prefs,jobTypes:['校招'],jobTypeMode:mode,salary:{floor:10000}}});
+    const done=await f.drain();
+    assert.equal(done.state,'done');
+    assert.deepEqual(f.sent.map(s=>s.id),want);
+    assert.equal(done.counts.filtered,7-want.length);
+    assert.equal(done.counts.typeConflict||0,mode==='off'?0:2);
+    assert.equal(done.counts.typeUnknown||0,mode==='strict'?1:0);
+    assert.equal(done.counts.typeKept||0,mode?0:1);
+    const {records}=readDiagnostics(f.env,{runId:done.id,limit:100});
+    const row=records.find(r=>r.stage==='search.rejected');
+    assert.equal(row.jobTypeMode,mode||'loose');
+    assert.equal(row.jobTypes,'校招');
+    assert.equal(row.counts['招聘类型不符'],done.counts.typeConflict);
+    assert.equal(row.counts['招聘类型未标明'],done.counts.typeUnknown);
+    assert.ok(!Object.hasOwn(row.counts,'招聘类型不符或未标明'));
+  }
+});
+
+test('宽松模式区分经验上限与明确工作年限，严格模式保持原规则',()=>{
+  const reason=(exp,jobTypeMode,title='Java 开发')=>filterCard(taskCard(raw('x',{title,exp})),
+    taskConfig({...params,prefs:{...params.prefs,jobTypes:['校招'],jobTypeMode}}),{city:'杭州'});
+  for (const exp of ['0-1年','1年以内','经验不限','']) assert.equal(reason(exp,'loose'),'');
+  for (const exp of ['1-3年','5年以上','3年']) assert.equal(reason(exp,'loose'),'招聘类型不符');
+  assert.equal(reason('1年以内','strict'),'招聘类型不符');
+  assert.equal(reason('','loose','Java 社会招聘'),'招聘类型不符');
+  assert.equal(reason('3-5年','smart','Java 春季招聘'),'');
+});
+
+test('旧版暂停记录先核对原始配置，再按严格模式恢复，复用也显示严格',async t=>{
+  const f=fixture(t,{search:async()=>page([raw('a',{exp:'经验不限'})])});
+  const {id}=await f.start({prefs:{...params.prefs,jobTypes:['校招']}});
+  await f.center.control({id,action:'pause'});
+  const path=join(f.home,'tasks',id+'.json');
+  const legacy=JSON.parse(readFileSync(path,'utf8'));
+  delete legacy.config.prefs.jobTypeMode;
+  writeFileSync(path,JSON.stringify(legacy));
+  await assert.rejects(f.center.control({id,action:'resume',confirm:true}),/已更新/);
+  legacy.version=settingsFor(legacy.config,f.env).version;
+  writeFileSync(path,JSON.stringify(legacy));
+  assert.equal(f.center.list().task.config.prefs.jobTypeMode,'strict');
+  await f.center.control({id,action:'resume',confirm:true});
+  const done=await f.drain();
+  assert.equal(done.counts.typeUnknown,1);
+  assert.equal(done.counts.sent,0);
+  assert.equal(done.config.prefs.jobTypeMode,'strict');
+});
+
+test('智能补判只在确认后的详情核对阶段读取无法分类的岗位，分开计数并保留有效回执',async t=>{
+  const calls=[];
+  const f=fixture(t,{search:async()=>page([raw('a',{title:'Java 春招'}),raw('b',{title:'Java 实习'}),
+    ...['yes','no','missing','bad'].map(id=>raw(id,{exp:'经验不限'}))]),
+    detail:async(_,job)=>job.id==='bad'?null:{...job,jd:'岗位详情'},
+    judgeType:async job=>{assert.ok(job.jd);calls.push(job.id);return {types:job.id==='yes'?['秋招']:job.id==='no'?['实习']:[]};}});
+  const prefs={...params.prefs,jobTypes:['校招'],jobTypeMode:'smart'};
+  await assert.rejects(f.center.preview({...params,prefs}),/AI 配置/);
+  f.env.DEEPSEEK_API_KEY='test-key';
+  await f.start({prefs});
+  await f.step();
+  assert.deepEqual(calls,[]);
+  const done=await f.drain();
+  assert.equal(done.state,'done');
+  assert.deepEqual(calls,['yes','no','missing']);
+  assert.deepEqual(f.sent.map(s=>s.id),['a','yes']);
+  assert.equal(done.counts.typeChecks,3);
+  assert.equal(done.counts.typeConflict,2);
+  assert.equal(done.counts.typeUnknown,1);
+  assert.equal(done.counts.attempted,2);
+  assert.equal(done.counts.filtered,4);
+});
+
+test('不选类型时补判不要求模型，逐岗 AI 已开时不重复调用，仍未确认时跳过',async t=>{
+  const prefs={...params.prefs,jobTypeMode:'smart'};
+  const calls=[];
+  const f=fixture(t,{search:async()=>page([raw('a',{exp:''}),raw('b',{exp:''})]),
+    judgeType:()=>assert.fail('不应额外调用模型'),judge:async job=>{calls.push(job.id);return {matches:true,types:job.id==='a'?[]:['校招']};}});
+  assert.equal((await f.center.preview({...params,prefs})).modelLabel,undefined);
+  f.env.DEEPSEEK_API_KEY='test-key';
+  await f.start({ai:true,prefs:{...prefs,jobTypes:['校招']}});
+  const done=await f.drain();
+  assert.deepEqual(calls,['a','b']);
+  assert.deepEqual(f.sent.map(j=>j.id),['b']);
+  assert.equal(done.counts.typeUnknown,1);
+  assert.equal(done.counts.typeChecks,undefined);
+});
+
+test('智能补判调用失败或返回非法类型时停止，未尝试沟通',async t=>{
+  for (const judgeType of [async()=>{throw Error('private-model-error');},async()=>({types:['非法类型']}),async()=>({})]) {
+    const f=fixture(t,{search:async()=>page([raw('a',{exp:''})]),judgeType});
+    f.env.DEEPSEEK_API_KEY='test-key';
+    await f.start({prefs:{...params.prefs,jobTypes:['校招'],jobTypeMode:'smart'}});
+    const stopped=await f.drain();
+    assert.equal(stopped.state,'stopped');
+    assert.match(stopped.reason,/AI 判断失败/);
+    assert.equal(stopped.counts.attempted,0);
+    assert.equal(f.sent.length,0);
+  }
+});
+
+test('类型补判只发送标题、经验和 JD，缺少详情时拒绝请求',async t=>{
+  const f=fixture(t),job={...raw('x'),exp:'经验不限',jd:'招应届生',resume:'private-resume'};
+  const env={...f.env,DEEPSEEK_API_KEY:'test-key'};
+  const reply=await classifyJobType(job,env,async(_,options)=>{
+    const [prompt,message]=JSON.parse(options.body).messages;
+    assert.match(prompt.content,/仅识别招聘类型/);
+    assert.deepEqual(JSON.parse(message.content),{title:job.title,experience:'经验不限',jd:job.jd});
+    return {ok:true,json:async()=>({choices:[{message:{content:'{"types":["校招"]}'}}]})};
+  });
+  assert.deepEqual(reply,{types:['校招']});
+  await assert.rejects(classifyJobType({...job,jd:''},env,()=>assert.fail('没有详情不能发请求')),/缺少岗位说明/);
 });
 
 test('后台规则检查和可选的 AI 判断均在点击前完成，模型报错不会放行', async t => {

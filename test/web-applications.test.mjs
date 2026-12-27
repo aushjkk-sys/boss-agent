@@ -49,6 +49,53 @@ function fixture(t, { data = jobs, options = {}, report = false } = {}) {
 }
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('一键海投预览不调用 AI，确认后只补判未知类型，跳过不明确岗位且不占投递次数',async t=>{
+  const checked=[],sent=[];
+  const f=fixture(t,{data:[jobs[0],{...jobs[1],title:'Java 春招'},jobs[2],{...jobs[3],title:'Java 实习'}],
+    options:{detail:async(_,job)=>({...job,jd:'完整岗位说明'}),
+      judgeType:async job=>{checked.push(job.id);return {types:job.id==='a'?[]:['校招']};},
+      contact:async(job,o)=>{
+        if(!await o.prepareJob({},job))return 'filtered';
+        o.reserve(); sent.push(job.id); return 'contacted';
+      }}});
+  const criteria={prefs:{...prefs,jobTypes:['校招'],jobTypeMode:'smart'}};
+  await assert.rejects(f.preview(criteria),/AI 配置/);
+  const known=await f.preview({...criteria,ids:['b']});
+  assert.equal(known.typeChecks,0);
+  assert.equal(known.modelLabel,undefined);
+  f.env.DEEPSEEK_API_KEY='test-key';
+  const plan=await f.preview(criteria);
+  assert.equal(plan.typeChecks,2);
+  assert.deepEqual(plan.selected.filter(j=>j.needsTypeCheck).map(j=>j.id),['a','c']);
+  assert.equal(plan.skipped[0].reason,'招聘类型不符');
+  assert.ok(plan.modelLabel);
+  let run=await f.app.start({token:plan.token,confirm:true});
+  assert.deepEqual(checked,[]);
+  for(let i=0;i<3;i++){run=await f.app.next(run);f.tick(16000);}
+  assert.equal(run.state,'done');
+  assert.equal(run.entries[0].reason,'招聘类型未标明');
+  assert.deepEqual(checked,['a','c']);
+  assert.deepEqual(sent,['b','c']);
+  assert.equal(getDailyUsage(f.env,f.deps.now()).greets,2);
+});
+
+test('补判服务变化使一键海投预览失效，补判出错不会发起沟通',async t=>{
+  const f=fixture(t,{options:{detail:async(_,job)=>({...job,jd:'完整岗位说明'}),
+    judgeType:async()=>{throw Error('model down');},contact:async(job,o)=>{
+      await o.prepareJob({},job);o.reserve();return 'contacted';
+    }}});
+  const criteria={prefs:{...prefs,jobTypes:['实习'],jobTypeMode:'smart'}};
+  f.env.DEEPSEEK_API_KEY='test-key';
+  const plan=await f.preview(criteria);
+  f.env.BOSS_JOB_AI_MODEL='another-model';
+  await assert.rejects(f.app.start({token:plan.token,confirm:true}),/设置已变化/);
+  const stopped=await f.app.next(await f.start(criteria));
+  assert.equal(stopped.state,'stopped');
+  assert.match(stopped.reason,/AI 判断失败/);
+  assert.equal(stopped.entries[0].status,'failed');
+  assert.equal(getDailyUsage(f.env,f.deps.now()).greets,0);
+});
+
 test('一键海投最后一次已确认也要停止，后续岗位和图片不再发送',async t=>{
   const f=fixture(t,{options:{contact:async(job,o)=>{
     o.reserve();

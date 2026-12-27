@@ -111,7 +111,10 @@ export function record(stage, status = 'ok', details = {}) {
   }
 }
 
-function category(message) {
+export function classifyFailure(message) {
+  if (/正在使用专用浏览器|浏览器正忙|浏览器正在处理|浏览器正在执行|正在使用浏览器/.test(message)) return 'browser_busy';
+  if (/任务不存在|任务记录无法读取|本次同步已失效/.test(message)) return 'stale_run';
+  if (/ai-config\.json|AI 请求|AI 服务|API 密钥|AI 配置|模型名称/.test(message)) return 'ai';
   if (/安全验证|风控|滑块|操作频繁|频繁操作/.test(message)) return 'platform_verification';
   if (/平台当日沟通|沟通人数上限|今日上限|最后一次沟通|明天再试/.test(message)) return 'platform_limit';
   if (/弹窗需要人工核对/.test(message)) return 'platform_dialog';
@@ -128,6 +131,8 @@ function category(message) {
 }
 
 const guidance = {
+  browser_busy:'请等待当前操作结束，或先在对应任务中暂停，再进行下一项操作',
+  stale_run:'请重新打开任务列表核对本机记录，不要重复提交发送请求',
   platform_verification:'请先在专用浏览器查看平台提示，暂停自动操作',
   platform_limit:'已遇到平台限制，请停止本轮操作并以平台提示为准',
   platform_dialog:'请在专用窗口核对提示，弹窗文字及可用截图保存在本机日志的 notices 目录',
@@ -146,8 +151,8 @@ export function failure(stage, err, details = {}) {
   if (!contexts.getStore()) return;
   const pending = !!details.pending;
   const message = String(err?.message || err);
-  const code = category(message);
-  record(stage, pending ? 'pending' : (details.warning ? 'warn' : 'error'), {
+  const code = classifyFailure(message);
+  record(stage, pending ? 'pending' : (details.warning || code === 'browser_busy' ? 'warn' : 'error'), {
     error: message, code, advice:guidance[code], errorCode:err?.code, errorName:err?.name,
     stack:err?.stack, cause:err?.cause?.message || err?.cause, ...details,
     ...(pending ? {advice:details.greetingAttempted === false ?

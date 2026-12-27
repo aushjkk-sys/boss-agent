@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { once } from 'node:events';
-import { startWeb } from '../src/web/server.mjs';
+import { publicError, startWeb } from '../src/web/server.mjs';
 import { main } from '../src/cli.mjs';
 import { handleMessage } from '../src/mcp.mjs';
 import { applyFilters } from '../src/core/filter.mjs';
@@ -36,6 +36,16 @@ async function setup(t, handlers = {}, options = {}) {
   return { home, server, url, api };
 }
 
+test('管理台区分文件权限、磁盘空间、断连、超时及内部错误，不回显内部异常',()=>{
+  const err = new TypeError('private-account.js');
+  assert.equal(publicError(err).code,'internal');
+  assert.doesNotMatch(publicError(err).error,/private|读写|连接/);
+  assert.match(publicError(Object.assign(err,{code:'ENOSPC'})).error,/空间不足/);
+  assert.equal(publicError(Object.assign(err,{code:'EACCES'})).code,'filesystem');
+  assert.equal(publicError(new Error('socket closed')).code,'connection');
+  assert.equal(publicError(new Error('CDP timeout 原始错误')).code,'timeout');
+});
+
 test('本机诊断关联原始异常和响应编号，不记录轮询，不允许跨站或按文件读',async t=>{
   const {api,url} = await setup(t,{boss_doctor:async()=>{throw new Error('CDP timeout 原始错误');}});
   assert.deepEqual((await api('diagnostics')).records,[]);
@@ -43,7 +53,9 @@ test('本机诊断关联原始异常和响应编号，不记录轮询，不允�
   const res = await fetch(url+'/api/connection',{method:'POST',
     headers:{'x-boss-local':'1','content-type':'application/json',origin:url},body:'{}'});
   assert.equal(res.status,400);
-  assert.doesNotMatch(await res.text(),/CDP timeout/);
+  const problem = await res.json();
+  assert.doesNotMatch(problem.error,/CDP timeout/);
+  assert.equal(problem.code,'timeout');
   const trace = res.headers.get('x-boss-trace');
   assert.match(trace,/^[a-f0-9-]{36}$/);
   const {records} = await api('diagnostics',{trace:trace.slice(0,8),errorsOnly:true});

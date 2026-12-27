@@ -17,7 +17,7 @@ import { FollowupError } from '../core/followup-page.mjs';
 import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
-import { diagnosticScope, failure, identify, record, readDiagnostics } from '../core/diagnostics.mjs';
+import { classifyFailure, diagnosticScope, failure, identify, record, readDiagnostics } from '../core/diagnostics.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -67,11 +67,28 @@ async function jsonBody(req, limit = 1024 * 1024) {
 
 function browserError(error) {
   const msg = String(error?.message || '');
+  if (/超时|timed? ?out/i.test(msg)) return '等待专用浏览器响应超时，请检查窗口是否打开、网络是否正常';
+  if (/ECONNREFUSED|ECONNRESET|socket closed|fetch failed/i.test(msg)) return '专用浏览器连接中断，请检查窗口和网络连接';
   if (/登录|cookie/i.test(msg)) return '请打开 BOSS 登录窗口，完成扫码后刷新连接状态';
   if (/验证|风控|限制/.test(msg)) return '请在专用浏览器中检查 BOSS 的安全提示';
   if (/无法识别城市/.test(msg)) return '无法识别城市，请检查城市名';
   if (/未找到 Chrome/.test(msg)) return '请先安装 Chrome 或 Edge';
-  return '未能完成浏览器操作，请检查专用窗口和登录状态后重试';
+  return '未能完成浏览器操作，请检查专用窗口中的页面和提示';
+}
+
+export function publicError(err) {
+  if (err instanceof InputError || err instanceof UpdateError || err instanceof AiConfigError ||
+      err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
+    const code = err instanceof AiConfigError ? 'ai' : classifyFailure(err.message);
+    return {status:400,error:err.message,code:code === 'exception' ? 'input' : code};
+  }
+  if (err.code === 'ENOSPC') return {status:500,code:'filesystem',error:'本机磁盘空间不足，请先清理空间，再核对保存结果'};
+  if (['EACCES','EPERM','EROFS','ENOTDIR','EISDIR','EBUSY','ENOENT','EIO'].includes(err.code)) {
+    return {status:500,code:'filesystem',error:'本地读写失败，请检查数据目录、文件占用和读写权限'};
+  }
+  const code = classifyFailure(String(err.message || ''));
+  if (code === 'connection' || code === 'timeout') return {status:500,code,error:browserError(err)};
+  return {status:500,code:'internal',error:'管理台处理请求时出现异常，请查看本次日志，核对操作是否完成'};
 }
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
@@ -337,10 +354,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {
-      if (err instanceof InputError || err instanceof UpdateError || err instanceof AiConfigError || err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
-        return json(400, { error: err.message });
-      }
-      return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });
+      const {status,error,code} = publicError(err);
+      return json(status,{error,code});
     }
   });
   server.once('listening', () => {

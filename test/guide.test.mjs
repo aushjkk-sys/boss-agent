@@ -40,6 +40,9 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  const hundred = results.split('id="guide-followup-100"')[1].split('</section>')[0];
+  for (const text of ['发出 95 条，跳过 5 位','24 分 08 秒','第二轮 · 发出 5 条','1 分 07 秒','共 28 分 03 秒',
+    '首轮没有暂停或重启','重启本地 Web 服务 1 次','即时回复率为 1%','预览名单固定']) assert.ok(hundred.includes(text),text);
   for (const text of ['谁先打招呼','仅我先发','仅 HR 先发','核对发起人','发起人不明']) assert.ok(html.includes(text),text);
   assert.ok(results.includes('选择「仅我先发」并叠加「从未回复」后剩 42 段'));
   for (const value of ['3 页共 253 段会话','34.024 秒','离线模拟','启动 1 次，完成 1000 位，重复 0 次']) {

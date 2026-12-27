@@ -34,6 +34,10 @@ Choose **全部会话** to load older conversations. The dashboard reads all ava
 
 The December 27, 2026 live test read 253 conversations across three pages. One launch sent a single message to each of three selected recruiters on pages 2 and 3 in 34.024 seconds. The dashboard was closed after the first confirmation. Server history matched all three messages. A separate accelerated simulation processed 1,000 mock conversations in one run with zero duplicates.
 
+In a second live test on December 27, the dashboard selected the 100 longest-waiting eligible conversations out of 140. The one-time wait was 11 hours, with a minimum 10-second gap. The first run finished in 24 minutes 8 seconds with 95 sends and five skips, without pausing or restarting. One recruiter had already replied. Four checks failed because the page displayed punctuation or consecutive spaces differently from the inbox.
+
+After fixing the comparisons and restarting the local service once, a separate run sent to those four recruiters and the next eligible contact in 1 minute 7 seconds. Total elapsed time including the gap was 28 minutes 3 seconds. Server history confirmed one message per recipient across 100 distinct recruiters. One replied by 13:45:48 China time. Observation times ranged from 14 seconds to about 28 minutes. The dashboard keeps the approved list fixed and does not automatically replace skipped contacts.
+
 ### Recruiter follow-ups in v1.1.0
 
 In **HR 跟进**, choose **仅我先发** to exclude conversations started by recruiters. Add **从未回复** to keep only recruiters who have never replied. You can also choose **仅 HR 先发** for conversations started by recruiters. **不限** keeps the original behavior. Click **保存方案** to remember your choice of initiator.

@@ -20,6 +20,7 @@ const issue = status => ['error','pending','warn'].includes(status);
 const fields = new Set(('runId taskId jobId bossId bossName company title city query page group index step total count ' +
   'mode ai jobTypeMode jobTypes sourceType imageOnly hasImage imageType size width height statusCode transport connected receipt ' +
   'mid previousMid result reason confirmed attempted pending elapsedMs counts delayMs direction history initiator ' +
+  'pagePath buttonLabel buttonFound hasJd hasComposer hasDialog imageStatus greetingAttempted ' +
   'error errorCode errorName stack cause advice code exitCode').split(' '));
 
 function pick(details) {
@@ -30,6 +31,10 @@ function pick(details) {
     else if (typeof value === 'boolean' || Number.isFinite(value)) output[key] = value;
     else if (key === 'counts' && typeof value === 'object') {
       output.counts = Object.fromEntries(Object.entries(value).filter(([,v])=>Number.isSafeInteger(v)));
+      if (value.pictures && typeof value.pictures === 'object') {
+        output.counts.pictures = Object.fromEntries(['sent','skipped','pending','failed','notStarted']
+          .filter(k=>Number.isSafeInteger(value.pictures[k])).map(k=>[k,value.pictures[k]]));
+      }
     }
   }
   return output;
@@ -113,6 +118,7 @@ function category(message) {
   if (/超时|timeout|timed out/i.test(message)) return 'timeout';
   if (/回执|未能确认|待核实|无法确认点击|人工核实/.test(message)) return 'unconfirmed';
   if (/图片选择器|选图|图片入口|选择单张/.test(message)) return 'image_picker';
+  if (/首聊会话|空白首聊|首聊历史|空白招呼框|已进入沟通或页面已变化/.test(message)) return 'greeting_surface';
   if (/已变化|不一致|曾回复|已回复|不符|草稿/.test(message)) return 'state_changed';
   if (/AI |模型|DEEPSEEK|model unavailable/.test(message)) return 'ai';
   if (/EACCES|ENOSPC|EPERM|EROFS|文件权限/.test(message)) return 'filesystem';
@@ -128,6 +134,7 @@ const guidance = {
   timeout:'请核对超时前的最后一步和操作回执',
   unconfirmed:'请在原会话和防重记录中核实结果，避免重复发送',
   image_picker:'请在专用浏览器核对聊天窗口和图片入口是否可用',
+  greeting_surface:'请按 trace 查看 greeting.surface、会话核验和发送记录，核实 BOSS 原会话，勿补发',
   state_changed:'请核对会话、岗位和本地草稿是否已变化',
   ai:'请检查模型配置和服务响应',
   filesystem:'请检查数据目录权限和磁盘空间',
@@ -141,7 +148,9 @@ export function failure(stage, err, details = {}) {
   record(stage, pending ? 'pending' : (details.warning ? 'warn' : 'error'), {
     error: message, code, advice:guidance[code], errorCode:err?.code, errorName:err?.name,
     stack:err?.stack, cause:err?.cause?.message || err?.cause, ...details,
-    ...(pending ? {advice:'可能已经发出，请检查 BOSS 原会话及防重记录，禁止自动补发'} : {}),
+    ...(pending ? {advice:details.greetingAttempted === false ?
+      '已尝试发起沟通，尚未尝试自定义消息。请核实原会话，禁止自动补发' :
+      '可能已经发出，请检查 BOSS 原会话及防重记录，禁止自动补发'} : {}),
   });
 }
 

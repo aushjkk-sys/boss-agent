@@ -198,6 +198,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         busy = true;
         try {
           const result = await probe(env, { includeSample: true });
+          record('greeting.platform','info',{result:typeof result === 'string' ? result : result?.status});
           return typeof result === 'string' ? { status: result } : result;
         }
         finally { busy = false; }

@@ -192,11 +192,13 @@ async function executeApproved({
   let greetedCount = 0;
   let abortReason = '';
   for (const item of candidates) {
-    let reserved = false, startedAt;
+    let reserved = false, startedAt, imageStarted = false;
     const job = jobs.find(j => j.id === item.id) || item;
     identifyJob(job);
     identify({mode:settings.mode});
-    record('apply.preflight','start');
+    const total = settings.mode === 'sequence' ? settings.sequence.length : settings.mode === 'platform' ? 0 : 1;
+    record('apply.preflight','start',{total,hasImage:!!picture});
+    if (picture) record('image.planned','info',{imageStatus:'waiting',reason:'等待本次首次沟通确认后发送图片'});
     const { id, title, company } = item;
     try {
       if (item.greetingVersion && item.greetingVersion !== settingsVersion(settings)) throw new Error('招呼语设置已变化，请重新预演');
@@ -245,7 +247,8 @@ async function executeApproved({
         customGreetingSent ? '已发送自定义招呼' : '已通过平台发起沟通' });
       if (!old) greetedCount++;
       record('apply.receipt',old ? 'skip' : 'ok',{result:status,sourceType:draft?.source,confirmed:draft?.messages?.length});
-      const attachment = !old && picture && !stopReason ? await attachAfterContact({
+      imageStarted = !!(!old && picture && !stopReason);
+      const attachment = imageStarted ? await attachAfterContact({
         ...picture, env, job, draft, startedAt, now:time, identity, verify,
       }) : null;
       results.push({ id, title, company, status, customGreetingSent,
@@ -265,12 +268,22 @@ async function executeApproved({
         break;
       }
     } catch (err) {
-      failure('apply.failed',err,{pending:reserved,confirmed:err.confirmedCount});
+      failure('apply.failed',err,{pending:reserved,confirmed:err.confirmedCount,total,
+        greetingAttempted:err.greetingAttempted,imageStatus:picture && !imageStarted ? 'not_started' : undefined});
       abortReason = err.message;
       warnings.push(abortReason);
       results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason,
+        ...(picture && !imageStarted ? { imageStatus:'not_started' } : {}),
         ...(err.confirmedCount != null ? { confirmedCount: err.confirmedCount } : {}) });
       break;
+    } finally {
+      if (picture && !imageStarted) {
+        const last = results.at(-1);
+        const reason = last?.stopReason ? '平台要求停止' : last?.status === 'pending' ? '首次沟通待核实' :
+          last?.status === 'already_greeted' ? '曾经沟通' : last?.status === 'skipped' ? '跳过该岗位' : '首次沟通未完成';
+        record('image.notStarted','skip',{imageStatus:'not_started',attempted:false,
+          reason:reason + '，未启动图片发送',confirmed:last?.confirmedCount,total});
+      }
     }
   }
   return { greetedCount, totalAttempted: results.length, aborted: !!abortReason, abortReason, warnings,

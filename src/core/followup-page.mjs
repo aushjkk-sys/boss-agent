@@ -196,11 +196,27 @@ function inChat(target, phase, parts, text, picture) {
     !document.querySelector('.header-login-btn') && (!dialogs().length || phase === 'image-confirm');
   if (!onPage()) return { status: 'blocked' };
   const matching = () => [...document.querySelectorAll('.user-list .friend-content')].filter(el => {
+    const source = el.parentElement?.__vue__?.source;
+    if (source && (source.encryptBossId !== target.bossId ||
+        (target.jobId && source.encryptJobId !== target.jobId) || (target.uid && source.uid !== target.uid))) return false;
     const fields = el.querySelector('.name-box')?.children;
     return visible(el) && value(fields?.[0]) === target.bossName && value(fields?.[1]) === target.company &&
       value(fields?.[3]) === target.bossTitle;
   });
   const matches = matching();
+  if (phase === 'locate') {
+    if (matches.length) return {status:matches.length === 1 ? 'ready' : 'ambiguous'};
+    const list = one(document,'.user-list-content');
+    const data = list?.__vue__?.dataSources;
+    const height = list?.querySelector('.friend-content-warp')?.offsetHeight;
+    if (!Array.isArray(data) || !height) return {status:'missing'};
+    const index = data.findIndex(row => row.encryptBossId === target.bossId);
+    // BOSS renders only a window of rows. Use its scroll handler to fetch the
+    // next page or render the target. The index is never used to click a row.
+    list.scrollTop = index < 0 ? list.scrollHeight : Math.max(0,index * height - height);
+    list.dispatchEvent(new Event('scroll'));
+    return {status:'scrolling', count:data.length, found:index >= 0};
+  }
   if (matches.length !== 1) return { status: matches.length ? 'ambiguous' : 'missing' };
   const friend = matches[0];
   if (phase === 'open') {
@@ -359,8 +375,8 @@ function inChat(target, phase, parts, text, picture) {
 }
 
 export function chatExpression(item, phase, parts = [], text = '', picture) {
-  const { bossId, bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
-  const target = { bossId, bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
+  const { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
+  const target = { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
   return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text, picture]) + ')';
 }
 
@@ -454,7 +470,26 @@ export async function openImagePicker(tab, expected, type, wait = sleep) {
   }
 }
 
-async function verifyChat(tab, expected, parts) {
+export async function locateChatRow(run, check, wait = sleep) {
+  let previous = -1, stalled = 0;
+  for (;;) {
+    const result = await run('locate');
+    if (result?.status === 'ready') return;
+    if (result?.status === 'blocked') stop('聊天页面有弹窗或需要验证，已停止');
+    if (result?.status !== 'scrolling') skip('无法唯一定位当前会话，未发送');
+    if (previous !== result.count) {
+      previous = result.count;
+      stalled = 0;
+      await check();
+    } else if (++stalled >= 18) {
+      await check();
+      skip('聊天侧栏未能加载目标会话，未发送');
+    }
+    await wait(result.found ? 120 : 350);
+  }
+}
+
+export async function verifyChat(tab, expected, parts) {
   const run = phase => evalJs(tab, chatExpression(expected, phase, parts), { timeoutMs: 4500 });
   for (let i = 0; i < 30; i++) {
     await sleep(400);
@@ -463,6 +498,7 @@ async function verifyChat(tab, expected, parts) {
     if (ready) break;
   }
   await checkPage(tab);
+  await locateChatRow(run, () => checkPage(tab));
   const opened = await run('open');
   if (opened?.status === 'blocked') stop('聊天页面有弹窗或需要验证，已停止');
   if (opened?.status !== 'opened') skip('无法唯一定位当前会话，或列表已变化');
@@ -549,6 +585,9 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         await sleep(500);
         await checkPage(tab);
         const receipt = await run(image ? 'image-receipt' : 'receipt');
+        // Sending moves a deep conversation to the top of the virtual list.
+        // Reposition for the read-only receipt check. Never reopen or resend.
+        if (receipt?.status === 'missing') await run('locate');
         if (lastStatus !== receipt?.status) {
           lastStatus = receipt?.status;
           record(image ? 'image.receipt' : 'chat.receipt',lastStatus === 'confirmed' ? 'ok' : 'info',

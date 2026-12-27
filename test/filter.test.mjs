@@ -20,6 +20,27 @@ test('空偏好保留所有岗位（不预设立场）', () => {
   assert.equal(rejected.length, 0);
 });
 
+test('反向筛选区分简称、全名、地点、行业和岗位内容，按字面匹配', () => {
+  const job = { ...base, title:'ＡＩ  开发', tags:['C++', '后端'], company:'轻舟',
+    legalCompany:'杭州示例信息技术有限公司', city:'杭州', area:'杭州·西湖区',
+    address:'文三路', companyIndustry:'教育培训', jd:'需要驻场' };
+  for (const [key,word] of [
+    ['excludeCompanies','轻舟'], ['excludeCompanies','示例信息'], ['excludeLocations','杭州市'],
+    ['excludeLocations','西湖区'], ['excludeLocations','文三路'], ['excludeIndustries','教育'],
+    ['excludeKeywords','ai 开发'], ['excludeKeywords','C++'], ['excludeKeywords','驻场'],
+    ['excludeTitles','Ai'], ['avoid','后端'], ['excludeJdKeywords','驻场'],
+  ]) {
+    const prefs = { cities:['全国'], [key]:['不存在',word] };
+    const {kept,rejected} = applyFilters([job],prefs);
+    assert.equal(kept.length,0,key + ' ' + word);
+    assert.ok(rejected[0].reasons[0].includes('「' + word + '」'));
+  }
+  assert.deepEqual(applyFilters([job],{excludeCompanies:['教育'],excludeLocations:['驻场'],excludeIndustries:['杭州'],
+    excludeKeywords:['轻舟','教育','C++ 后端','.*','  '],excludeTitles:['驻场'],excludeJdKeywords:['开发']}).kept,[job]);
+  assert.equal(applyFilters([{...job,company:'别名',verifiedBrand:'轻舟'}],{excludeCompanies:['轻舟']}).kept.length,0);
+  assert.equal(applyFilters([{...base,jd:'非外包'}],{excludeKeywords:['外包']}).kept.length,0);
+});
+
 test('只有 cities 非空时才按城市过滤，并兼容市后缀', () => {
   const prefs = { cities: [{ name: '示例', code: '000000' }] };
   assert.equal(applyFilters([base], prefs).kept.length, 1);

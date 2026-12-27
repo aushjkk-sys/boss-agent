@@ -7,6 +7,16 @@ import { executeApply, planApply } from '../src/core/apply.mjs';
 import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
 import { saveGreetingSettings, GREETING_DEFAULTS } from '../src/core/greetings.mjs';
 import { getDailyUsage } from '../src/core/safety.mjs';
+import { savePrefs } from '../src/core/prefs.mjs';
+
+test('已保存的反向条件也能否决旧评分清单里的满分岗位', () => {
+  const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-exclude-')) };
+  savePrefs({excludeCompanies:['轻舟']},env);
+  const plan = planApply({env,jobs:[{id:'old',title:'开发',company:'轻舟科技'}],
+    evaluation:{old:{score:5,shouldApply:true}},minScore:3});
+  assert.deepEqual(plan.selected,[]);
+  assert.match(plan.skipped[0].reason,/排除公司「轻舟」/);
+});
 
 test('planApply 自动去重已投/忽略岗位、按评分过滤并按单次上限截断', () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-app-')) };

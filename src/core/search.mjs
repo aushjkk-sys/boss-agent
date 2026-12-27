@@ -90,6 +90,7 @@ export function mapApiJob(raw) {
     degree: (raw.jobDegree || '').trim(),
     tags,
     company: (raw.brandName || '').trim(),
+    ...(typeof raw.brandIndustry === 'string' && raw.brandIndustry.trim() ? {companyIndustry:raw.brandIndustry.trim()} : {}),
     bossName: (raw.bossName || '').trim(),
     bossTitle: (raw.bossTitle || '').trim(),
     bossOnline: raw.bossOnline === true,

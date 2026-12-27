@@ -5,6 +5,7 @@
  */
 
 import { parseSalary } from './detail.mjs';
+import { exclusionReasons } from './exclusions.mjs';
 
 export const RECENT_ACTIVE_RE = /刚刚活跃|今日活跃|3日内活跃|在线/;
 
@@ -69,11 +70,6 @@ export function requirementMonths(expText) {
   return null;
 }
 
-function includesAny(text, words) {
-  if (!Array.isArray(words)) return false;
-  return words.some((word) => typeof word === 'string' && word.length > 0 && text.includes(word));
-}
-
 function normalizeCity(name) {
   return String(name || '').trim().replace(/市$/, '');
 }
@@ -87,7 +83,7 @@ export function applyFilters(jobs, prefs = {}) {
   const rejected = [];
 
   for (const job of jobs || []) {
-    const reasons = [];
+    const reasons = exclusionReasons(job, prefs);
     const cityText = String(job.city || '');
     const normalizedJobCity = normalizeCity(cityText);
     if (cities.length && !cities.includes('全国') && !cities.some((name) => normalizedJobCity.includes(name) || name.includes(normalizedJobCity) && normalizedJobCity.length > 0)) {
@@ -117,24 +113,6 @@ export function applyFilters(jobs, prefs = {}) {
 
     const inactive = activityReason(job,prefs);
     if (inactive) reasons.push(inactive);
-
-    const title = String(job.title || '');
-    const jd = String(job.jd || '');
-
-    if (includesAny(title, prefs.excludeTitles)) {
-      reasons.push('命中排除岗位');
-    }
-
-    const titleTags = `${title} ${(job.tags || []).join(' ')}`;
-    if (includesAny(titleTags, prefs.excludeCategories)) {
-      reasons.push('命中排除类目');
-    }
-    if (includesAny(titleTags, prefs.avoid)) {
-      reasons.push('命中排除词');
-    }
-    if (includesAny(jd, prefs.excludeJdKeywords)) {
-      reasons.push('命中排除 JD 关键词');
-    }
 
     if (reasons.length) rejected.push({ job, reasons });
     else kept.push(job);

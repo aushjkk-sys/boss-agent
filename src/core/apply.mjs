@@ -15,6 +15,7 @@ import { withApplyLock } from './apply-lock.mjs';
 export { withApplyLock } from './apply-lock.mjs';
 import { loadTracker, markJobStatus, alreadyAttempted, reserveContact, recruiterKey } from './tracker.mjs';
 import { loadPrefs } from './prefs.mjs';
+import { exclusionReasons } from './exclusions.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
 import { buildDetailUrl } from './contact-page.mjs';
@@ -56,7 +57,7 @@ function planBatch({
   env = process.env,
   now = Date.now(),
 } = {}, preselected, taskSettings) {
-  if (matching && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
+  if (!preselected && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
   const policy = matchingPolicy(matching, prefs);
   const usage = getDailyUsage(env, now);
   const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
@@ -102,13 +103,14 @@ function planBatch({
       continue;
     }
     const ev = evaluation?.[id] || null;
-    if (policy) {
-      const reason = broadExclusion(job, ev, policy, prefs);
+    if (!preselected) {
+      const reason = policy ? broadExclusion(job, ev, policy, prefs) : exclusionReasons(job, prefs).join('，');
       if (reason) {
         skipped.push({ id, title: job.title, company: job.company, reason });
         continue;
       }
-    } else if (ev && Object.hasOwn(ev, 'shouldApply') && ev.shouldApply !== true) {
+    }
+    if (!policy && ev && Object.hasOwn(ev, 'shouldApply') && ev.shouldApply !== true) {
       skipped.push({ id, title: job.title || '', company: job.company || '', reason: '评估未明确同意投递' });
       continue;
     }

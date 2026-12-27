@@ -6,6 +6,7 @@ import { withApplyLock } from './apply-lock.mjs';
 import { sleep } from './cdp.mjs';
 import { applyFilters, parseActiveDays, requirementMonths, salaryMinFrom } from './filter.mjs';
 import { loadPrefs } from './prefs.mjs';
+import { EXCLUSION_KEYS } from './exclusions.mjs';
 import { planMatching, broadDecision, filterPrefs, matchingPolicy } from './matching.mjs';
 import { loadCandidateProfile } from './resume.mjs';
 import { dateKey, getDailyUsage, randomApplyDelayMs, recordGreetUsage } from './safety.mjs';
@@ -47,7 +48,7 @@ function inputs(env) {
   const prefs = loadPrefs(env, { warn: fail });
   const profile = loadCandidateProfile(env, { warn: fail });
   if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) fail('偏好文件无效');
-  for (const key of ['excludeTitles', 'excludeCategories', 'excludeJdKeywords', 'avoid']) {
+  for (const key of EXCLUSION_KEYS) {
     if (prefs[key] != null && (!Array.isArray(prefs[key]) || prefs[key].some(v => !text(v)))) fail('偏好排除词无效');
   }
   if (prefs.cities != null && (!Array.isArray(prefs.cities) || prefs.cities.some(c => !text(c) && !text(c?.name)))) fail('城市偏好无效');

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { dataDir, prefsFile } from './paths.mjs';
+import { EXCLUSION_KEYS } from './exclusions.mjs';
 
 export const DEFAULT_PREFS = {
   version: 2,
@@ -12,11 +13,8 @@ export const DEFAULT_PREFS = {
   salary: { floor: null, ceiling: null, currency: 'CNY' },
   experienceMonths: null,
   activeDays: null,
-  avoid: [],
   keywords: [],
-  excludeTitles: [],
-  excludeCategories: [],
-  excludeJdKeywords: [],
+  ...Object.fromEntries(EXCLUSION_KEYS.map(key => [key, []])),
   notes: '',
 };
 
@@ -46,7 +44,7 @@ export function savePrefs(prefs, env = process.env) {
 /** Shallow merge; list fields are deduped instead of concatenated blindly. */
 export function mergePrefs(base, patch) {
   const merged = { ...base, ...patch };
-  for (const key of ['avoid', 'keywords', 'excludeTitles', 'excludeCategories', 'excludeJdKeywords']) {
+  for (const key of ['keywords', ...EXCLUSION_KEYS]) {
     if (Array.isArray(base[key]) || Array.isArray(patch[key])) {
       merged[key] = [...new Set([...(base[key] || []), ...(patch[key] || [])])];
     }

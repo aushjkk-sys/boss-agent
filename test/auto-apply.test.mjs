@@ -170,7 +170,8 @@ test('只提供匹配所需字段，隐藏页面令牌、招聘者姓名和历�
 });
 
 test('偏好与统计配置结构损坏时拒绝启动', async () => {
-  for (const prefs of [{ avoid: '外包' }, { cities: [null] }, { salary: { floor: 'xxx' } }]) {
+  for (const prefs of [{ avoid: '外包' }, { excludeCompanies:'某公司' }, { excludeLocations:[''] },
+    { excludeIndustries:[null] }, { excludeKeywords:[42] }, { cities: [null] }, { salary: { floor: 'xxx' } }]) {
     const f = fixture();
     savePrefs(prefs, f.env);
     await assert.rejects(f.start(), /偏好/);

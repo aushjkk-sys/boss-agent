@@ -96,7 +96,7 @@ export const TOOLS = [
   },
   {
     name: 'boss_prefs_set',
-    description: '合并写入岗位偏好（浅合并，avoid/keywords 等排除项去重）',
+    description: '合并写入岗位偏好（列表去重）。不投哪些可用 excludeKeywords（标题、标签、JD）、excludeCompanies、excludeLocations、excludeIndustries、excludeTitles、excludeJdKeywords、avoid（标题、标签），均为字符串数组。',
     inputSchema: {
       type: 'object',
       properties: { prefs: { type: 'object', description: '要合并的偏好片段' } },
@@ -311,6 +311,7 @@ function compactSearchJob(j) {
     exp: j.exp,
     degree: j.degree,
     company: j.company,
+    companyIndustry: j.companyIndustry,
     bossOnline: j.bossOnline,
     activeText: j.activeText,
     tags: j.tags,

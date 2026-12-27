@@ -41,4 +41,8 @@ test('mergePrefs 对排除项数组也去重', () => {
   );
   assert.deepEqual(m.excludeJdKeywords, ['x', 'z']);
   assert.deepEqual(m.excludeTitles, ['y', 'w']);
+  for (const key of ['excludeCompanies','excludeLocations','excludeKeywords','excludeIndustries']) {
+    assert.deepEqual(DEFAULT_PREFS[key],[]);
+    assert.deepEqual(mergePrefs({[key]:['甲']},{[key]:['甲','乙']})[key],['甲','乙']);
+  }
 });

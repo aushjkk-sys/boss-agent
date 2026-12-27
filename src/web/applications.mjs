@@ -82,6 +82,13 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   if (anonymous || (!job.company && agency)) {
     return skip('匿名代招，无法核实实际雇主');
   }
+  // Only accept the same complete brand in all three locations, on an
+  // already matched job and recruiter. Do not guess from a logo or prefix.
+  if (!job.company && card.bossId && card.bossName && raw.pairedBrand && raw.pairedBrand === card.company) {
+    job.company = raw.pairedBrand;
+    job.brandOnly = true;
+    record('job.employer','ok',{result:'matched_brand'});
+  }
   if (onSkip && !job.company) return skip('详情页缺少公司信息，无法核实雇主');
   check(job.company && brand && (normalize(job.company) === brand || brands.some(name => normalize(name) === brand)),
     '无法核实岗位所属公司或招聘者');

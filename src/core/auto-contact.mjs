@@ -21,6 +21,11 @@ export function guardedClick(job, click = true, partial = false) {
       .filter(key => !partial || key === 'title' || !!job[key])
       .map(key => [key, String(job[key] ?? '').trim()]),
   );
+  if (job.brandOnly === true) {
+    // Repeat the two-source check in the same page task as the actual click.
+    expected.pairedBrand = expected.company;
+    expected.company = '';
+  }
   return `(() => {
     if (!${DETAIL_READY_EXPR} || location.origin !== 'https://www.zhipin.com' ||
         location.pathname !== ${JSON.stringify('/job_detail/' + job.id + '.html')})

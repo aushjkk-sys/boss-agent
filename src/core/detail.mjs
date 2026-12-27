@@ -15,6 +15,14 @@ export const DETAIL_EXPR = `(function () {
   const size = sider.find((s) => /\\d+\\s*人/.test(s)) || '';
   const industry = sider.length ? sider[sider.length - 1] : '';
   const boss = lines('.job-boss-info');
+  // A posting can omit the registered company section. Keep each source
+  // separate: a job title on a later line must never count as another brand.
+  const sidebar = lines('.sider-company .company-info');
+  const recruiter = lines('.job-boss-info .boss-info-attr');
+  const name = (values) => (values[0] || '').split('·')[0].trim();
+  const pairedBrand = name(sidebar) === name(recruiter) &&
+    !/猎头|代招|代聘|外部招聘顾问/.test([...boss, ...recruiter].join(' ')) &&
+    !/[.]{3}|…|[*＊]/.test(name(sidebar)) ? name(sidebar) : '';
   const activeText = text('.job-boss-info .boss-active-time') || boss.find((s) => /活跃|在线/.test(s)) || '';
   return {
     url: location.href,
@@ -24,7 +32,8 @@ export const DETAIL_EXPR = `(function () {
     exp: text('.text-experiece'),
     degree: text('.text-degree'),
     company,
-    brands: [...lines('.sider-company .company-info'), ...lines('.job-boss-info .boss-info-attr')]
+    pairedBrand,
+    brands: [...sidebar, ...recruiter]
       .map(s => s.split('·')[0].trim()).filter(Boolean),
     companySize: size,
     companyIndustry: industry,

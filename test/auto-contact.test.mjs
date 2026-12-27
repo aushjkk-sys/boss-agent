@@ -200,6 +200,42 @@ test('Web 搜索卡片在真实点击逻辑中使用同一岗位的完整详情�
   }
 });
 
+test('缺工商全称时，只有搜索卡、详情公司栏和招聘者栏的完整品牌一致才沟通',async()=>{
+  for (const [brand,side,hr,ok] of [
+    ['示例企业','示例企业','示例企业\n·\nHRBP',true],
+    ['星云','星云','星云·招聘专员',true],
+    ['示例企业','示例企业','其他公司\n·\n示例企业',false],
+    ['示例企业','示例企业','',false],
+    ['示例企业','其他公司','示例企业·招聘专员',false],
+    ['示例企业','其他公司','其他公司·招聘专员',false],
+    ['示例企业','示例企业','示例企业\n·\n猎头顾问',false],
+    ['某科技公司','某科技公司','某科技公司·人事',false],
+    ...['示例...','示例…','示*企业'].map(s=>[s,s,s+'·人事',false]),
+  ]) {
+    const p=page({fields:{'.level-list .company-name':'','.job-boss-info':'张女士\n'+hr,
+      '.sider-company .company-info':side,'.job-boss-info .boss-info-attr':hr}});
+    const card={...job,company:brand,bossName:'张女士',bossId:'test-boss'};
+    const outcome=await contactJob(card,{...p.options,prepareJob:(cdp,card)=>
+      readApplicationDetail(cdp,card,{},p.options.evaluate,()=>{})});
+    assert.equal(outcome,ok?'contacted':'filtered',brand+' '+hr);
+    assert.deepEqual(p.events,ok?['navigate','reserve','click','close']:['navigate','close']);
+  }
+});
+
+test('双栏核实后到点击前品牌变化或变为代招，绝不点击',async()=>{
+  for (const [field,value] of [['.sider-company .company-info','其他公司'],
+    ['.job-boss-info .boss-info-attr','其他公司·招聘专员'],
+    ['.job-boss-info .boss-info-attr','示例企业·代招'],['.level-list .company-name','其他公司']]) {
+    const p=page({fields:{'.level-list .company-name':'','.job-boss-info':'张女士\n示例企业',
+      '.sider-company .company-info':job.company,'.job-boss-info .boss-info-attr':'示例企业·招聘专员'}});
+    const card={...job,bossName:'张女士',bossId:'test-boss'};
+    assert.equal(await contactJob(card,{...p.options,
+      prepareJob:(cdp,card)=>readApplicationDetail(cdp,card,{},p.options.evaluate,()=>{}),
+      reserve:()=>{p.fields[field]=value;p.events.push('reserve');}}),'changed');
+    assert.ok(!p.events.includes('click'));
+  }
+});
+
 test('重定向、JD 变化、错误岗位、账号变更、风控、歧义按钮均不点击', async () => {
   for (const overrides of [
     { fields: { '.job-sec-text': '岗位现已调整' } },

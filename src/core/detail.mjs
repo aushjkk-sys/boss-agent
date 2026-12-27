@@ -19,10 +19,14 @@ export const DETAIL_EXPR = `(function () {
   // separate: a job title on a later line must never count as another brand.
   const sidebar = lines('.sider-company .company-info');
   const recruiter = lines('.job-boss-info .boss-info-attr');
-  const name = (values) => (values[0] || '').split('·')[0].trim();
-  const pairedBrand = name(sidebar) === name(recruiter) &&
+  // A middle dot can be part of the brand. Only strip a recruiter role
+  // after matching the entire company line, never a shared prefix.
+  const brand = sidebar[0] || '';
+  const attr = recruiter[0] || '';
+  const pairedBrand = brand && attr.startsWith(brand) &&
+    (attr === brand || attr.slice(brand.length).trimStart().startsWith('·')) &&
     !/猎头|代招|代聘|外部招聘顾问/.test([...boss, ...recruiter].join(' ')) &&
-    !/[.]{3}|…|[*＊]/.test(name(sidebar)) ? name(sidebar) : '';
+    !/[.]{3}|…|[*＊]/.test(brand) ? brand : '';
   const activeText = text('.job-boss-info .boss-active-time') || boss.find((s) => /活跃|在线/.test(s)) || '';
   return {
     url: location.href,

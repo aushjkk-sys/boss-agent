@@ -204,6 +204,9 @@ test('缺工商全称时，只有搜索卡、详情公司栏和招聘者栏的�
   for (const [brand,side,hr,ok] of [
     ['示例企业','示例企业','示例企业\n·\nHRBP',true],
     ['星云','星云','星云·招聘专员',true],
+    ['星云·科技','星云·科技','星云·科技 · 招聘专员',true],
+    ['星云','星云·科技','星云·文化·招聘专员',false],
+    ['星云','星云','星云科技·招聘专员',false],
     ['示例企业','示例企业','其他公司\n·\n示例企业',false],
     ['示例企业','示例企业','',false],
     ['示例企业','其他公司','示例企业·招聘专员',false],
@@ -224,6 +227,7 @@ test('缺工商全称时，只有搜索卡、详情公司栏和招聘者栏的�
 
 test('双栏核实后到点击前品牌变化或变为代招，绝不点击',async()=>{
   for (const [field,value] of [['.sider-company .company-info','其他公司'],
+    ['.sider-company .company-info','示例企业·其他分部'],
     ['.job-boss-info .boss-info-attr','其他公司·招聘专员'],
     ['.job-boss-info .boss-info-attr','示例企业·代招'],['.level-list .company-name','其他公司']]) {
     const p=page({fields:{'.level-list .company-name':'','.job-boss-info':'张女士\n示例企业',

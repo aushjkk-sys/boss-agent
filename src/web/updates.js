@@ -36,7 +36,9 @@ export async function initialDashboard(api,progress) {
 export function versionNotice(data, shown) {
   if (data.current !== shown) return '管理台已更新到 ' + data.current + '，保存当前编辑后刷新页面。';
   if (data.installing || data.installed) return '正在更新管理台，请稍候…';
-  if (data.mode==='auto' && (data.issue || (data.available && data.blocked))) return '已跳过自动更新。' + (data.issue || data.blocked);
+  if (data.waitingForIdle) return '发现正式版 '+data.latest+'，正在等待当前任务或操作结束，空闲后自动安装。';
+  if (['auto','idle'].includes(data.mode) && (data.issue || (data.available && data.blocked))) return '已跳过自动更新。' + (data.issue || data.blocked);
+  if (data.mode==='idle' && data.available) return '发现正式版 '+data.latest+'，空闲时将自动安装并重启服务。';
   if (data.available) return '发现正式版 ' + data.latest + (data.mode === 'auto' && !data.blocked && !data.issue ?
     '，下次启动管理台时自动安装。' : '，当前使用 ' + shown + '。');
   if (data.justUpdated && data.notesPending!==false) return '已更新到 ' + data.current + '，本地设置和投递记录已保留。';
@@ -47,6 +49,18 @@ export function wireUpdates({api,toast,click,listen,modal}) {
   const call = (action,data) => api('updates/' + action,data);
   let state, shown, busy=false, dismissed='', request=0, waiting=false;
   let timer, suspended=false, refreshing=false;
+  let keepPage=false, reloading=false;
+  // Share a wake-up only. Each tab reads the authoritative status from its
+  // own server, never another tab's token, editor state or release metadata.
+  let channel;
+  function connectTabs() {
+    if (channel || !window.BroadcastChannel) return;
+    try {
+      channel=new window.BroadcastChannel('boss-agent.updates');
+      channel.onmessage=()=>quietly(false);
+    } catch { /* Normal focus and timer checks remain available. */ }
+  }
+  connectTabs();
   const notes=createReleaseNotes({call,modal,click,openHistory:()=>open(true),onTaken:version=>{
     if (state.current===version) {
       state.notesPending=false;
@@ -55,6 +69,16 @@ export function wireUpdates({api,toast,click,listen,modal}) {
   }});
   const showNews=()=>notes.showIfReady(state,shown);
   const opened = () => $('dialog').open && !!$('releasePanel');
+  // Each tab protects its own form contents, including credentials and
+  // unsaved file selections. Never serialize drafts to disk or another tab.
+  function protectEdits(event) {
+    const target=event.target;
+    if (target.closest?.('#releasePanel,#versionButton,#versionBanner') ||
+        (opened() && target.closest?.('#dialog'))) return;
+    if (event.type==='click' && !target.closest?.('button:not([data-view]),[data-remove],[data-city]')) return;
+    keepPage=true;
+  }
+  for (const type of ['input','change','click']) document.addEventListener(type,protectEdits,true);
   const dismissKey = () => 'boss-agent.release.'+(state.available ? state.latest : state.current) +
     (state.available ? '.available' : '.installed');
   function render() {
@@ -78,23 +102,25 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     $('releaseTime').textContent = state.checkedAt ? '上次检查 ' + new Date(state.checkedAt).toLocaleString('zh-CN',{hour12:false}) :
       state.justUpdated ? '刚刚完成更新' : '尚未检查';
     $('releaseMode').value = state.mode;
-    $('releasePolicy').textContent = state.mode==='manual' ? '只在点击「检查更新」时查询 Gitee。' :
+    $('releasePolicy').textContent = state.mode==='idle' ?
+      '本地服务每 5 分钟检查一次，关闭网页也有效。发现新版后空闲时自动安装并重启，任务运行时会等待。编辑过的页面不会强制刷新。' :
+      state.mode==='manual' ? '只在点击「检查更新」时查询 Gitee。' :
       '页面可见时每 5 分钟检查，回到窗口时按需检查。'+(state.mode==='auto' ?
         '使用期间只提醒，下次启动本地服务时自动安装。' : '发现新版后由你决定何时安装。');
     $('releaseMode').disabled = busy || working;
-    $('releaseMode').querySelector('[value=auto]').disabled = !state.managed;
+    for (const option of ['auto','idle']) $('releaseMode').querySelector('[value='+option+']').disabled = !state.managed;
     $('releaseCheck').disabled = busy || working || state.checking;
     $('releaseCheck').textContent = state.checking ? '检查中…' : '检查更新';
-    $('releaseInstall').hidden = !newer && !changed;
-    $('releaseLater').hidden = !newer || !!working;
+    $('releaseInstall').hidden = !changed && (!newer || state.mode==='idle');
+    $('releaseLater').hidden = !newer || !!working || state.mode==='idle';
     $('releaseInstall').disabled = busy || !!working || state.checking || (!changed && !state.token);
     $('releaseInstall').textContent = changed ? '刷新页面' : '更新并重启';
-    $('releaseCaution').hidden = !newer || !!working;
-    const problem = state.issue || (state.available && state.blocked);
+    $('releaseCaution').hidden = !newer || !!working || state.mode==='idle';
+    const problem = state.issue || (state.available && !state.waitingForIdle && state.blocked);
     const status = $('releaseStatus');
     status.dataset.warning = String(!!problem);
     status.textContent = working ? '正在安装，请保持终端打开，服务会在原端口重新启动。' :
-      changed ? message : problem || (state.checking ? '正在检查 Gitee 正式标签…' :
+      changed ? message : problem || (state.checking ? '正在检查 Gitee 正式标签…' : newer && state.mode==='idle' ? message :
         newer ? '可以更新到 ' + state.latest : state.latest ? '当前没有更高的正式版本。' : '点击「检查更新」查看 Gitee 上的正式版。');
   }
   function schedule(delay) {
@@ -105,14 +131,26 @@ export function wireUpdates({api,toast,click,listen,modal}) {
   }
   function accept(value) {
     const discovered=value.available && (!state?.available || state.latest!==value.latest);
+    const changed=state && state.current!==value.current;
     state=value;
     shown ||= state.current;
+    if (changed || (discovered && value.mode==='idle')) channel?.postMessage('refresh');
+    if (value.mode==='idle' && shown!==value.current && !value.installing && !value.installed) {
+      if (!keepPage && !suspended && !document.hidden && (!document.querySelector('dialog[open]') || opened())) {
+        if (!reloading) { reloading=true; location.reload(); }
+        return;
+      }
+      if (changed && !document.hidden) toast(versionNotice(value,shown));
+    }
     render();
     if (discovered && !document.hidden && !$('versionBanner').hidden && $('toast').hidden &&
         !document.querySelector('dialog[open]') && $('versionBanner').getBoundingClientRect().bottom<=0) {
       toast('发现新版 '+value.latest+'，可在页面顶部查看更新。');
     }
-    schedule(value.nextCheckInMs);
+    // Only poll local state while the service is waiting or starting an
+    // upgrade. The shared server cache still controls remote checks.
+    const pending=value.mode==='idle' && (value.waitingForIdle || value.token);
+    schedule(pending ? Math.min(value.nextCheckInMs,value.waitingForIdle ? 5000 : 1500) : value.nextCheckInMs);
   }
   async function refresh({force=false,foreground=false}={}) {
     if (busy) return;
@@ -166,6 +204,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       '<section id="releasePreview" hidden><h3>本次更新</h3><div id="releasePreviewList" aria-live="polite"></div></section>'+
       '<label for="releaseMode">更新方式</label><select id="releaseMode">'+
       '<option value="notify">有新版本时提醒我（默认）</option><option value="auto">启动管理台时自动更新</option>'+
+      '<option value="idle">空闲时自动更新</option>'+
       '<option value="manual">仅手动检查</option></select>'+
       '<p id="releasePolicy" class="release-note"></p>'+
       '<p class="release-note">只安装本项目在 Gitee 发布的正式版。请使用 master 分支并保留干净的工作区。投递和跟进期间不会更新。</p>'+
@@ -193,6 +232,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       try {
         $('releaseMode').disabled=true;
         accept(await call('save',{mode}));
+        channel?.postMessage('refresh');
         toast('更新方式已保存到本机');
       } finally { busy=false;render(); }
       if (mode!=='manual') await refresh();
@@ -237,8 +277,8 @@ export function wireUpdates({api,toast,click,listen,modal}) {
   }
   window.addEventListener('focus',resume);
   window.addEventListener('online',resume);
-  window.addEventListener('pagehide',()=>{ suspended=true; clearTimeout(timer); });
-  window.addEventListener('pageshow',()=>{ suspended=false; resume(); });
+  window.addEventListener('pagehide',()=>{ suspended=true; clearTimeout(timer); channel?.close(); channel=undefined; });
+  window.addEventListener('pageshow',()=>{ suspended=false; connectTabs(); resume(); });
   document.addEventListener('visibilitychange',()=>{ if (document.hidden) clearTimeout(timer); else resume(); });
   resume();
 }

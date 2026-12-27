@@ -58,6 +58,7 @@
 #guide thead th { color:#627689 }
 #guide tbody th,#guide td { border-top:1px solid var(--line); font-size:14px }
 #guide tbody th { color:var(--ink) }
+#guide-regression-60 tbody th { min-width:230px; white-space:normal; line-height:1.55 }
 #guide-results tbody td:nth-child(3) { font-weight:600; color:var(--teal-deep) }
 .guide-questions h2 { margin-bottom:14px }
 .diag-folder,.diag-tabs,.diag-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap }

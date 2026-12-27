@@ -40,6 +40,11 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  const regression = results.split('id="guide-regression-60"')[1].split('</section>')[0];
+  const batches = [...regression.matchAll(/<th scope="row">[^<]+<\/th><td>(\d+)<\/td><td>(\d+)<\/td><td>(\d+)<\/td>/g)];
+  assert.equal(batches.length,8);
+  assert.deepEqual([1,2,3].map(i=>batches.reduce((sum,row)=>sum+Number(row[i]),0)),[61,60,66]);
+  assert.match(regression,/未点击发送[\s\S]+不自动补发/);
   const hundred = results.split('id="guide-followup-100"')[1].split('</section>')[0];
   for (const text of ['发出 95 条，跳过 5 位','24 分 08 秒','第二轮 · 发出 5 条','1 分 07 秒','共 28 分 03 秒',
     '首轮没有暂停或重启','重启本地 Web 服务 1 次','即时回复率为 1%','预览名单固定']) assert.ok(hundred.includes(text),text);

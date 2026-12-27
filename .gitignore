@@ -5,5 +5,7 @@ logs/boss-*.jsonl
 coverage/
 tmp/
 .env
+ai-config.json
+ai-config.json.*.tmp
 
 *.tgz

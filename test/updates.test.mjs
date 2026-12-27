@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { acquireApplyLock } from '../src/core/apply-lock.mjs';
 import { createUpdater, latestRelease, runGit } from '../src/core/updates.mjs';
+import { changesBetween, parseChangelog, releaseInbox } from '../src/core/releases.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { versionNotice } from '../src/web/updates.js';
 
@@ -56,8 +57,98 @@ function fixture(t) {
     return runGit(dir,args);
   }
   const options = {root,git,env};
-  return {home,root,env,local,publish,release,start,calls,options,make:extra=>createUpdater({...options,...extra})};
+  function changelog(text) {
+    writeFileSync(join(source,'CHANGELOG.md'),text);
+    publish('add','CHANGELOG.md');
+  }
+  return {home,root,env,local,publish,release,changelog,start,calls,options,make:extra=>createUpdater({...options,...extra})};
 }
+
+const logEntry = (version,title='新增',item='变更 '+version) =>
+  '## ['+version+'] - 2026-12-28\n\n### '+title+'\n- '+item+'\n';
+
+test('更新日志只接收二开版正式章节，按数值排序并限定升级范围',()=>{
+  const entries=parseChangelog([logEntry('1.9.0'),logEntry('1.10.0','修复','<b>不会当作网页渲染</b>'),
+    '### 优化\n- 第二项',logEntry('1.9.0'),logEntry('1.8.0'),logEntry('1.11.0'),logEntry('1.12.0-rc'),
+    logEntry('1.13.0','未知'),logEntry('01.14.0'),logEntry('1.15.0','新增','x'.repeat(501)),
+    '# Upstream boss-job-agent',logEntry('0.8.1')].join('\n').replaceAll('\n','\r\n'));
+  assert.deepEqual(entries.map(v=>v.tag),['v1.11.0','v1.10.0','v1.9.0','v1.8.0']);
+  assert.deepEqual(changesBetween(entries,'v1.8.0','v1.10.0').map(v=>v.tag),['v1.10.0','v1.9.0']);
+  assert.deepEqual(entries[1].groups,[{title:'修复',items:['<b>不会当作网页渲染</b>']},{title:'优化',items:['第二项']}]);
+});
+
+test('升级说明在未打开管理台时保留，连续升级合并；旧版重启和损坏的记录能降级',t=>{
+  const {home}=homeForTest(t);
+  const history=parseChangelog(['1.2.0','1.2.1','1.3.0'].map(v=>logEntry(v)).join('\n'));
+  const open=(version,justUpdated)=>releaseInbox(home,version,justUpdated);
+  assert.equal(open('v1.2.0').pending(),false);
+  open('v1.2.0').installed('v1.2.1');
+  open('v1.2.1').installed('v1.3.0');
+  const upgraded=open('v1.3.0');
+  assert.deepEqual(upgraded.take('v1.2.1',history),{});
+  assert.deepEqual(upgraded.take('v1.3.0',history).entries.map(v=>v.tag),['v1.3.0','v1.2.1']);
+  assert.equal(open('v1.3.0','v1.3.0').pending(),false);
+  writeFileSync(join(home,'release-notes.json'),'{');
+  assert.equal(open('v1.3.0').pending(),false);
+  assert.deepEqual(open('v1.3.0','v1.3.0').take('v1.3.0',history).entries.map(v=>v.tag),['v1.3.0']);
+});
+
+test('预览读取目标提交的跨版说明，复用并发下载，不改分支、标签、工作区或 FETCH_HEAD；安装后只展示一次',async t=>{
+  const f=fixture(t);
+  const notes=['1.2.0','1.2.1','1.3.0','1.4.0'].map(v=>logEntry(v)).join('\n');
+  f.changelog(notes);
+  f.release('1.3.0');
+  f.publish('tag','-a','v1.3.0','-m','release');
+  f.changelog(logEntry('1.4.0'));
+  f.release('1.4.0');
+  const fetchHead=join(f.root,'.git','FETCH_HEAD');
+  writeFileSync(fetchHead,'保留本地下载记录');
+  const u=f.make();
+  const {token}=await u.inspect();
+  assert.deepEqual(await u.notes({local:true}),{history:[]});
+  assert.equal(f.calls.some(([cmd])=>cmd==='fetch'),false);
+  const [a,b]=await Promise.all([u.notes(),u.notes()]);
+  assert.deepEqual(a,b);
+  assert.deepEqual(a.entries.map(v=>v.tag),['v1.3.0','v1.2.1']);
+  assert.equal(f.calls.filter(([cmd])=>cmd==='fetch').length,1);
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  assert.equal(f.local('rev-parse','origin/master'),f.start);
+  assert.equal(f.local('tag','-l','v1.3.0'),'');
+  assert.equal(f.local('status','--porcelain'),'');
+  assert.equal(readFileSync(fetchHead,'utf8'),'保留本地下载记录');
+  assert.equal(u.status().token,token);
+  await u.install({confirm:true,token});
+  const {post}=await serve(t,f,{updateOptions:{...f.options,justUpdated:'v1.3.0'}});
+  assert.equal((await post('updates/status')).notesPending,true);
+  await post('updates/whats-new',{current:'v1.3.0'},403,'https://example.com');
+  assert.deepEqual(await post('updates/whats-new',{current:'v1.2.0'}),{});
+  const results=await Promise.all([1,2].map(()=>post('updates/whats-new',{current:'v1.3.0'})));
+  assert.deepEqual(results.filter(r=>r.entries).map(r=>r.entries),[a.entries]);
+  assert.equal((await post('updates/status')).notesPending,false);
+  assert.equal(f.make().status().notesPending,false);
+  const history=await post('updates/notes',{local:true});
+  assert.deepEqual(history.history.map(v=>v.tag),['v1.3.0','v1.2.1','v1.2.0']);
+});
+
+test('查看说明失败可重试，不泄露 Git 错误、不影响安装；不接受浏览器指定远端或文件',async t=>{
+  const f=fixture(t);
+  f.changelog(logEntry('1.3.0'));
+  f.release('1.3.0');
+  f.publish('tag','v1.3.0');
+  let offline=true;
+  const {post}=await serve(t,f,{onUpdated:()=>{},updateOptions:{...f.options,git:(root,args)=>{
+    if (offline && args[0]==='fetch') throw new Error('private credential');
+    return f.options.git(root,args);
+  }}});
+  const {token}=await post('updates/check');
+  const failed=await post('updates/notes');
+  assert.deepEqual(failed,{history:[],latest:'v1.3.0',entries:[]});
+  assert.equal((await post('updates/status')).token,token);
+  offline=false;
+  const retried=await post('updates/notes',{tag:'v9.9.9',origin:'https://example.invalid',path:'resume.md'});
+  assert.equal(retried.entries[0].tag,'v1.3.0');
+  assert.equal((await post('updates/install',{confirm:true,token})).installed,'v1.3.0');
+});
 
 test('只认三段数字正式标签，按数值比较，区分带注释标签和普通标签',()=>{
   const tags = [ref(1,'v1.9.9'),ref(2,'v1.10.0'),ref(3,'v1.10.0^{}'),ref(4,'v2.0.0-rc1'),

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createTaskCenter } from '../src/web/task-center.mjs';
+import { readApplicationDetail } from '../src/web/applications.mjs';
 import { readDiagnostics } from '../src/core/diagnostics.mjs';
 import { taskConfig, taskCard, filterCard, settingsFor } from '../src/web/task-rules.mjs';
 import { startWeb } from '../src/web/server.mjs';
@@ -72,6 +73,38 @@ function fixture(t, overrides = {}) {
   };
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
+
+test('不投哪些在卡片和最新详情两次拦截，先于 AI 和点击，跨页补足合格名额', async t => {
+  const read = [], judged = [];
+  const f = fixture(t,{
+    search:async ({page:n}) => n === 1 ? page([
+      raw('brand',{company:'轻舟'}),raw('area',{area:'杭州·余杭区'}),raw('tag',{tags:['外包']}),
+      raw('legal'),raw('address'),raw('industry'),raw('jd'),
+    ],true) : page([raw('ok'),raw('extra')]),
+    detail:async (cdp,card,prefs,_,onSkip) => {
+      read.push(card.id);
+      const url = 'https://www.zhipin.com/job_detail/' + card.id + '.html';
+      const detail = {...card,url,brands:[card.company],company:card.id==='legal'?'杭州中介有限公司':card.company,
+        address:card.id==='address'?'文三路':'',companyIndustry:card.id==='industry'?'培训':'',
+        jd:card.id==='jd'?'需要驻场':'后端开发'};
+      return readApplicationDetail(cdp,card,prefs,async (_,expr)=>expr===DETAIL_EXPR?detail:{href:url,body:''},onSkip);
+    },
+    judge:async job=>{judged.push(job.id);return {matches:true,types:[]};},
+  });
+  f.env.DEEPSEEK_API_KEY='test-key';
+  await f.start({limit:1,ai:true,prefs:{...params.prefs,excludeKeywords:['外包','驻场'],
+    excludeCompanies:['轻舟','中介'],excludeLocations:['余杭区','文三路'],excludeIndustries:['培训']}});
+  const done = await f.drain();
+  assert.equal(done.state,'done',done.reason);
+  assert.equal(done.counts.excluded,7);
+  assert.equal(done.counts.attempted,1);
+  assert.deepEqual(read,['legal','address','industry','jd','ok']);
+  assert.deepEqual(judged,['ok']);
+  assert.deepEqual(f.sent.map(entry=>entry.id),['ok']);
+  for (const word of ['轻舟','中介','余杭区','文三路','培训','外包','驻场']) {
+    assert.ok(done.log.some(e => e.kind==='skip' && e.note.includes('「'+word+'」')),word);
+  }
+});
 
 test('后台任务按平台最后一次提示结束，确认当岗后不再投下一个，不受本地计数影响',async t=>{
   const calls=[];
@@ -816,7 +849,8 @@ test('模拟浏览器贯通搜索、跳过匿名代招、实时 JD 过滤、点�
   const done = await f.drain();
   assert.equal(done.state,'done',done.reason);
   assert.equal(clicks,1);
-  assert.deepEqual(done.counts,{pages:1,scanned:7,filtered:5,duplicates:1,sent:1,attempted:1,pending:0});
+  assert.deepEqual(done.counts,{pages:1,scanned:7,filtered:5,excluded:1,duplicates:1,sent:1,attempted:1,pending:0});
+  assert.ok(done.log.some(e => e.kind === 'skip' && e.note.includes('命中排除 JD 关键词「驻场」')));
   for (const [id,reason] of [['online','立即网申'],['renamed','标题不一致'],['missing','缺少公司信息']]) {
     assert.ok(done.log.some(e => e.kind === 'skip' && e.title.includes(id) && e.note.includes(reason)));
     assert.equal(loadTracker(f.env).jobs[id].status,'seen');

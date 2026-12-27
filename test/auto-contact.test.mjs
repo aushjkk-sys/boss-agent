@@ -200,6 +200,29 @@ test('Web 搜索卡片在真实点击逻辑中使用同一岗位的完整详情�
   }
 });
 
+test('核对后地址、行业或标签变化会阻止点击，未设置的字段不影响投递',async()=>{
+  for (const [key, selector, changed] of [
+    ['excludeLocations','.location-address','文三路'], ['excludeIndustries','.sider-company','培训'],
+    ['excludeKeywords','.job-keyword-list li','驻场'],
+  ]) {
+    for (const enabled of [true,false]) {
+      const p=page();
+      const query=p.context.document.querySelectorAll;
+      p.context.document.querySelectorAll=s=>s==='.job-keyword-list li' && p.fields[s] ?
+        [{innerText:p.fields[s]}] : query(s);
+      const run=contactJob(job,{...p.options,prepareJob:async(cdp,card)=>{
+        const verified=await readApplicationDetail(cdp,card,enabled?{[key]:[changed]}:{},p.options.evaluate);
+        p.fields[selector]=changed;
+        return verified;
+      }});
+      if (enabled) {
+        await assert.rejects(run,/岗位内容或按钮已变化/);
+        assert.deepEqual(p.events,['navigate','close']);
+      } else assert.equal(await run,'contacted');
+    }
+  }
+});
+
 test('缺工商全称时，只有搜索卡、详情公司栏和招聘者栏的完整品牌一致才沟通',async()=>{
   for (const [brand,side,hr,ok] of [
     ['示例企业','示例企业','示例企业\n·\nHRBP',true],

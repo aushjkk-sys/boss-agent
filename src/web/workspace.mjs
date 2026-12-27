@@ -5,6 +5,7 @@ import { dataDir, prefsFile } from '../core/paths.mjs';
 import { DEFAULT_PREFS, loadPrefs, savePrefs } from '../core/prefs.mjs';
 import { JOB_TYPES, broadDecision, filterPrefs } from '../core/matching.mjs';
 import { applyFilters, salaryMinFrom } from '../core/filter.mjs';
+import { EXCLUSION_KEYS } from '../core/exclusions.mjs';
 import { readCityCache } from '../core/city.mjs';
 import { getDailyUsage } from '../core/safety.mjs';
 import { listTrackedJobs, loadTracker } from '../core/tracker.mjs';
@@ -16,7 +17,7 @@ const str = value => typeof value === 'string' ? value.trim() : '';
 const key = value => str(value).normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 const stringList = values => Array.isArray(values) ? unique(values.map(str)) : [];
 const check = (ok, msg) => { if (!ok) throw new InputError(msg); };
-const fields = ['directions', 'cities', 'jobTypes', 'keywords', 'excludeTitles', 'excludeJdKeywords', 'excludeCategories', 'avoid'];
+const fields = ['directions', 'cities', 'jobTypes', 'keywords', ...EXCLUSION_KEYS];
 
 function current(env) {
   let damaged = false;
@@ -108,6 +109,9 @@ function discover(home) {
 export function publicJob(j) {
   const item = {};
   for (const field of ['id', 'title', 'company', 'area', 'degree', 'exp', 'jd', 'searchQuery', 'activeText']) item[field] = str(j[field]);
+  for (const field of ['companyIndustry', 'address', 'legalCompany']) {
+    if (str(j[field])) item[field] = str(j[field]);
+  }
   item.city = str(j.city) || str(j.searchCity);
   item.salary = str(j.salaryRaw) || str(j.salary);
   item.salaryMin = salaryMinFrom(j);
@@ -115,6 +119,19 @@ export function publicJob(j) {
   item.tags = stringList(j.tags);
   if (!item.activeText && j.bossOnline) item.activeText = '在线';
   return item;
+}
+
+// Keep the search brand and area even when the detail page only supplies
+// the registered name and street. Either source can trigger an exclusion.
+export function attachDetail(card, raw) {
+  const detail = publicJob(raw);
+  for (const field of ['jd', 'activeText', 'degree', 'exp', 'city', 'address']) {
+    if (detail[field]) card[field] = detail[field];
+  }
+  if (!card.area && detail.area) card.area = detail.area;
+  if (detail.company && detail.company !== card.company) card.legalCompany = detail.company;
+  if (!card.companyIndustry && detail.companyIndustry) card.companyIndustry = detail.companyIndustry;
+  card.tags = unique([...card.tags, ...detail.tags]);
 }
 
 // Only expose numeric counts. Older completed sequences used a fixed status
@@ -228,7 +245,7 @@ export function createWorkspace(env) {
           if (!str(j?.id) || !str(j.jd)) continue;
           for (const s of searches) {
             const item = s.jobs.get(j.id);
-            if (item && !item.jd && s.meta.time <= time) item.jd = str(j.jd);
+            if (item && !item.jd && s.meta.time <= time) attachDetail(item, j);
           }
         }
       } catch { /* Leave a card usable if a detail batch is incomplete. */ }

@@ -14,7 +14,7 @@ import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
-import { createWorkspace, InputError, persistPrefs, publicJob, validatePrefs } from './workspace.mjs';
+import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
 import { classifyFailure, diagnosticScope, failure, identify, record, readDiagnostics } from '../core/diagnostics.mjs';
@@ -29,6 +29,7 @@ const assets = new Map([
   ['/ai-config.js', ['ai-config.js', 'text/javascript']],
   ['/ai-config.css', ['ai-config.css', 'text/css']],
   ['/activity.js', ['activity.js', 'text/javascript']],
+  ['/exclusions.js', ['exclusions.js', 'text/javascript']],
   ['/resume-image.js', ['resume-image.js', 'text/javascript']],
   ['/resume-image.css', ['resume-image.css', 'text/css']],
   ['/guide.js', ['guide.js', 'text/javascript']],
@@ -329,10 +330,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const result = await browser('boss_detail', { ids: [card.id], limit: 1, jdMaxChars: 0 });
         const j = result.jobs?.find(item => item.id === card.id);
         if (!j?.jd) throw new InputError('未读到岗位描述，请检查该岗位是否仍在招聘');
-        const detail = publicJob(j);
-        for (const field of ['jd', 'activeText', 'degree', 'exp', 'area', 'city']) {
-          if (detail[field]) card[field] = detail[field];
-        }
+        attachDetail(card, j);
         return { jd: card.jd };
       }
       default: return undefined;

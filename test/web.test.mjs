@@ -8,6 +8,8 @@ import { publicError, startWeb } from '../src/web/server.mjs';
 import { main } from '../src/cli.mjs';
 import { handleMessage } from '../src/mcp.mjs';
 import { applyFilters } from '../src/core/filter.mjs';
+import { EXCLUSION_KEYS } from '../src/core/exclusions.mjs';
+import { exclusions } from '../src/web/exclusions.js';
 
 function write(home, file, value) {
   const path = join(home, file);
@@ -211,6 +213,32 @@ test('岗位筛选默认宽松，切换模式后立即重筛，只有明确保�
   await api('preferences',{prefs:{...base,jobTypeMode:'smart'}});
   for (const jobTypeMode of ['all','constructor',null,3]) await api('preferences',{prefs:{...base,jobTypeMode}},400);
   assert.equal((await api('state')).prefs.jobTypeMode,'smart');
+});
+
+test('反向筛选保存、重读、清空，详情补全不会抹掉公司简称与区县', async t => {
+  assert.deepEqual(exclusions.map(([key])=>key).sort(), [...EXCLUSION_KEYS].sort());
+  const {home,api,url} = await setup(t,{boss_detail:async()=>({jobs:[{id:'a',company:'杭州甲乙科技有限公司',
+    address:'文三路',companyIndustry:'教育培训',tags:['驻场'],jd:'需要出差'}]})});
+  assert.equal((await fetch(url+'/exclusions.js')).status,200);
+  write(home,'jobs/2026/search-1.json',[{id:'a',title:'Java',city:'杭州',area:'杭州·西湖区',company:'星云'}]);
+  const prefs = {excludeCompanies:['星云','甲乙','甲乙'],excludeLocations:['西湖区','文三路'],
+    excludeIndustries:['教育'],excludeKeywords:['驻场'],excludeJdKeywords:['出差']};
+  const saved = (await api('preferences',{prefs})).prefs;
+  assert.deepEqual(saved.excludeCompanies,['星云','甲乙']);
+  const state = await api('state');
+  const source = state.initialSource;
+  assert.deepEqual(state.prefs,saved);
+  const reason = async prefs => (await api('preview',{source,prefs})).jobs[0].excluded;
+  assert.match(await reason(saved),/星云.*西湖区/);
+  assert.equal(await reason({excludeKeywords:['驻场']}),'');
+  await api('detail',{source,id:'a'});
+  assert.match(await reason(saved),/星云.*西湖区.*教育.*驻场.*出差/);
+  assert.match(await reason({excludeCompanies:['甲乙'],excludeLocations:['文三路']}),/甲乙.*文三路/);
+  await api('preferences',{prefs:{excludeCompanies:'星云'}},400);
+  await api('preferences',{prefs:{excludeLocations:Array(61).fill('上海')}},400);
+  const empty = Object.fromEntries(Object.keys(prefs).map(k=>[k,[]]));
+  await api('preferences',{prefs:empty});
+  assert.equal(await reason((await api('state')).prefs),'');
 });
 
 test('保存偏好允许清空数组，保留城市编码和隐藏字段，拒绝损坏配置', async t => {

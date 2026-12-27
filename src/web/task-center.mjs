@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { aiStatus } from '../core/ai-config.mjs';
+import { isExclusionReason } from '../core/exclusions.mjs';
 import { currentTrace, diagnosticScope, failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
 import { deliveryFacts, deliveryReason } from './delivery.js';
 import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
@@ -45,6 +46,7 @@ const pair = (task) => groupAt(task.config, task.group);
 const typeContext = prefs => ({ jobTypeMode:typeMode(prefs), jobTypes:prefs.jobTypes.join('、') || '不限' });
 function countFiltered(counts, reason) {
   counts.filtered++;
+  if (isExclusionReason(reason)) counts.excluded = (counts.excluded || 0) + 1;
   if (reason === TYPE_CONFLICT) counts.typeConflict = (counts.typeConflict || 0) + 1;
   if (reason === TYPE_UNKNOWN) counts.typeUnknown = (counts.typeUnknown || 0) + 1;
 }
@@ -295,6 +297,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (valid.length) recordSeen(valid, env, { now:now(), warn:message => { throw new Error(message); } });
     task.more = hasMore && jobs.length > 0 && !repeated && (!config.pages || task.page < config.pages);
     if (rejected.size) record('search.rejected','skip',{counts:Object.fromEntries(rejected)});
+    for (const [reason, count] of rejected) {
+      if (isExclusionReason(reason)) log(task, now, '不投哪些 · ' + count + ' 个岗位', reason, 'skip');
+    }
     record('search.filtered','ok',{total:jobs.length,count:task.queue.length,counts:task.counts,
       result:repeated ? 'repeated' : task.more ? 'more' : 'last'});
     task.loaded = true;

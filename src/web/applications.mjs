@@ -97,7 +97,15 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   if (inactive) return skip(inactive);
   const complete = { ...job, bossId:card.bossId, verifiedBrand:card.company,
     activeText:job.activeText || card.activeText };
-  if (applyFilters([complete], filterPrefs(prefs, { mode:'broad' })).rejected.length) return null;
+  const { rejected } = applyFilters([complete], filterPrefs(prefs, { mode:'broad' }));
+  if (rejected.length) {
+    return onSkip ? skip(rejected[0].reasons.join('，')) : null;
+  }
+  // Optional fields can change while waiting for an AI decision. Recheck
+  // the ones this task relies on in the same page operation as the click.
+  if (prefs.excludeLocations?.length) complete.checkAddress = true;
+  if (prefs.excludeIndustries?.length) complete.checkIndustry = true;
+  if (prefs.excludeKeywords?.length || prefs.avoid?.length || prefs.excludeCategories?.length) complete.checkTags = true;
   return complete;
 }
 

@@ -117,9 +117,9 @@ export function taskCard(raw) {
 export function filterCard(card, config, group) {
   const { prefs, ai } = config;
   if (group.city !== '全国' && cityKey(card.city) !== cityKey(group.city)) return '工作城市不符';
-  if (!ai && !directionMatches(card, prefs.directions)) return '标题和标签未匹配岗位方向';
   const { rejected } = applyFilters([card], filterPrefs(prefs, { mode:'broad' }));
   if (rejected.length) return rejected[0].reasons.join('，');
+  if (!ai && !directionMatches(card, prefs.directions)) return '标题和标签未匹配岗位方向';
   return ai ? '' : typeReason(prefs, typeHints(card, prefs));
 }
 

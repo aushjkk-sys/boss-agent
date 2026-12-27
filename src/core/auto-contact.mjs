@@ -21,6 +21,9 @@ export function guardedClick(job, click = true, partial = false) {
       .filter(key => !partial || key === 'title' || !!job[key])
       .map(key => [key, String(job[key] ?? '').trim()]),
   );
+  if (job.checkAddress) expected.address = job.address;
+  if (job.checkIndustry) expected.companyIndustry = job.companyIndustry;
+  if (job.checkTags) expected.tags = job.tags;
   if (job.brandOnly === true) {
     // Repeat the two-source check in the same page task as the actual click.
     expected.pairedBrand = expected.company;
@@ -32,7 +35,8 @@ export function guardedClick(job, click = true, partial = false) {
       return { status: 'changed' };
     const actual = ${DETAIL_EXPR};
     const expected = ${JSON.stringify(expected)};
-    if (Object.keys(expected).some(key => actual[key] !== expected[key]))
+    if (Object.keys(expected).some(key => key === 'tags'
+        ? JSON.stringify(actual.tags) !== JSON.stringify(expected.tags) : actual[key] !== expected[key]))
       return { status: 'changed' };
     const buttons = [...document.querySelectorAll('.btn-startchat')].filter(el => {
       const rect = el.getBoundingClientRect();

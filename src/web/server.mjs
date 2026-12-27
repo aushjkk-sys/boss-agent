@@ -136,6 +136,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     // editable dashboard with the old JS while a startup upgrade is running.
     if (route === '/api/state' && (startingUpdate || updates.busy())) return {startupUpdate:updates.status()};
     if (updates.busy()) throw new InputError('管理台正在更新，请稍候再操作');
+    if (route === '/api/updates/notes') return updates.notes({local:data.local===true});
+    if (route === '/api/updates/whats-new') return updates.takeNotes(data.current);
     if (route === '/api/updates/check') return updates.inspect({force:data.force===true});
     if (route === '/api/updates/save') return updates.save(data.mode);
     if (route === '/api/updates/install') return updates.install({token:data.token,confirm:data.confirm});
@@ -331,7 +333,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
-      const quiet = ['state','updates/status','tasks/list','applications/status','followups/status','followups/config','followups/availability','followups/scan-status','history',
+      const quiet = ['state','updates/status','updates/notes','updates/whats-new','tasks/list','applications/status','followups/status','followups/config','followups/availability','followups/scan-status','history',
         'resume','resume/image','greetings','connection','preview','diagnostics','ai/config'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);

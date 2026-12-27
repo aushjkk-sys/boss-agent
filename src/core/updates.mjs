@@ -7,44 +7,18 @@ import { promisify } from 'node:util';
 import { acquireApplyLock, applyOwner } from './apply-lock.mjs';
 import { dataDir } from './paths.mjs';
 import { record } from './diagnostics.mjs';
+import { changesBetween, compareVersions, latestRelease, parseChangelog, releaseInbox, stable, UpdateError } from './releases.mjs';
+export { compareVersions, latestRelease, UpdateError };
 
 const exec = promisify(execFile);
 const appRoot = fileURLToPath(new URL('../../', import.meta.url));
 const official = /^(?:https:\/\/gitee\.com\/|git@gitee\.com:|ssh:\/\/git@gitee\.com\/)cccrobin\/boss-agent(?:\.git)?\/?$/i;
-const number = '(?:0|[1-9][0-9]{0,7})';
-const stable = new RegExp('^v(' + number + ')\\.(' + number + ')\\.(' + number + ')$');
 const sixHours = 6 * 60 * 60 * 1000;
 const readPackage = root => JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
 const modes = ['notify','auto','manual'];
-export class UpdateError extends Error {}
 const check = (ok, reason) => { if (!ok) throw new UpdateError(reason); };
 const taskBusy = '有投递、跟进或其他操作尚未结束，请在空闲时更新';
 const notClone = '没有找到本项目的 Git 仓库，请用 Git 克隆 Gitee 项目后再更新';
-
-export function compareVersions(a,b) {
-  const left = stable.exec(a), right = stable.exec(b);
-  check(left && right,'版本号格式不正确');
-  for (let i=1; i<=3; i++) {
-    const delta = Number(left[i]) - Number(right[i]);
-    if (delta) return delta;
-  }
-  return 0;
-}
-
-// Annotated tags have an object ID and a peeled commit. Lightweight tags
-// have just the commit. Pre-releases and arbitrary ref names are not installs.
-export function latestRelease(output) {
-  const tags = new Map();
-  for (const line of output.split(/\r?\n/)) {
-    const match = /^([a-f0-9]{40}|[a-f0-9]{64})\trefs\/tags\/(v[0-9.]+)(\^\{\})?$/.exec(line);
-    if (!match || !stable.test(match[2])) continue;
-    const [,hash,tag,peeled] = match;
-    if (!tags.has(tag)) tags.set(tag,{tag});
-    tags.get(tag)[peeled ? 'commit' : 'object'] = hash;
-  }
-  const latest = [...tags.values()].filter(t=>t.object).sort((a,b)=>compareVersions(b.tag,a.tag))[0];
-  return latest && {...latest,commit:latest.commit || latest.object};
-}
 
 export async function runGit(root,args) {
   const env = {...process.env, GIT_TERMINAL_PROMPT:'0', GCM_INTERACTIVE:'never',
@@ -62,6 +36,12 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
   const running = readPackage(root);
   const current = 'v' + running.version;
   const folder = dataDir(env), file = join(folder,'updates.json');
+  const inbox = releaseInbox(folder,current,justUpdated);
+  let history = [];
+  try {
+    history = parseChangelog(readFileSync(join(root,'CHANGELOG.md'),'utf8'))
+      .filter(v=>stable.test(current) && compareVersions(v.tag,current)<=0);
+  } catch { /* Older checkouts may have no local release notes. */ }
   let mode = 'notify', settingsIssue = '';
   try {
     const saved = JSON.parse(readFileSync(file,'utf8'));
@@ -84,7 +64,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     const reason = !managed ? '请通过 npm run web 启动管理台后安装更新' :
       blocked || (available() && !installing && occupied() ? taskBusy : '');
     return {current, latest:release?.tag, available:available(), mode, checkedAt, checking:!!pending, justUpdated:justUpdated===current,
-      installing, installed, issue:issue || settingsIssue, blocked:reason, managed,
+      installing, installed, issue:issue || settingsIssue, blocked:reason, managed, notesPending:inbox.pending(),
       token:available() && !issue && !reason && !pending && !installing ? token : ''};
   }
   function save(value) {
@@ -125,6 +105,35 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     const latest = latestRelease(refs);
     check(latest,'没有找到可安装的正式版本');
     return latest;
+  }
+  // Preview only when the user opens the version panel. Reuse the clone's Git
+  // credentials, and fetch objects without writing tags, branches or FETCH_HEAD.
+  let preview;
+  async function previewNotes(target) {
+    const read = () => call('show',target.commit+':CHANGELOG.md');
+    let source;
+    try { source = await read(); }
+    catch {
+      await verifyOrigin();
+      await call('fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head','origin','refs/tags/'+target.tag);
+      source = await read(); // Always the inspected SHA, even if the tag moved.
+    }
+    return changesBetween(parseChangelog(source),current,target.tag);
+  }
+  async function notes({local=false}={}) {
+    if (local || !available() || issue) return {history};
+    const target = release;
+    if (preview?.commit!==target.commit || preview.tag!==target.tag) {
+      const result = previewNotes(target).catch(()=>{
+        if (preview?.result===result) preview=undefined;
+        record('updates.notes','warn',{reason:'无法读取目标正式版的更新说明',result:target.tag});
+        return [];
+      });
+      preview = {commit:target.commit,tag:target.tag,result};
+    }
+    const entries = await preview.result;
+    if (target.commit!==release?.commit || target.tag!==release?.tag || !available()) return {history};
+    return {history,latest:target.tag,entries};
   }
   async function inspect({force=false}={}) {
     if (pending) { await pending; return status(); }
@@ -186,6 +195,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       check(await call('rev-parse','HEAD')===target.commit && readPackage(root).version===pkg.version,
         'Git 操作已结束，请核对本地版本并重新启动管理台');
       installed=target.tag;
+      inbox.installed(installed);
       record('updates.installed','ok',{result:installed});
       return {...status(),installing:false};
     } catch (err) {
@@ -195,5 +205,5 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       throw new UpdateError(blocked);
     } finally { installing=false; lease?.release(); }
   }
-  return {status,save,inspect,install,busy:()=>installing || !!installed};
+  return {status,save,inspect,install,notes,takeNotes:tag=>inbox.take(tag,history),busy:()=>installing || !!installed};
 }

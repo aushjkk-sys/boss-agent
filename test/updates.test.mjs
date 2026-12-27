@@ -329,7 +329,8 @@ test('管理台更新接口只准本机同源操作，嵌入式服务、未确�
   assert.equal((await post('updates/check')).token,'');
   await post('updates/install',{confirm:true,token:'invented'},400);
   assert.equal(f.local('rev-parse','HEAD'),f.start);
-  for (const file of ['/updates.css','/updates.js']) assert.equal((await fetch(url+file)).status,200);
+  for (const file of ['/updates.css','/updates.js','/release-notes.js']) assert.equal((await fetch(url+file)).status,200);
+  assert.equal((await fetch(url+'/CHANGELOG.md')).status,404);
   assert.equal((await fetch(url+'/runtime.mjs')).status,404);
 });
 

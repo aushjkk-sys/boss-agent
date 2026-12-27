@@ -16,7 +16,7 @@ cd boss-agent
 npm run web
 ```
 
-Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0.0.1:3721/#tasks). Sign in with the dedicated browser and check your online profile. For bulk applications, we recommend **AI 只提关键词** (AI keyword extraction only). Click **用 DeepSeek 提取一次** and check the suggested roles and hiring types. Without a `DEEPSEEK_API_KEY`, choose **不用 AI**. Preview one job with a platform greeting before scaling up. Confirming the plan contacts real recruiters. The dashboard can run without an AI host.
+Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0.0.1:3721/#tasks). Sign in with the dedicated browser and check your online profile. For bulk applications, we recommend **AI 只提关键词** (AI keyword extraction only). Open [AI settings](http://127.0.0.1:3721/#ai) first, then click **用 AI 提取一次** in the task center and check the suggested roles and hiring types. Choose **不用 AI** to use local rules without a model. Preview one job with a platform greeting before scaling up. Confirming the plan contacts real recruiters. The dashboard can run without an AI host.
 
 ## Features inherited from boss-job-agent v0.8.1
 
@@ -80,7 +80,7 @@ Plans bind to the approved image digest. Replacing or deleting the file invalida
 
 ### Choosing an AI mode
 
-**AI 只提关键词** is the recommended mode for bulk applications. Each fresh extraction keeps the original role terms after separating hiring types. DeepSeek receives only your search terms and suggests short aliases, translations or abbreviations. The dashboard removes redundant title variants and keeps any title you explicitly entered, such as `Java后端工程师`. Paging through jobs or reusing a selection does not repeat extraction. Add separate search terms to expand the BOSS query.
+**AI 只提关键词** is the recommended mode for bulk applications. Each fresh extraction keeps the original role terms after separating hiring types. The selected model receives only your search terms and suggests short aliases, translations or abbreviations. The dashboard removes redundant title variants and keeps any title you explicitly entered, such as `Java后端工程师`. Paging through jobs or reusing a selection does not repeat extraction. Add separate search terms to expand the BOSS query.
 
 Once extraction finishes, **岗位方向筛选词** labels original terms, AI suggestions, locally shortened suggestions and manual additions. Open **查看 AI 原始返回词** to see what the model returned. Click × to remove any term. To add terms, separate them with commas and press Enter or click **添加**. Use + to restore a removed original term. Keep at least one term. **恢复提取结果** restores the initial selection. Reused tasks keep the saved selection, including any deletions. Edits update the plan without another AI request or a change to the BOSS search terms.
 
@@ -154,7 +154,11 @@ Click **核对并启动** to review the search scope and greeting settings. **�
 
 Progress is saved in `tasks/` under the local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or uncertain result stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
 
-AI is optional. With `DEEPSEEK_API_KEY` on the server, job classification sends the requested directions, job title, experience field and a filtered JD excerpt to DeepSeek. Classification errors stop the task. AI greetings also use an excerpt of your local résumé and fall back to a saved template if generation fails. External requests may incur charges.
+AI is optional. Open **AI 配置** to paste a DeepSeek API key, enter a custom HTTPS base URL, key and model ID, or choose a local service. The endpoint must support non-streaming OpenAI-compatible Chat Completions. Preserve any required path such as `/v1`. Loopback services can use HTTP and omit the key. **测试连接** sends a short test message. Click **保存配置** to apply the settings immediately.
+
+Keys entered in the dashboard are saved in plaintext in `ai-config.json` in your local data directory. Do not share this file. Changing the endpoint never forwards the old key. Clearing the saved settings restores the environment configuration. The server supports `BOSS_JOB_AI_BASE_URL`, `BOSS_JOB_AI_API_KEY` and `BOSS_JOB_AI_MODEL`, with `DEEPSEEK_API_KEY` and `BOSS_JOB_DEEPSEEK_MODEL` retained for the default DeepSeek endpoint.
+
+Job classification sends the requested directions, job title, experience field and a filtered JD excerpt to the configured model. Classification errors stop the task. AI greetings also use an excerpt of your local résumé and fall back to a saved template if generation fails. External requests may incur charges.
 
 ### Apply from the local dashboard
 
@@ -164,7 +168,7 @@ Leave the count blank to use all eligible jobs in the preview or enter a smaller
 
 ### Follow up with recruiters
 
-Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Choose the latest 50 conversations or all available pages. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation with `DEEPSEEK_API_KEY` shares only the role, company and city with DeepSeek.
+Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Choose the latest 50 conversations or all available pages. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation shares only the role, company and city with the configured model.
 
 The “未回复” tab shows conversations where you sent the most recent message. Choose “从未回复” to check whether the recruiter has ever replied. This refreshes the list, checks the two-way conversation flag and examines history across pages. It excludes unverified conversations and ignores platform-generated job and comparison cards. Each message in this selection requires a fresh check before sending.
 
@@ -172,7 +176,7 @@ By default, follow up after 24 hours without a reply. Set the wait to zero to se
 
 ### Greeting settings
 
-Use `npm run web` and open [Greeting settings](http://127.0.0.1:3721/#greetings) to choose the platform default, one template per job, an ordered sequence, or an AI draft with a template fallback. Saving and previewing do not contact recruiters. The optional DeepSeek provider sends excerpts of your resume and the JD to an external service for explicit generation or authorized live contact. The default Agent setting needs no extra API key.
+Use `npm run web` and open [Greeting settings](http://127.0.0.1:3721/#greetings) to choose the platform default, one template per job, an ordered sequence, or an AI draft with a template fallback. Saving and previewing do not contact recruiters. The optional model API sends excerpts of your resume and the JD to the service you selected for explicit generation or authorized live contact. The default Agent setting needs no extra API key.
 
 In sequence mode, select two or three distinct templates and reorder them with the arrows. Each is sent separately to the same identified recruiter. The minimum wait after each receipt is 5 seconds by default, adjustable from 3 to 60 seconds. Replies, changed settings, mismatched conversations and uncertain delivery stop the sequence without retries. The run counts as one initial contact. Dry runs include the ordered `greetingMessages` and `intervalSeconds`.
 

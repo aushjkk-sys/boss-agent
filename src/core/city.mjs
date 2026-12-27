@@ -11,6 +11,11 @@ import { evalJs } from './cdp.mjs';
 export const CITY_URL = 'https://www.zhipin.com/wapi/zpgeek/common/data/city.json';
 export const CITY_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+// 全国 is a search scope, not a city in the province tree.
+export const NATIONWIDE = Object.freeze({ name:'全国', code:'100010000', province:'' });
+const nationwide = ({name,code}) => code == null || code === ''
+  ? String(name || '').trim() === NATIONWIDE.name : String(code) === NATIONWIDE.code;
+
 /** Walk the province -> city tree and keep leaf entries (municipalities nest one level). */
 export function flattenCityTree(tree, province = '') {
   const out = [];
@@ -44,6 +49,7 @@ function normalize(name) {
 
 /** Match by code first, then by exact name (optionally dropping the 市 suffix). */
 export function resolveCityEntry(cities, { name, code } = {}) {
+  if (nationwide({name,code})) return NATIONWIDE;
   const wantedCode = code === undefined || code === null ? '' : String(code);
   if (wantedCode) {
     const byCode = cities.find((c) => c.code === wantedCode);
@@ -105,11 +111,11 @@ export async function loadCityCatalog(cdp, env, { refresh = false } = {}) {
 
 /** Resolve a mixed list of names/codes; returns {resolved, unknown}. */
 export async function resolveCities(cdp, env, entries) {
-  const { cities } = await loadCityCatalog(cdp, env);
+  const inputs = (entries || []).map(entry => typeof entry === 'string' ? { name:entry } : entry || {});
+  const cities = inputs.every(nationwide) ? [] : (await loadCityCatalog(cdp, env)).cities;
   const resolved = [];
   const unknown = [];
-  for (const entry of entries || []) {
-    const input = typeof entry === 'string' ? { name: entry } : entry || {};
+  for (const input of inputs) {
     const hit = resolveCityEntry(cities, input);
     if (hit) {
       if (!resolved.some((c) => c.code === hit.code)) resolved.push(hit);

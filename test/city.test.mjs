@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
   flattenCityTree,
   parseCityPayload,
   readCityCache,
   resolveCityEntry,
+  resolveCities,
   writeCityCache,
   CITY_CACHE_TTL_MS,
 } from '../src/core/city.mjs';
@@ -56,4 +57,21 @@ test('城市缓存可读回且过期后失效', () => {
   writeCityCache(env, cities, now);
   assert.equal(readCityCache(env, now + 1000).cities.length, 3);
   assert.equal(readCityCache(env, now + CITY_CACHE_TTL_MS + 1), null);
+});
+
+test('全国搜索无需城市目录，名称和代码指向同一搜索范围，城市前缀不会扩展到全国', async t => {
+  const env = { BOSS_JOB_HOME: mkdtempSync(tmpdir() + '/bj-') };
+  t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
+  const result = await resolveCities(null,env,[' 全国 ',{code:100010000},'全国']);
+  assert.deepEqual(result,{resolved:[{name:'全国',code:'100010000',province:''}],unknown:[]});
+  assert.equal(resolveCityEntry([],{name:'全'}),null);
+});
+
+test('缓存只有具体城市时也能同时解析全国和指定城市，保留未知项及原顺序', async t => {
+  const env = { BOSS_JOB_HOME: mkdtempSync(tmpdir() + '/bj-') };
+  t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
+  writeCityCache(env,parseCityPayload(tree));
+  const {resolved,unknown} = await resolveCities(null,env,['杭州市','全国','杭州','北京','不存在']);
+  assert.deepEqual(resolved.map(c=>c.code),['101210100','100010000','101010100']);
+  assert.deepEqual(unknown,['不存在']);
 });

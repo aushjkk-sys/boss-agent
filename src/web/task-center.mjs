@@ -5,7 +5,7 @@ import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
 import { planSelectedJobs, executeApply } from '../core/apply.mjs';
 import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
 import { PAUSE_REASON } from '../core/contact-guard.mjs';
-import { resolveCities } from '../core/city.mjs';
+import { NATIONWIDE, resolveCities } from '../core/city.mjs';
 import { searchTaskPage } from '../core/search.mjs';
 import { getDailyUsage, randomApplyDelayMs } from '../core/safety.mjs';
 import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
@@ -248,9 +248,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const { config } = task;
     const { city, query } = pair(task);
     if (!task.cityCodes) {
-      const names = config.prefs.cities.filter(name => name !== '全国');
+      const names = config.prefs.cities.filter(name => name !== NATIONWIDE.name);
       const { resolved, unknown } = names.length ? await resolve(session.cdp, env, names) : { resolved:[], unknown:[] };
-      const codes = config.prefs.cities.map(name => name === '全国' ? '100010000' :
+      const codes = config.prefs.cities.map(name => name === NATIONWIDE.name ? NATIONWIDE.code :
         resolved.find(c => cityKey(c.name) === cityKey(name))?.code);
       check(!unknown.length && codes.every(Boolean), '无法识别城市');
       task.cityCodes = codes;

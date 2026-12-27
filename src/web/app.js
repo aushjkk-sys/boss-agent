@@ -116,8 +116,8 @@ function addTag(field, value = $(field).value) {
 }
 function cityHints() {
   const typed = $('cities').value.trim();
-  const popular = ['杭州','上海','北京','深圳','广州','成都','南京','苏州','武汉','西安','重庆','长沙'];
-  const cities = [...new Set([...popular, ...state.cities])].filter(c => !state.tags.cities.includes(c) && c.includes(typed)).slice(0,12);
+  const popular = ['全国','杭州','上海','北京','深圳','广州','成都','南京','苏州','武汉','西安','重庆','长沙'];
+  const cities = [...new Set([...popular, ...state.cities])].filter(c => !state.tags.cities.includes(c) && c.includes(typed)).slice(0,popular.length);
   $('cityList').innerHTML = cities.map(c => '<button data-city="' + esc(c) + '">' + esc(c) + '</button>').join('');
   $('cityList').hidden = !cities.length;
 }

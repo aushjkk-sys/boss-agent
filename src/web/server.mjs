@@ -72,6 +72,7 @@ function browserError(error) {
   if (/超时|timed? ?out/i.test(msg)) return '等待专用浏览器响应超时，请检查窗口是否打开、网络是否正常';
   if (/ECONNREFUSED|ECONNRESET|socket closed|fetch failed/i.test(msg)) return '专用浏览器连接中断，请检查窗口和网络连接';
   if (/登录|cookie/i.test(msg)) return '请打开 BOSS 登录窗口，完成扫码后刷新连接状态';
+  if (/当日沟通人数上限|今日沟通人数已达上限/.test(msg)) return 'BOSS 提示今日沟通已达上限，已停止本次操作，请明天再试';
   if (/验证|风控|限制/.test(msg)) return '请在专用浏览器中检查 BOSS 的安全提示';
   if (/无法识别城市/.test(msg)) return '无法识别城市，请检查城市名';
   if (/未找到 Chrome/.test(msg)) return '请先安装 Chrome 或 Edge';

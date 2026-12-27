@@ -146,14 +146,34 @@ async function waitForCards(cdp, timeoutMs = 12000) {
   return 0;
 }
 
-/** Guest pages render the 登录/注册 header and mask salaries; treat them as logged out. */
-async function pageShowsGuestHeader(cdp) {
-  try {
-    const v = await evalJs(cdp, "!!document.querySelector('.header-login-btn')", { timeoutMs: 5000 });
-    return v === true;
-  } catch {
-    return false;
+function requireSafeSearch(risk) {
+  if (risk.type === 'login_required') throw new LoginRequiredError(risk.reason);
+  if (risk.risk) throw new Error(risk.reason);
+}
+
+async function inspectSearchPage(cdp, evaluate = evalJs) {
+  const state = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 5000 });
+  requireSafeSearch(detectRiskState(state || {}));
+  if (!state?.href || new URL(state.href).origin !== 'https://www.zhipin.com' ||
+      new URL(state.href).pathname !== '/web/geek/jobs') throw new Error('搜索页发生跳转');
+  if (await evaluate(cdp, "!!document.querySelector('.header-login-btn')", { timeoutMs: 5000 })) {
+    throw new LoginRequiredError('登录已失效');
   }
+}
+
+// Keep platform notices outside the transport-error fallback. A warning
+// applies even if the response also contains a usable list of jobs.
+function checkSearchResponse(data, context, fallback = false) {
+  const risk = detectRiskState({ body:data?.message });
+  const verification = String(data?.code) === '37';
+  const unsafe = risk.risk || verification;
+  const valid = data?.code === 0 && Array.isArray(data.list);
+  const result = unsafe ? 'stop' : valid && (!fallback || data.list.length) ? 'api' : fallback ? 'dom' : 'stop';
+  record('search.response',unsafe || !valid ? 'warn' : 'ok',{...context,code:data?.code,reason:data?.message,
+    count:data?.list?.length,result});
+  requireSafeSearch(risk);
+  if (verification) throw new Error('BOSS 安全验证，已停止搜索');
+  return result;
 }
 
 // An unattended search needs an unambiguous page boundary and recruiter IDs.
@@ -164,25 +184,10 @@ export async function searchTaskPage({ cdp, query, city, page, env, evaluate = e
   const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
   if (nav?.errorText) throw new Error('搜索页加载失败');
   await ready(cdp);
-  async function inspect() {
-    const state = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 5000 });
-    const risk = detectRiskState(state);
-    if (risk.risk) throw new Error(risk.reason);
-    if (!state?.href || new URL(state.href).origin !== 'https://www.zhipin.com' ||
-        new URL(state.href).pathname !== '/web/geek/jobs') throw new Error('搜索页发生跳转');
-    if (await evaluate(cdp, "!!document.querySelector('.header-login-btn')", { timeoutMs: 5000 })) {
-      throw new LoginRequiredError('登录已失效');
-    }
-  }
-  await inspect();
+  await inspectSearchPage(cdp, evaluate);
   const data = await evaluate(cdp, apiExpr(buildApiUrl({ query, city, page })), { timeoutMs: 20000 });
-  const risk = detectRiskState({ body: data?.message });
-  record('search.response',risk.risk || data?.code !== 0 ? 'warn' : 'ok',{code:data?.code,reason:data?.message,
-    page,query,count:data?.list?.length,result:risk.risk || data?.code !== 0 ? 'stop' : 'api'});
-  if (risk.risk) throw new Error(risk.reason);
-  if (data?.code === 37) throw new Error('BOSS 安全验证');
-  if (data?.code !== 0 || !Array.isArray(data.list)) throw new Error('搜索结果无法确认');
-  await inspect();
+  if (checkSearchResponse(data,{page,query,city}) !== 'api') throw new Error('搜索结果无法确认');
+  await inspectSearchPage(cdp, evaluate);
   const jobs = data.list.map(mapApiJob).filter(Boolean);
   if (data.list.length && !jobs.length) throw new Error('搜索岗位信息异常');
   const more = data.hasMore;
@@ -197,36 +202,32 @@ export async function searchJobs({ cdp, query, city, pages = 1, delay = sleepRan
   const warnings = [];
   for (let page = 1; page <= pages; page++) {
     const url = buildSearchUrl({ query, city, page });
-    await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
+    const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
+    if (nav?.errorText) throw new Error('搜索页加载失败');
     const n = await waitForCards(cdp);
     if (n === 0) warnings.push(`第 ${page} 页没有等到职位卡片（可能无结果或页面结构变了）`);
-    if (n > 0 && (await pageShowsGuestHeader(cdp))) {
-      throw new LoginRequiredError('Boss 直聘登录态已失效（页面显示“登录/注册”，薪资被打码），请运行 dsh-boss-job login 重新登录');
-    }
+    await inspectSearchPage(cdp);
 
-    let usedApi = false;
+    let data;
     try {
-      const data = await evalJs(cdp, apiExpr(buildApiUrl({ query, city, page })), { timeoutMs: 20000 });
-      record('search.response',data?.code === 0 ? 'ok' : 'warn',{code:data?.code,reason:data?.message,
-        page,query,city,count:data?.list?.length,result:data?.code === 0 && data?.list?.length ? 'api' : 'dom'});
-      if (data && data.code === 0 && Array.isArray(data.list) && data.list.length > 0) {
-        for (const raw of data.list) {
-          const job = mapApiJob(raw);
-          if (job) jobs.push(job);
-        }
-        usedApi = true;
-      } else if (data && data.code === 37) {
-        warnings.push(`第 ${page} 页接口触发风控（code 37），改用 DOM 解析`);
-      } else if (data && data.code !== 0) {
-        warnings.push(`第 ${page} 页接口返回 code=${data.code} ${data.message || ''}，改用 DOM 解析`);
-      }
+      data = await evalJs(cdp, apiExpr(buildApiUrl({ query, city, page })), { timeoutMs: 20000 });
     } catch (err) {
+      requireSafeSearch(detectRiskState({ body:err.message }));
       failure('search.response',err,{page,query,city,result:'dom',warning:true});
       warnings.push(`第 ${page} 页接口调用失败：${err.message}，改用 DOM 解析`);
     }
 
-    if (!usedApi) {
+    const source = data && checkSearchResponse(data,{page,query,city},true);
+    await inspectSearchPage(cdp);
+    if (source === 'api') {
+      for (const raw of data.list) {
+        const job = mapApiJob(raw);
+        if (job) jobs.push(job);
+      }
+    } else {
+      if (data && data.code !== 0) warnings.push(`第 ${page} 页接口返回 code=${data.code} ${data.message || ''}，改用 DOM 解析`);
       const raw = await evalJs(cdp, CARD_EXPR, { timeoutMs: 15000 });
+      await inspectSearchPage(cdp);
       const parsed = parseCards(raw);
       jobs.push(...parsed.jobs);
       warnings.push(...parsed.warnings);

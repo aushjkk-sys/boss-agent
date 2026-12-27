@@ -5,6 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diagnosticScope, failure, identify, identifyJob, readDiagnostics, record } from '../src/core/diagnostics.mjs';
 import { dateKey } from '../src/core/safety.mjs';
+import { deliverySummary } from '../src/web/diagnostics.js';
+
+test('排查页面展示文字进度、图片未启动，旧版只有选图标识时不猜图片结果',()=>{
+  const row={stage:'apply.failed',status:'pending',error:'首聊未确认',hasImage:true};
+  assert.doesNotMatch(deliverySummary(row,[row]),/图片/);
+  const stopped={stage:'greeting.stopped',greetingAttempted:false,confirmed:0,total:2};
+  const image={stage:'image.notStarted'};
+  assert.match(deliverySummary(row,[row,image,stopped]),/尚未尝试发送。未启动图片发送。请检查 BOSS 原会话/);
+  assert.match(deliverySummary(row,[row,image,{...stopped,greetingAttempted:true,confirmed:1}]),/1\/2 条。未启动图片发送/);
+});
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(),'boss-log-'));

@@ -5,7 +5,7 @@ import { CHAT_URL, INBOX_API_EXPR, conversation } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
-import { inspectReplyHistory, inspectSavedImage } from './reply-history.mjs';
+import { inspectConversationHistory, inspectSavedImage } from './reply-history.mjs';
 import { stageResumeFile } from './resume-image.mjs';
 import { failure, record } from './diagnostics.mjs';
 
@@ -21,7 +21,7 @@ export function sameThread(a, b) {
     a.bossName === b.bossName && a.company === b.company && a.bossTitle === b.bossTitle;
 }
 
-export function expectLatest(items, expected, { neverRepliedOnly = false } = {}) {
+export function expectLatest(items, expected, { neverRepliedOnly = false, initiator = 'any' } = {}) {
   const hits = items.filter(it => it.bossId === expected.bossId || it.jobId === expected.jobId);
   const item = hits[0];
   if (hits.length !== 1 || !sameThread(item, expected) || item.reason || item.mid !== expected.mid ||
@@ -30,6 +30,9 @@ export function expectLatest(items, expected, { neverRepliedOnly = false } = {})
   }
   if (neverRepliedOnly && (item.direction !== 'outgoing' || item.replyHistory !== 'never')) {
     skip('HR 曾回复或无法核实完整聊天记录，已跳过');
+  }
+  if (initiator !== 'any' && item.initiator !== initiator) {
+    skip('会话发起人不符合筛选条件或无法核实，已跳过');
   }
   return item;
 }
@@ -42,7 +45,7 @@ async function checkPage(cdp) {
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
 }
 
-async function readList(cdp, historyFor = false, imageReceipt = null) {
+async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null } = {}) {
   await checkPage(cdp);
   const result = await evalJs(cdp, INBOX_API_EXPR, { timeoutMs: 10000 });
   if (result?.code !== 0) record('inbox.response','warn',{code:result?.code,reason:result?.error});
@@ -61,14 +64,21 @@ async function readList(cdp, historyFor = false, imageReceipt = null) {
       if (saved === 'blocked') stop('无法读取 BOSS 图片消息历史，已停止核对');
       item.imageSaved = saved === 'saved';
     }
+    const checkInitiator = initiatorFor === true || initiatorFor === item.bossId;
+    const checkReplies = (historyFor === true || historyFor === item.bossId) && item.direction === 'outgoing' && !item.reason;
     if (item.direction === 'incoming') item.replyHistory = 'replied';
-    else if ((historyFor === true || historyFor === item.bossId) && item.direction === 'outgoing' && !item.reason) {
-      const { bossId, jobId, uid, mid, time } = item;
-      const target = { bossId, jobId, uid, mid, time, self:raw.lastMessageInfo.fromId,
+    if (checkInitiator) item.initiator = 'unknown';
+    if (checkReplies || (checkInitiator && item.direction !== 'unknown' && raw.encryptBossId &&
+        raw.encryptJobId && !raw.filtered && !raw.isFiltered && raw.itemType === 0 && raw.chatStatus === 0)) {
+      const { bossId, jobId, uid, mid, time, direction } = item;
+      const target = { bossId, jobId, uid, mid, time, direction, checkInitiator,
+        self:direction === 'incoming' ? raw.lastMessageInfo.toId : raw.lastMessageInfo.fromId,
         source:raw.friendSource, securityId:raw.securityId };
-      const query = '(' + inspectReplyHistory.toString() + ')(' + JSON.stringify(target) + ')';
-      item.replyHistory = await evalJs(cdp, query, { timeoutMs:10000 });
-      if (item.replyHistory === 'blocked') stop('BOSS 暂时无法读取聊天历史，已停止核对，请检查登录状态或页面提示');
+      const query = '(' + inspectConversationHistory.toString() + ')(' + JSON.stringify(target) + ')';
+      const history = await evalJs(cdp, query, { timeoutMs:10000 });
+      if (history?.replyHistory === 'blocked') stop('BOSS 暂时无法读取聊天历史，已停止核对，请检查登录状态或页面提示');
+      if (direction === 'outgoing') item.replyHistory = history?.replyHistory || 'unknown';
+      if (checkInitiator) item.initiator = history?.initiator || 'unknown';
     }
     items.push(item);
   }
@@ -92,9 +102,9 @@ async function usingProfile(env, task) {
   } finally { cdp.close(); }
 }
 
-export function readFollowupInbox(env, { checkHistory = false } = {}) {
+export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false } = {}) {
   return usingProfile(env, async ({ cdp, identity, verify }) => {
-    const items = await readList(cdp, checkHistory === true);
+    const items = await readList(cdp, { historyFor:checkHistory === true, initiatorFor:checkInitiator === true });
     await verify();
     return { identity, items };
   });
@@ -401,11 +411,17 @@ async function verifyChat(tab, expected, parts) {
 
 // The caller owns the counts and permanent attempt marker. Reservation happens
 // immediately before the only operation capable of clicking Send.
-export function deliverFollowup({ env, identity, expected, parts, text, image, reserve, verifyImage, neverRepliedOnly = false }) {
+export function deliverFollowup({ env, identity, expected, parts, text, image, reserve, verifyImage,
+  neverRepliedOnly = false, initiator = 'any' }) {
   return usingProfile(env, async ({ cdp, port, identity: current, verify }) => {
     if (identity !== current) stop('登录账号已变化，请重新同步会话');
     expectLatest(await readList(cdp), expected);
     const tab = new CDP();
+    const verifyHistory = async () => {
+      const items = await readList(tab, { historyFor:neverRepliedOnly && expected.bossId,
+        initiatorFor:initiator !== 'any' && expected.bossId });
+      expectLatest(items, expected, { neverRepliedOnly, initiator });
+    };
     let targetId, clearDraft, picker, stagedFile, stopObserving;
     try {
       // Keep the native picker and the page's upload callbacks in an active tab.
@@ -441,7 +457,7 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         }
         if (!enabled) skip('会话变化或按钮不可用，未点击发送');
       }
-      expectLatest(await readList(tab, neverRepliedOnly && expected.bossId), expected, { neverRepliedOnly });
+      await verifyHistory();
       await verify();
       if (image && !(await chatConnected(tab))) stop('BOSS 聊天连接中断，未发送图片');
       if (image) {
@@ -470,7 +486,7 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if (image && receipt?.status === 'rejected') stop('选图时聊天状态已变化，已拦截上传，请检查原会话');
         if (image && receipt?.status === 'error') stop('BOSS 显示图片发送异常，请检查原会话，禁止补发');
         if (image && receipt?.status === 'blocked' && !confirmedDialog) {
-          expectLatest(await readList(tab, neverRepliedOnly && expected.bossId), expected, {neverRepliedOnly});
+          await verifyHistory();
           await verify();
           verifyImage();
           const state = await run('image-confirm',{id:image.id});
@@ -480,7 +496,7 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if (receipt?.status !== 'confirmed') continue;
         if (image && ++historyReads > 3) break;
         const proof = image ? {bossId:expected.bossId,mid:receipt.mid} : null;
-        const matches = (await readList(tab,false,proof)).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
+        const matches = (await readList(tab,{imageReceipt:proof})).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
         const last = matches[0];
         if (image) record('image.inbox','info',{count:matches.length,mid:last?.mid,history:last?.imageSaved,
           direction:last?.direction,result:last?.mid === receipt.mid ? 'matched' : 'mismatch'});

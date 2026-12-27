@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectReplyHistory, inspectSavedImage } from '../src/core/reply-history.mjs';
+import { inspectConversationHistory, inspectReplyHistory, inspectSavedImage } from '../src/core/reply-history.mjs';
 import { expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
 
 const target = { bossId:'recruiter', jobId:'position', uid:100, self:7, mid:'30', time:4000, source:0, securityId:'test' };
@@ -32,14 +32,67 @@ test('图片回执必须在服务器记录中匹配本人、接收人、消息�
   assert.equal(await inspectSavedImage(target,async()=>({ok:false})),'blocked');
 });
 
-function read({ details = boss, pages = [page], calls = [] } = {}) {
-  return inspectReplyHistory(target, async (url, options) => {
+function read({ details = boss, pages = [page], calls = [], opener = false, latest = target } = {}) {
+  const inspect = opener ? inspectConversationHistory : inspectReplyHistory;
+  return inspect({ ...latest, checkInitiator:opener }, async (url, options) => {
     const { pathname, searchParams } = new URL(url);
     calls.push({ pathname, query:Object.fromEntries(searchParams), credentials:options.credentials });
     const zpData = pathname.endsWith('/getBossData') ? { data:details } : pages[Number(searchParams.get('page')) - 1];
     return { ok:true, json:async () => ({ code:0, zpData }) };
   });
 }
+
+test('发起人按全历史最早消息判定，忽略职位卡和 PK 提示，不看最后发言人', async () => {
+  const both = { ...boss, bothTalked:true };
+  const recent = { messages:[own,{...own,mid:27,time:3800}], minMsgId:27, hasMore:true };
+  const calls = [];
+  assert.deepEqual(await read({ opener:true }), { replyHistory:'never', initiator:'me' });
+  assert.deepEqual(await read({ opener:true, details:both, calls,
+    pages:[recent,{messages:[pk,hr,job],hasMore:false}] }), {replyHistory:'replied',initiator:'hr'});
+  assert.equal(calls.length,3);
+  assert.equal(calls[2].query.maxMsgId,'27');
+  const first = { ...own, mid:10, time:2000 };
+  const incoming = { ...target, direction:'incoming', mid:String(hr.mid), time:hr.time };
+  assert.deepEqual(await read({ opener:true, details:both, latest:incoming,
+    pages:[{messages:[hr,first,job],hasMore:false}] }), {replyHistory:'replied',initiator:'me'});
+  assert.deepEqual(await read({ opener:true, latest:incoming,
+    pages:[{messages:[hr,job],hasMore:false}] }), {replyHistory:'replied',initiator:'hr'});
+  assert.deepEqual(await read({ opener:true, details:both,
+    pages:[{messages:[hr,own,first],hasMore:false}] }), {replyHistory:'replied',initiator:'me'});
+});
+
+test('发起人核对遇到历史缺页、身份冲突、重复页、异常卡片或时间冲突均不猜测', async () => {
+  const both = { ...boss, bothTalked:true };
+  for (const options of [
+    { details:both }, { details:{...boss,encryptJobId:'elsewhere'} },
+    { latest:{...target,direction:'incoming'} },
+    { pages:[{...page,hasMore:true},page] },
+    { pages:[{...page,hasMore:true,minMsgId:0}] },
+    { pages:[{...page,hasMore:undefined}] },
+    { pages:[{...page,messages:[own,hr]}] },
+    { pages:[{...page,messages:[own,{...pk,bizType:101}]}] },
+    { pages:[{...page,messages:[own,{...own,mid:25,uncount:1}]}] },
+    { pages:[{...page,messages:[own,{...hr,time:undefined}]}] },
+    { details:both,pages:[{...page,messages:[own,{...hr,time:own.time}]}] },
+    { details:both,pages:[{...page,messages:[own,{...hr,time:own.time+100}]}] },
+    { details:both,pages:[{...page,messages:[own,{...hr,to:{uid:1234}}]}] },
+  ]) assert.equal((await read({ opener:true,...options })).initiator,'unknown');
+  const blocked = await inspectConversationHistory({...target,checkInitiator:true},async()=>({ok:false}));
+  assert.deepEqual(blocked,{replyHistory:'blocked',initiator:'unknown'});
+});
+
+test('最后一条消息没变也逐条复核发起人，可以叠加从未回复筛选', () => {
+  for (const initiator of ['me','hr']) {
+    const expected = { ...target, direction:'outgoing', replyHistory:'replied', initiator };
+    assert.equal(expectLatest([expected],expected,{initiator}),expected);
+    assert.throws(() => expectLatest([expected],expected,{initiator,neverRepliedOnly:true}),FollowupSkip);
+    for (const changed of [initiator === 'me' ? 'hr' : 'me','unknown',undefined]) {
+      const latest = {...expected,initiator:changed};
+      assert.throws(() => expectLatest([latest],expected,{initiator}),/发起人/);
+      assert.equal(expectLatest([latest],expected,{initiator:'any'}),latest);
+    }
+  }
+});
 
 test('仅有我的消息和两类平台卡片时判定从未回复，已双聊的会话直接排除', async () => {
   const calls = [];

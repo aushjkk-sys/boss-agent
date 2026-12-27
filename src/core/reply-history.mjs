@@ -23,12 +23,16 @@ export async function inspectSavedImage(target, request = fetch) {
   } catch { return 'blocked'; }
 }
 
-// Runs inside the signed-in BOSS page. No conversation is opened or marked
-// read. Only a classification crosses back to Node, never the history bodies.
-export async function inspectReplyHistory(target, request = fetch) {
-  const { bossId, jobId, uid, self, mid, time, source, securityId } = target;
-  if (!bossId || !jobId || !securityId || !Number.isInteger(source) ||
-      !Number.isSafeInteger(self) || self === uid) return 'unknown';
+// Serialized into the signed-in page. Only classifications leave the page.
+// A reply check can finish early. Identifying the opener requires every page.
+export async function inspectConversationHistory(target, request = fetch) {
+  const { bossId, jobId, uid, self, mid, time, source, securityId, checkInitiator = false,
+    direction = 'outgoing' } = target;
+  const positive = n => Number.isSafeInteger(n) && n > 0;
+  const result = (replyHistory, initiator = 'unknown') => ({ replyHistory, initiator });
+  if (!bossId || !jobId || !securityId || !Number.isInteger(source) || !positive(uid) ||
+      !positive(self) || self === uid || !mid || !positive(time) ||
+      !['incoming','outgoing'].includes(direction)) return result('unknown');
   const signal = AbortSignal.timeout(8000);
   const get = async (method, params) => {
     const query = new URLSearchParams({ bossId, ...params, securityId });
@@ -41,37 +45,55 @@ export async function inspectReplyHistory(target, request = fetch) {
   };
   try {
     const details = await get('getBossData', { bossSource:source });
-    if (!details) return 'blocked';
+    if (!details) return result('blocked');
     const boss = details.data;
-    if (boss?.bossId !== uid || boss.encryptBossId !== bossId || boss.encryptJobId !== jobId) return 'unknown';
-    if (boss.bothTalked === true) return 'replied';
-    if (boss.bothTalked !== false) return 'unknown';
+    if (boss?.bossId !== uid || boss.encryptBossId !== bossId || boss.encryptJobId !== jobId ||
+        typeof boss.bothTalked !== 'boolean') return result('unknown');
+    if (!checkInitiator && boss.bothTalked) return result('replied');
 
-    let cursor = 0;
+    let cursor = 0, firstTime = Infinity, first = 'unknown';
+    const senders = new Set(), seen = new Set();
+    const incoming = direction === 'incoming';
     for (let page = 1; ; page++) {
       const history = await get('historyMsg', { maxMsgId:cursor, c:20, page, src:source });
-      if (!history) return 'blocked';
+      if (!history) return result('blocked');
       const { messages, hasMore, minMsgId } = history;
-      if (!Array.isArray(messages) || !messages.length || typeof hasMore !== 'boolean') return 'unknown';
+      if (!Array.isArray(messages) || !messages.length || typeof hasMore !== 'boolean') return result('unknown');
       if (page === 1 && !messages.some(m => String(m?.mid) === mid && m.time === time &&
-          m.from?.uid === self && m.to?.uid === uid)) return 'unknown';
+          m.from?.uid === (incoming ? uid : self) && m.to?.uid === (incoming ? self : uid))) return result('unknown');
       for (const m of messages) {
-        if (!Number.isSafeInteger(m?.mid) || m.mid <= 0) return 'unknown';
-        if (m.from?.uid === self && m.to?.uid === uid) continue;
-        if (m.from?.uid !== uid || m.to?.uid !== self) return 'unknown';
+        if (!positive(m?.mid) || seen.has(m.mid) || (cursor && m.mid >= cursor)) return result('unknown');
+        seen.add(m.mid);
+        const mine = m.from?.uid === self && m.to?.uid === uid;
+        if (!mine && (m.from?.uid !== uid || m.to?.uid !== self)) return result('unknown');
         // BOSS attributes both the job card and the applicant comparison card
         // to the recruiter's uid. Match their full types, not text alone.
         if (m.uncount === 1 && m.type === 3 && m.bizType === 21050003 && m.body?.type === 8 && m.body.jobDesc) continue;
         if (m.uncount === 1 && m.type === 4 && m.bizType === 317 && m.body?.type === 16 &&
             JSON.stringify(m.body.articles || []).includes('你与该职位竞争者PK情况')) continue;
-        return m.uncount === 0 ? 'replied' : 'unknown';
+        if (m.uncount !== 0 || !positive(m.time) || m.time > time) return result('unknown');
+        if (!checkInitiator && !mine) return result('replied');
+        const sender = mine ? 'me' : 'hr';
+        senders.add(sender);
+        if (m.time < firstTime) {
+          firstTime = m.time;
+          first = sender;
+        } else if (m.time === firstTime && first !== sender) first = 'unknown';
       }
-      if (!hasMore) return 'never';
-      if (!Number.isSafeInteger(minMsgId) || minMsgId <= 0 || (cursor && minMsgId >= cursor) ||
-          minMsgId !== Math.min(...messages.map(m => m.mid))) return 'unknown';
+      if (!hasMore) {
+        if (!senders.size || (boss.bothTalked && senders.size < 2)) return result('unknown');
+        const replies = senders.has('hr') ? 'replied' : 'never';
+        if (senders.size === 2 && !boss.bothTalked) return result(replies);
+        return result(replies, first);
+      }
+      if (!positive(minMsgId) || minMsgId !== Math.min(...messages.map(m => m.mid))) return result('unknown');
       cursor = minMsgId;
     }
   } catch (err) {
-    return err?.name === 'TimeoutError' ? 'unknown' : 'blocked';
+    return result(err?.name === 'TimeoutError' ? 'unknown' : 'blocked');
   }
+}
+
+export async function inspectReplyHistory(target, request = fetch) {
+  return (await inspectConversationHistory(target, request)).replyHistory;
 }

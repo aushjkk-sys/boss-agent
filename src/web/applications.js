@@ -37,7 +37,9 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       '<button id="applySettings">' + icon('message',16) + esc(modes[mode]) + ' · 修改</button></div>' +
       (mode === 'platform' ? '<p>点击「立即沟通」后，招呼语由 BOSS 的自动招呼设置决定。</p>' :
         '<p>请先关闭 BOSS 的自动招呼。发送前会核对开关和会话，避免重复发送。</p>') +
-      (remote ? '<div class="notice warn">本次仅展示备用模板。确认后会将简历和 JD 片段发给 DeepSeek 生成实际文案，可能产生费用。生成失败时使用备用模板。</div>' : '') +
+      (remote ? '<div class="notice warn">' + (plan.modelLabel ?
+        '本次仅展示备用模板。确认后会将简历和 JD 片段发给 ' + esc(plan.modelLabel) + ' 生成实际文案，可能产生费用。生成失败时使用备用模板。' :
+        '当前没有可用模型，本次将使用备用模板。如需 AI 生成，请先到「AI 配置」设置模型。') + '</div>' : '') +
       (skipped.length ? '<details class="apply-skips"' + (rows ? '' : ' open') + '><summary>跳过或暂缓 ' + skipped.length +
         ' 个岗位</summary>' + skipped.map(item => '<div><span>' + esc([item.title,item.company].filter(Boolean).join(' · ')) +
         '</span><span>' + esc(item.reason) + '</span></div>').join('') + '</details>' : '') +

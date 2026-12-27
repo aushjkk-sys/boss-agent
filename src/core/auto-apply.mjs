@@ -10,7 +10,8 @@ import { planMatching, broadDecision, filterPrefs, matchingPolicy } from './matc
 import { loadCandidateProfile } from './resume.mjs';
 import { dateKey, getDailyUsage, randomApplyDelayMs, recordGreetUsage } from './safety.mjs';
 import { alreadyAttempted, loadTracker, markJobStatus, reserveContact } from './tracker.mjs';
-import { loadGreetingSettings, prepareGreeting } from './greetings.mjs';
+import { loadGreetingSettings, prepareGreeting, usesModelApi } from './greetings.mjs';
+import { aiStatus } from './ai-config.mjs';
 
 const fail = message => { throw new Error(message); };
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -54,7 +55,8 @@ function inputs(env) {
   for (const v of [prefs.salary?.floor, prefs.salary?.ceiling, prefs.experienceMonths, prefs.activeDays]) {
     if (v != null && (!Number.isFinite(v) || v < 0)) fail('薪资、经验或活跃度偏好无效');
   }
-  return { prefs, profile, settings: loadGreetingSettings(env) };
+  const settings = loadGreetingSettings(env);
+  return { prefs, profile, settings, apiVersion:usesModelApi(settings) && aiStatus(env).version };
 }
 
 // Only the local MCP process owns the authorization. No reusable flag is written
@@ -104,7 +106,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
 
   function verifyScope() {
     if (now() >= run.expires || dateKey(now()) !== run.day) fail('本次授权已到期');
-    if (JSON.stringify(inputs(env)) !== run.context) fail('简历、问答、偏好或招呼语设置已改变');
+    if (JSON.stringify(inputs(env)) !== run.context) fail('简历、问答、偏好、AI 配置或招呼语设置已改变');
     const quota = getDailyUsage(env, now(), { warn: fail });
     if (!run.matching && (!Number.isFinite(quota.minScore) || quota.minScore > run.minScore)) fail('本地最低分已变化或无效');
     const job = run.jobs[run.index];
@@ -187,7 +189,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
             env, identity: run.identity, settings: run.settings, draft: decision.greeting, generate,
             verifySettings: () => {
               if (now() >= run.expires || dateKey(now()) !== run.day) fail('本次授权已到期');
-              if (JSON.stringify(inputs(env)) !== run.context) fail('招呼语或简历设置已变化，已停止');
+              if (JSON.stringify(inputs(env)) !== run.context) fail('简历、AI 配置或招呼语设置已变化，已停止');
             },
             reserve: () => {
               verifyScope();

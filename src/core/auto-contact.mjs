@@ -1,6 +1,6 @@
 import { defaultInspectDetail, buildDetailUrl, sameJob, DETAIL_READY_EXPR } from './contact-page.mjs';
 import { checkGreetingInbox, requireManualGreeting, sendInitialGreeting, inboxReceipt } from './greeting-guard.mjs';
-import { cleanDraft, prepareGreeting, validateSequence } from './greetings.mjs';
+import { cleanDraft, prepareGreeting, usesModelApi, validateSequence } from './greetings.mjs';
 import { contactRecruiterKey, markJobStatus, reserveGreetingPart } from './tracker.mjs';
 import { loginCookieValue, readCookies } from './auth.mjs';
 import { readRuntime } from './runtime.mjs';
@@ -67,7 +67,7 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
     greeting = await prepareGreeting(settings, detail, { draft, env: options.env, generate, allowRemote: true });
     return greeting.text;
   };
-  const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
+  const remote = usesModelApi(settings);
   const message = remote ? { resolveGreeting: resolve } : { greeting: await resolve() };
   if (greeting?.source === 'sequence') {
     message.sequence = { messages: greeting.messages, intervalSeconds: greeting.intervalSeconds };

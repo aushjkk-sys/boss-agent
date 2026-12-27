@@ -5,7 +5,7 @@ import { activityPicker, activityLabel } from './activity.js';
 import { chosenImage, imageReview } from './resume-image.js';
 
 const $ = id => document.getElementById(id);
-const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成 · DeepSeek' };
+const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成' };
 const sources = { manual:'手动填写', local:'程序提取', ai:'AI 提取模式' };
 const termSources = { original:'原词', ai:'AI 建议', shortened:'AI 建议简化', manual:'手动添加', saved:'已保存' };
 const titles = { running:'运行中', paused:'已暂停', pausing:'暂停中', stopping:'停止中', stopped:'已停止', done:'已完成' };
@@ -88,7 +88,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     alertUser();
     summary();
     try {
-      const result = await call('extract',{ source:'ai', keywords, confirmRemote:true });
+      const result = await call('extract',{ source:'ai', keywords, confirmRemote:true, apiVersion:data.defaults.apiVersion });
       if (revision !== stamp || !viewing || !editing) return;
       rememberDirections(keywords,result);
       applySuggestions({directions:extracted.draft.directions,jobTypes:extracted.jobTypes});
@@ -160,6 +160,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskDirectionInput').focus();
   }
   function keywordState(config,available) {
+    $('taskModelInfo').textContent = available ? data.defaults.modelLabel : '尚未配置模型，仍可使用本地规则。';
     const preset = aiPreset(config);
     const pending = needsExtraction(), ai = source() === 'ai';
     for (const button of $('taskPresets').querySelectorAll('[data-preset]')) {
@@ -178,7 +179,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskDirections').placeholder = source()==='manual' ? '留空使用搜索关键词' : '例如外卖员，配送骑手';
     $('taskExtract').hidden = !pending;
     $('taskExtract').disabled = !available || !terms().length || extracting;
-    $('taskExtract').textContent = extracting ? '正在提取…' : '用 DeepSeek 提取一次';
+    $('taskExtract').textContent = extracting ? '正在提取…' : '用 AI 提取一次';
     let hint = ai ? pending ? '默认保留原词，AI 补充简短别称。仅发送搜索词，可能产生费用。不会发送简历或 JD。' :
       (extracted.draft.reused ? '已载入上次保存的筛选词。' : '默认保留原词，可删除任意词。') + '增删筛选词不会再次调用 AI。' :
       source() === 'manual' ? '不提取。岗位方向留空时，按完整搜索关键词匹配。' :
@@ -245,7 +246,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   }
   function fromPreferences() {
     const { mode, provider, modelAvailable } = data.defaults;
-    fill({ prefs:prefs(), mode:mode === 'ai' && (provider !== 'deepseek' || !modelAvailable) ? 'platform' : mode });
+    fill({ prefs:prefs(), mode:mode === 'ai' && (provider !== 'api' || !modelAvailable) ? 'platform' : mode });
   }
   function scope(config, withPicture = !!config.imageId) {
     const p = config.prefs;
@@ -289,16 +290,18 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     keywordState(config,defaults.modelAvailable);
     $('taskAi').disabled = !defaults.modelAvailable && !config.ai;
     $('taskAiHint').textContent = !defaults.modelAvailable ?
-      '默认用本地规则筛选。启用 AI 需在服务端配置 DEEPSEEK_API_KEY。' :
-      config.ai ? '将岗位方向与 JD 片段发送给 DeepSeek，仅判断方向和招聘类型。' : '默认使用本地规则。开启后仅判断方向和招聘类型，不按学历或年限打分。';
+      '默认用本地规则筛选。启用 AI 请先打开「AI 配置」设置模型。' :
+      config.ai ? '将岗位方向与 JD 片段发送给所选模型，仅判断方向和招聘类型。' : '默认使用本地规则。开启后仅判断方向和招聘类型，不按学历或年限打分。';
     const options = $('taskMode').options;
     options[2].disabled = !defaults.hasSequence;
     options[2].textContent = defaults.hasSequence ? '组合发送' : '组合发送 · 先保存组合模板';
     options[3].disabled = !defaults.modelAvailable;
     const following = data.followup?.state === 'running';
+    const missingModel = !defaults.modelAvailable && (config.ai || config.mode === 'ai');
     $('taskPreview').disabled = following || !!data.activeId || !!defaults.settingsError || busy || extracting ||
-      needsExtraction() || hasPendingTerm() || !config.prefs.directions.length;
-    $('taskPreview').title = following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' : needsExtraction() ? '请先提取 AI 关键词' :
+      missingModel || needsExtraction() || hasPendingTerm() || !config.prefs.directions.length;
+    $('taskPreview').title = following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' :
+      missingModel ? '请先在「AI 配置」中设置模型' : needsExtraction() ? '请先提取 AI 关键词' :
       hasPendingTerm() ? '请先添加或清空输入中的筛选词' : '';
   }
   function monitor(task) {
@@ -408,13 +411,13 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     click('taskCancel',closeDialog);
     click('taskConfirm',() => operation(action));
   }
-  function review(config,image) {
+  function review(config,image,modelLabel = data.defaults.modelLabel) {
     const remote = config.ai || config.mode === 'ai';
     const uses = [config.ai && '逐岗判断会发送岗位方向、标题、经验和 JD 片段。',
       config.mode === 'ai' && '生成招呼语会发送简历、岗位标题和 JD 片段，生成失败时使用备用模板。'].filter(Boolean);
     return '<h3>' + esc(config.name) + '</h3>' + scope(config) +
       (config.mode !== 'platform' ? '<div class="notice">请先关闭 BOSS 自动招呼。发送前会再次核对开关。</div>' : '') +
-      (remote ? '<div class="notice warn">投递时将调用 DeepSeek，可能产生费用。' + uses.join('') + '</div>' :
+      (remote ? '<div class="notice warn">投递时将调用 ' + esc(modelLabel) + '，可能产生费用。' + uses.join('') + '</div>' :
         '<div class="notice">投递过程中不会调用 AI。' + (config.keywordSource === 'ai' ? '按上方确认的方向和类型在本地筛选。' : '') + '</div>') +
       imageReview(image,'每位新联系且确认招呼的招聘者将收到一张图片，请核对隐私信息。') +
       '<div class="notice warn"><strong>将逐岗联系真实招聘者' + (image ? '并尝试发送图片。' : '，不发图片。') +
@@ -436,7 +439,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       const copy = preview.templates.length ? '<h3>' + (preview.mode === 'sequence' ?
         '组合发送 · 每条至少间隔 ' + preview.interval + ' 秒' : preview.mode === 'ai' ? '备用模板' : '模板库 · 每岗随机选一条') +
         '</h3><ol class="tc-templates">' + preview.templates.map(s=>'<li>' + esc(s) + '</li>').join('') + '</ol>' : '';
-      confirmDialog('确认海投范围',review(preview.config,image) + copy,'确认启动海投',
+      confirmDialog('确认海投范围',review(preview.config,image,preview.modelLabel) + copy,'确认启动海投',
         () => call('start',{token:preview.token,confirm:true,imageId:image?.id}));
     } finally {
       busy = false;

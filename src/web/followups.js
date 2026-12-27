@@ -148,9 +148,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     const { mode, templates } = settings;
     const ai = mode === 'ai';
     $('followModes').hidden = onlyImage();
+    $('followAiLink').hidden = !ai || onlyImage();
     $('followCopy').hidden = ai || onlyImage();
     $('followModeHint').textContent = onlyImage() ? '每人只发一张图片，不生成文字，也不调用 AI。' :
-      followupNotice(mode,config.aiAvailable) + ($('followImage').value ? ' 最后一条文字确认后，再按间隔发一张图片。' : '');
+      followupNotice(mode,config.aiAvailable,config.modelLabel) + ($('followImage').value ? ' 最后一条文字确认后，再按间隔发一张图片。' : '');
     $('followAdd').hidden = ai || mode === 'fixed' || templates.length >= 3;
     $('followTemplates').innerHTML = (mode === 'fixed' ? templates.slice(0,1) : templates).map((s, i) =>
       '<div class="fu-template"><textarea rows="3" maxlength="200" aria-label="跟进文案 ' + (i+1) + '" data-copy="' + i +
@@ -223,7 +224,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     try {
       const image = await chosenImage(api,!!$('followImage').value);
       const imageOnly = onlyImage();
-      const data = await call('preview', { background:true, keys:selected().map(e => e.key), settings, imageId:image?.id, imageOnly,
+      const data = await call('preview', { background:true, apiVersion:config.apiVersion, keys:selected().map(e => e.key), settings, imageId:image?.id, imageOnly,
         neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:!imageOnly && settings.mode === 'ai' });
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
@@ -445,7 +446,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   listen($('followModes'),'change',e => {
     settings.mode = e.target.value;
-    toast(followupNotice(settings.mode,config.aiAvailable));
+    toast(followupNotice(settings.mode,config.aiAvailable,config.modelLabel));
     if (settings.mode === 'ai' || settings.mode === 'fixed') {
       settings.templates = settings.templates.filter((text, i) => text.trim() || (!i && settings.mode === 'fixed'));
       if (!settings.templates.length) settings.templates = [...config.settings.templates];

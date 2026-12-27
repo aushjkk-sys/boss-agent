@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dataDir, replyLogFile } from './paths.mjs';
+import { aiStatus } from './ai-config.mjs';
 import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
@@ -194,10 +195,11 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
   function config() {
     expire();
     const settings = load();
+    const model = aiStatus(env);
     return { settings, version: settingsVersion(settings), quota: counts(env, now()), background:true,
       latestRunId:run?.background ? run.id : null, scanId:scan?.state === 'reading' ? scan.id : null,
       activeRunId: active() || run?.entries.some(e => e.status === 'sending') ? run.id : null,
-      aiAvailable: !!env.DEEPSEEK_API_KEY?.trim(), now: now() };
+      aiAvailable:model.available, modelLabel:model.label, apiVersion:model.version, now: now() };
   }
   function save({ settings, version }) {
     idle();
@@ -264,7 +266,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     if (cancel === true && scan.state === 'reading') scan.cancelled = true;
     return { ...scan };
   }
-  async function preview({ keys, settings: raw, includeReplies = false, generateAI = false, neverRepliedOnly = false,
+  async function preview({ keys, settings: raw, includeReplies = false, generateAI = false, apiVersion, neverRepliedOnly = false,
     background = false,
     imageId:requested, imageOnly = false }) {
     idle();
@@ -285,7 +287,11 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     check(typeof neverRepliedOnly === 'boolean', '跟进筛选无效，请重新同步');
     if (neverRepliedOnly) check(selected.every(e => e.direction === 'outgoing' && e.replyHistory === 'never'),
       '名单包含曾回复或历史未核实的 HR，请重新筛选「从未回复」');
-    if (settings.mode === 'ai') check(generateAI === true && env.DEEPSEEK_API_KEY?.trim(), '请配置 DeepSeek 密钥并主动生成预览');
+    const model = settings.mode === 'ai' ? aiStatus(env) : null;
+    if (model) {
+      check(generateAI === true && model.available, '请先在「AI 配置」设置模型服务，再主动生成预览');
+      check(apiVersion === undefined || apiVersion === model.version, 'AI 设置已变化，请刷新后再预览');
+    }
     working = true;
     try {
       const q = counts(env, now()), previous = previousReplies(env);
@@ -297,6 +303,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         let messages = [];
         if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
         if (!reason) {
+          if (model) check(aiStatus(env).version === model.version, 'AI 设置已变化，请刷新后再预览');
           if (!imageOnly) messages = await draft(item, settings, generate, env);
           reason = duplicate(item, messages, history(env, item), previous);
         }

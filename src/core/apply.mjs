@@ -18,7 +18,8 @@ import { loadPrefs } from './prefs.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
 import { buildDetailUrl } from './contact-page.mjs';
-import { chooseGreeting, loadGreetingSettings, settingsVersion } from './greetings.mjs';
+import { chooseGreeting, loadGreetingSettings, settingsVersion, usesModelApi } from './greetings.mjs';
+import { aiStatus } from './ai-config.mjs';
 export { buildDetailUrl, defaultInspectDetail, sameJob, INSPECT_STARTCHAT_EXPR } from './contact-page.mjs';
 import { getDailyUsage, recordGreetUsage, randomApplyDelayMs } from './safety.mjs';
 
@@ -60,6 +61,7 @@ function planBatch({
   const usage = getDailyUsage(env, now);
   const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
   const settings = taskSettings || loadGreetingSettings(env);
+  const model = usesModelApi(settings) ? aiStatus(env) : null;
   const effectiveMinScore = minScore !== null && minScore !== undefined ? Number(minScore) : usage.minScore;
   const numericScores = (jobs || [])
     .map((j) => evaluation?.[j?.id]?.score)
@@ -121,8 +123,7 @@ function planBatch({
     }
 
     if (preselected) seenRecruiters.add(recruiterKey(job) || tracked?.recruiterKey);
-    const remote = settings.mode === 'ai' && settings.provider === 'deepseek';
-    const draft = chooseGreeting(settings, job, remote ? '' : (greetings?.[id] || ev?.greeting));
+    const draft = chooseGreeting(settings, job, model ? '' : (greetings?.[id] || ev?.greeting));
     candidates.push({
       id,
       title: String(job.title || ''),
@@ -135,7 +136,7 @@ function planBatch({
       ...(policy ? { matchedDirections: ev.matchedDirections, jobTypes: ev.jobTypes || [], reason: ev.reason } : {}),
       greeting: draft.text, greetingSource: draft.source, greetingVersion: settingsVersion(settings),
       ...(draft.messages ? { greetingMessages: draft.messages, intervalSeconds: draft.intervalSeconds } : {}),
-      ...(remote ? { greetingNote: '实投时生成 AI 招呼，预演展示备用模板' } : {}),
+      ...(model ? { apiVersion:model.version, greetingNote:model.available ? '实投时生成 AI 招呼，预演展示备用模板' : '未配置模型，使用备用模板' } : {}),
     });
   }
 
@@ -180,11 +181,13 @@ async function executeApproved({
   const warn = message => { throw new Error(message); };
   const settings = readSettings(env);
   const snapshot = JSON.stringify(settings);
+  const apiVersion = usesModelApi(settings) && aiStatus(env).version;
   const identity = await getIdentity(env, port);
   if (!identity) throw new Error('请先登录 BOSS 直聘');
   const verifySettings = () => {
     verifyScope();
     if (JSON.stringify(readSettings(env)) !== snapshot) throw new Error('招呼语设置已变化，请重新预演');
+    if (apiVersion && aiStatus(env).version !== apiVersion) throw new Error('AI 设置已变化，请重新预演');
   };
   let greetedCount = 0;
   let abortReason = '';
@@ -197,6 +200,7 @@ async function executeApproved({
     const { id, title, company } = item;
     try {
       if (item.greetingVersion && item.greetingVersion !== settingsVersion(settings)) throw new Error('招呼语设置已变化，请重新预演');
+      if (item.apiVersion && item.apiVersion !== apiVersion) throw new Error('AI 设置已变化，请重新预演');
       if (!/^[\w~-]+$/.test(id) || Object.hasOwn(Object.prototype, id) || !job.title) throw new Error('岗位信息无效');
       const tracker = loadTracker(env, { warn });
       const tracked = tracker.jobs[id];

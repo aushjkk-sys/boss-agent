@@ -2,6 +2,7 @@ import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
 import { loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { loadResume } from '../core/resume.mjs';
+import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
 import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
@@ -60,12 +61,13 @@ export function settingsFor(config, env) {
   requireImage(env,config.imageId);
   const base = loadGreetingSettings(env);
   if (config.mode === 'sequence') check(base.sequence, '请先在招呼语设置中保存组合模板');
-  if (config.mode === 'ai' || config.ai) check(env.DEEPSEEK_API_KEY?.trim(), '启用 AI 需要配置 DEEPSEEK_API_KEY');
+  const model = config.mode === 'ai' || config.ai ? aiStatus(env) : null;
+  if (model) check(model.available, model.error || '请先在「AI 配置」设置模型服务');
   const settings = validateGreetingSettings({ ...base, mode:config.mode,
-    provider:config.mode === 'ai' ? 'deepseek' : base.provider });
+    provider:config.mode === 'ai' ? 'api' : base.provider });
   const resume = config.mode === 'ai' ? loadResume(env) : '';
   if (config.mode === 'ai') check(resume.trim(), '请先保存本地简历，再使用 AI 招呼语');
-  return { settings, version:settingsVersion({ config, settings, resume }) };
+  return { settings, version:settingsVersion({ config, settings, resume, apiVersion:model?.version }), modelLabel:model?.label };
 }
 
 export const totalGroups = config => config.prefs.cities.length * config.prefs.keywords.length;

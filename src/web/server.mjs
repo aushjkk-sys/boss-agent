@@ -2,10 +2,12 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
+import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
+import { withApplyLock } from '../core/apply-lock.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
-  validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords } from '../core/greetings.mjs';
+  validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords, usesModelApi } from '../core/greetings.mjs';
 import { check, keywordSuggestions } from './task-rules.mjs';
 import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { readPlatformGreeting } from '../core/greeting-guard.mjs';
@@ -19,6 +21,8 @@ import { diagnosticScope, failure, identify, record, readDiagnostics } from '../
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/ai-config.js', ['ai-config.js', 'text/javascript']],
+  ['/ai-config.css', ['ai-config.css', 'text/css']],
   ['/activity.js', ['activity.js', 'text/javascript']],
   ['/resume-image.js', ['resume-image.js', 'text/javascript']],
   ['/resume-image.css', ['resume-image.css', 'text/css']],
@@ -74,6 +78,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   let busy = false;
   let generating = false;
   let extracting = false;
+  let testing = false;
   const tasks = createTaskCenter({ generate, ...taskOptions, env, port:() => server.address()?.port,
     available:() => !busy && !applications.status().activeRunId && !followups.running() });
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
@@ -97,6 +102,24 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (busy || tasks.active() || applications.status().activeRunId) throw new InputError('专用浏览器正忙，请先结束其他操作');
     }
     switch (route) {
+      case '/api/ai/config': return { ...aiStatus(env), defaults:AI_DEFAULTS };
+      case '/api/ai/test': {
+        check(!testing, '正在测试 AI 连接，请稍候');
+        testing = true;
+        try { return await testAiConfig(data,env); }
+        finally { testing = false; }
+      }
+      case '/api/ai/save':
+      case '/api/ai/reset': {
+        check(!testing && !generating && !extracting && !tasks.active() && !applications.status().activeRunId && !followups.running(),
+          '请先等待当前操作结束或暂停后台任务，再修改 AI 配置');
+        try {
+          return await withApplyLock(env, () => route === '/api/ai/save' ? saveAiConfig(data,env) : resetAiConfig(data,env));
+        } catch (error) {
+          if (error instanceof AiConfigError) throw error;
+          throw new InputError('AI 配置未修改，请检查其他任务和本机数据目录权限');
+        }
+      }
       case '/api/diagnostics': {
         const {trace,runId,limit,errorsOnly} = data;
         for (const id of [trace,runId]) check(id === undefined || (typeof id === 'string' && /^[a-f0-9-]{1,64}$/.test(id)), '诊断编号无效');
@@ -109,14 +132,16 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         check(keywords.length, '请先填写搜索关键词');
         if (data.source === 'local') return keywordSuggestions(programKeywords(keywords));
         check(data.source === 'ai' && data.confirmRemote === true, '请明确选择使用 AI 提取关键词');
-        check(env.DEEPSEEK_API_KEY?.trim(), 'AI 提取需要在本地服务配置 DEEPSEEK_API_KEY');
+        const model = aiStatus(env);
+        check(model.available, model.error || '请先在「AI 配置」设置模型服务');
+        check(data.apiVersion === undefined || data.apiVersion === model.version,'AI 设置已变化，请刷新后再提取');
         check(!extracting, '正在提取关键词，请稍候');
         extracting = true;
         try {
           return keywordSuggestions(await extractKeywords(keywords, env), keywords);
         } catch (err) {
           failure('ai.keywords',err);
-          if (err instanceof InputError || err instanceof GreetingError) throw err;
+          if (err instanceof InputError || err instanceof GreetingError || err instanceof AiConfigError) throw err;
           throw new InputError('AI 提取失败，未改动筛选条件。请重试或切换到程序提取');
         } finally { extracting = false; }
       }
@@ -158,8 +183,9 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       case '/api/greetings': {
         const settings = loadGreetingSettings(env);
+        const model = aiStatus(env);
         return { settings, version: settingsVersion(settings), defaults: GREETING_DEFAULTS,
-          modelAvailable: !!env.DEEPSEEK_API_KEY?.trim(), examples: workspace.greetingExamples() };
+          modelAvailable:model.available, modelLabel:model.label, apiVersion:model.version, examples: workspace.greetingExamples() };
       }
       case '/api/greetings/save': {
         if (data.version !== settingsVersion(loadGreetingSettings(env))) throw new InputError('设置已在其他窗口更新，请重新载入后编辑');
@@ -179,7 +205,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const settings = validateGreetingSettings(data.settings);
         const { job, draft } = data.source || data.id ? workspace.greetingExample(data.source, data.id) :
           { job: { id: 'example', title: 'Java 后端工程师', company: '示例科技', city: '杭州' } };
-        const allowRemote = settings.mode === 'ai' && settings.provider === 'deepseek' && data.generate === true;
+        const allowRemote = usesModelApi(settings) && data.generate === true;
+        if (allowRemote && data.apiVersion !== undefined) check(data.apiVersion === aiStatus(env).version, 'AI 设置已变化，请刷新后再生成');
         if (allowRemote && generating) throw new InputError('正在生成预览，请稍后再试');
         if (allowRemote) generating = true;
         try { return await prepareGreeting(settings, job, { env, draft, generate, allowRemote }); }
@@ -257,11 +284,11 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
       const quiet = ['state','tasks/list','applications/status','followups/status','followups/config','followups/scan-status','history',
-        'resume','resume/image','greetings','connection','preview','diagnostics'].includes(operation);
+        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
         const body = await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined);
-        if (body.runId) identify({runId:body.runId});
+        if (body.runId && !operation.startsWith('ai/')) identify({runId:body.runId});
         if (operation === 'tasks/control') identify({taskId:body.id});
         if (operation === 'search') {
           const terms = list => Array.isArray(list) ? list.filter(v => typeof v === 'string').join('，') : undefined;
@@ -278,7 +305,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {
-      if (err instanceof InputError || err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
+      if (err instanceof InputError || err instanceof AiConfigError || err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
         return json(400, { error: err.message });
       }
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });

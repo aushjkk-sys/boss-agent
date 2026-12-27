@@ -7,7 +7,7 @@ const modes = [...document.querySelectorAll('input[name="greetMode"]')];
 const pair = ['您好，我想应聘贵公司的{岗位}。', '想请教一下，新同事入职后会先参与哪些项目？'];
 
 export function createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog }) {
-  let saved, draft, version, defaults, examples = [], remoteAvailable = false;
+  let saved, draft, version, defaults, examples = [], remoteAvailable = false, modelLabel, apiVersion;
   let probe = { status:'unknown' }, activeRow = 0, timer, sequence = 0, loading = 0, saving = false;
   let copyText = '';
   const combined = () => draft.mode === 'sequence';
@@ -23,7 +23,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
   }
   const dirty = () => saved && JSON.stringify(saved) !== JSON.stringify(settings());
   const rows = () => [...$('templateRows').querySelectorAll('textarea')];
-  const remote = () => draft.mode === 'ai' && draft.provider === 'deepseek';
+  const remote = () => draft.mode === 'ai' && draft.provider === 'api';
   function buttons() {
     $('saveGreeting').disabled = saving || !dirty() || (combined() && !selectionValid());
     $('revertGreeting').disabled = saving || !dirty();
@@ -81,7 +81,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     $('generateGreeting').disabled = generate || !remoteAvailable || !item?.hasJd;
     if (generate) message('正在根据简历和职位描述撰写…', 'AI 生成中');
     try {
-      const data = await api('greetings/preview', { settings:settings(), id:item?.id, source:item?.source, generate });
+      const data = await api('greetings/preview', { settings:settings(), id:item?.id, source:item?.source, generate, apiVersion });
       if (seq !== sequence) return;
       if (data.source === 'sequence') {
         return message(data.messages, '组合发送 · ' + data.messages.length + ' 条',
@@ -187,10 +187,10 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
       $('sequenceInterval').value = draft.intervalSeconds || '';
     }
     $('templateTitle').textContent = draft.mode === 'ai' ? '备用模板' : '招呼语模板';
-    $('generateGreeting').hidden = !remote();
+    $('generateGreeting').hidden = $('greetAiLink').hidden = !remote();
     $('providerNote').textContent = remote() ?
-      (remoteAvailable ? '已检测到服务端密钥。' : '未检测到 DEEPSEEK_API_KEY，将使用备用模板。') +
-      '点击生成或授权投递时，会将简历片段和 JD 发送给 DeepSeek，可能产生费用。生成失败时才使用备用模板。' :
+      (remoteAvailable ? '点击生成或授权投递时，会将简历片段和 JD 发送给 ' + modelLabel + '，可能产生费用。生成失败时使用备用模板。' :
+        '请先打开「AI 配置」设置模型。未配置时将使用备用模板。') :
       '由当前 Agent 根据简历和 JD 撰写。预览可查看本地报告已有的文案。没有可用文案时，使用下方备用模板。';
     platformInfo();
     renderRows();
@@ -213,6 +213,8 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     probe = { status:'unknown' };
     defaults = data.defaults;
     remoteAvailable = data.modelAvailable;
+    modelLabel = data.modelLabel;
+    apiVersion = data.apiVersion;
     const selected = jobId || examples[Number($('greetExample').value)]?.id;
     examples = data.examples;
     const selector = $('greetExample');

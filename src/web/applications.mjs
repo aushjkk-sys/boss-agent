@@ -11,7 +11,8 @@ import { buildDetailUrl, sameJob } from '../core/contact-page.mjs';
 import { activityReason, applyFilters } from '../core/filter.mjs';
 import { filterPrefs } from '../core/matching.mjs';
 import { getDailyUsage, dateKey, randomApplyDelayMs, detectRiskState, PAGE_RISK_EXPR } from '../core/safety.mjs';
-import { loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { loadGreetingSettings, settingsVersion, usesModelApi } from '../core/greetings.mjs';
+import { aiStatus } from '../core/ai-config.mjs';
 import { loadResume } from '../core/resume.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { contactRecruiterKey } from '../core/tracker.mjs';
@@ -30,7 +31,7 @@ export const safeReason = reason => {
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
   if (/上限|额度|次数已用完|明天再试/.test(text)) return 'BOSS 提示沟通已达上限，本轮已停止';
   if (/过期|到期/.test(text)) return '本次授权已到期，请重新预览';
-  if (/简历|设置已变化/.test(text)) return '简历或招呼语设置已变化，请重新预览';
+  if (/简历|设置已变化/.test(text)) return '简历、AI 配置或招呼语设置已变化，请重新预览';
   if (/已有投递/.test(text)) return '另一个投递或跟进任务正在使用该账号';
   if (/已有消息|其他会话|对方可能已回复/.test(text)) return '会话已有消息或已变化，已停止';
   if (/无法确认招呼语发送结果/.test(text)) return '未收到可核实的发送回执，已停止';
@@ -98,7 +99,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
   let plan, run, working = false, nextAt = 0;
   const expired = task => now() >= task.until || dateKey(now()) !== task.day;
   const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的沟通统计文件'); } });
-  const version = settings => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '' });
+  const version = settings => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '',
+    apiVersion:usesModelApi(settings) ? aiStatus(env).version : undefined });
   const identity = async port => {
     try { return await getIdentity(env, port); } catch { return null; }
   };
@@ -128,10 +130,12 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     working = true;
     try {
       const account = entries.length && !demo ? await identity() : null;
+      const model = usesModelApi(settings) ? aiStatus(env) : null;
       const token = account ? randomUUID() : null;
       if (token) plan = { token, entries, picture, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
         day:usage.day, version:version(settings), until:now() + 10 * minute };
-      return { token, demo, imageId:picture, quota:usage, mode:settings.mode, remote:settings.mode === 'ai' && settings.provider === 'deepseek',
+      return { token, demo, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
+        modelLabel:model?.available ? model.label : undefined,
         selected:entries.map(({ job, item }) => ({ ...publicCard(job), greetingSource:item.greetingSource,
           messages:item.greetingMessages || (item.greeting ? [item.greeting] : []), intervalSeconds:item.intervalSeconds })),
         skipped:result.skipped.map(({ id, title, company, reason }) => ({ id, title, company,

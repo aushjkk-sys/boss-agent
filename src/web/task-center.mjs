@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { aiStatus } from '../core/ai-config.mjs';
 import { diagnosticScope, failure, identify, identifyJob, record } from '../core/diagnostics.mjs';
 import { acquireApplyLock, applyOwner } from '../core/apply-lock.mjs';
 import { planSelectedJobs, executeApply } from '../core/apply.mjs';
@@ -61,12 +62,13 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       settingsError = '招呼语配置无法读取，请检查本机 greetings.json';
       settings = { mode:'platform' };
     }
+    const model = aiStatus(env);
     return {
       items:items.map(task => publicTask(task, info?.port, now())),
       task:selected ? publicTask(selected, info?.port, now(), true) : null,
       activeId:info?.taskId || null, damaged, usage:getDailyUsage(env, now()),
       defaults:{ mode:settings.mode, provider:settings.provider, settingsError, hasSequence:!!settings.sequence,
-        modelAvailable:!!env.DEEPSEEK_API_KEY?.trim() },
+        modelAvailable:model.available, modelLabel:model.label, apiVersion:model.version },
     };
   }
   const identity = async p => {
@@ -80,13 +82,13 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     checkAvailable();
     plan = null;
     const config = taskConfig(input);
-    const { settings, version } = settingsFor(config, env);
+    const { settings, version, modelLabel } = settingsFor(config, env);
     const account = await identity();
     check(account, '请先登录 BOSS 直聘，再核对任务');
     checkAvailable();
     const token = randomUUID();
     plan = { config, account, token, version, expires:now() + 10 * 60000 };
-    return { config, token, total:totalGroups(config), mode:settings.mode,
+    return { config, token, total:totalGroups(config), mode:settings.mode, modelLabel,
       interval:settings.intervalSeconds, parts:settings.sequence?.length,
       templates:settings.mode === 'platform' ? [] : settings.mode === 'sequence'
         ? settings.sequence.map(i => settings.templates[i]) : settings.templates };
@@ -124,7 +126,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       }
       check(await identity() === task.account, '登录已失效或账号已切换，请使用原账号');
       check(!closed && available(), '请先结束其他浏览器操作');
-      check(settingsFor(task.config, env).version === task.version, '招呼语或简历已变化，请重新创建任务');
+      check(settingsFor(task.config, env).version === task.version, '招呼语、简历或 AI 配置已更新，请重新创建任务');
       current = task;
       identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId});
       record(fresh ? 'task.created' : 'task.resumed');
@@ -193,7 +195,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   const interrupted = new Error('任务已中断');
   function verify(task) {
     if (current !== task || (task.state !== 'running' && !(task.pending && task.state === 'pausing'))) throw interrupted;
-    if (settingsFor(task.config, env).version !== task.version) throw new Error('招呼语设置已变化');
+    if (settingsFor(task.config, env).version !== task.version) throw new Error('招呼语设置已变化或 AI 配置已更新');
   }
   async function verifyIdentity(task, p) {
     check(await identity(p) === task.account, '账号已切换或登录失效');

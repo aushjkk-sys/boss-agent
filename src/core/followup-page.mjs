@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AsyncResource } from 'node:async_hooks';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
-import { CHAT_URL, INBOX_API_EXPR, conversation } from './chat.mjs';
+import { CHAT_URL, inboxPageExpression, conversation } from './chat.mjs';
 import { sessionIdentity } from './auto-contact.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
@@ -45,15 +45,18 @@ async function checkPage(cdp) {
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
 }
 
-async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null } = {}) {
+async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null,
+  page = 1, recent = false, progress = () => {}, cancelled = () => false } = {}) {
   await checkPage(cdp);
-  const result = await evalJs(cdp, INBOX_API_EXPR, { timeoutMs: 10000 });
+  const result = await evalJs(cdp, inboxPageExpression(page), { timeoutMs: 10000 });
   if (result?.code !== 0) record('inbox.response','warn',{code:result?.code,reason:result?.error});
   if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
   const items = [];
-  for (const raw of result.list.slice(0, 50)) {
+  for (const raw of recent ? result.list.slice(0, 50) : result.list) {
+    if (cancelled()) stop('已取消同步，未发送消息');
     const item = conversation(raw);
     if (!item) continue;
+    item.sourcePage = page;
     if (imageReceipt && item.bossId === imageReceipt.bossId && item.mid === imageReceipt.mid &&
         item.direction === 'outgoing' && !item.reason && imageMessage(item.lastMsg)) {
       const target = {bossId:item.bossId,uid:item.uid,mid:item.mid,time:item.time,
@@ -81,9 +84,68 @@ async function readList(cdp, { historyFor = false, initiatorFor = false, imageRe
       if (checkInitiator) item.initiator = history?.initiator || 'unknown';
     }
     items.push(item);
+    progress(items.length);
   }
-  return items;
+  return { items, more:result.more };
 }
+
+// A short page is not an end marker. In the current client the final request
+// succeeds with an empty list. Freeze the list before any send can reorder it.
+export async function collectInboxPages(readPage, { all = true, onProgress = () => {} } = {}) {
+  const items = [], seen = new Map();
+  let pages = 0, duplicates = 0;
+  for (let page = 1; ; page++) {
+    const batch = await readPage(page, count => onProgress({page, count:items.length + count, duplicates}));
+    if (!batch.items.length) {
+      if (batch.more === true) stop('BOSS 返回了空白中间页，请稍后重新同步');
+      break;
+    }
+    const size = items.length;
+    for (const item of batch.items) {
+      const prior = item.bossId && seen.get(item.bossId);
+      if (prior) {
+        duplicates++;
+        if (!sameThread(prior,item) || prior.mid !== item.mid || prior.time !== item.time ||
+            prior.lastMsg !== item.lastMsg || prior.direction !== item.direction || item.reason) {
+          prior.reason = '同步时会话发生变化或身份不唯一';
+        }
+        continue;
+      }
+      if (item.bossId) seen.set(item.bossId,item);
+      items.push(item);
+    }
+    if (items.length === size) stop('BOSS 重复返回同一页，未能完整同步会话，请稍后再试');
+    pages = page;
+    onProgress({page,count:items.length,duplicates});
+    if (!all || batch.more === false) break;
+  }
+  return {items,pages,duplicates};
+}
+
+// The original page is only a hint. New messages can push a contact across
+// a boundary. Never open a different row just because its position matches.
+export async function locateInboxPage(expected, readPage) {
+  const hint = expected.sourcePage || 1;
+  const visited = new Set();
+  const seen = new Set();
+  for (let page = hint; ; ) {
+    visited.add(page);
+    const {items,more} = await readPage(page);
+    if (items.some(e => e.bossId === expected.bossId || e.jobId === expected.jobId)) return items;
+    if (items.length) {
+      const key = JSON.stringify(items.map(e => [e.bossId,e.mid]));
+      if (seen.has(key)) stop('会话分页重复，无法核实收件人');
+      seen.add(key);
+    }
+    if (page === hint && hint > 1) { page = 1; continue; }
+    if (!items.length || more === false) return [];
+    page++;
+    while (visited.has(page)) page++;
+  }
+}
+
+const currentList = (cdp, expected, options) => locateInboxPage(expected,
+  page => readList(cdp,{...options,page}));
 
 async function usingProfile(env, task) {
   const port = readRuntime(env)?.port;
@@ -102,11 +164,19 @@ async function usingProfile(env, task) {
   } finally { cdp.close(); }
 }
 
-export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false } = {}) {
+export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false, all = false,
+  onProgress, cancelled = () => false } = {}) {
   return usingProfile(env, async ({ cdp, identity, verify }) => {
-    const items = await readList(cdp, { historyFor:checkHistory === true, initiatorFor:checkInitiator === true });
+    const result = await collectInboxPages(async (page,progress) => {
+      if (cancelled()) stop('已取消同步，未发送消息');
+      if (page > 1) { await verify(); await sleep(250); }
+      const batch = await readList(cdp, { page, progress, cancelled, recent:!all,
+        historyFor:checkHistory === true, initiatorFor:checkInitiator === true });
+      record('inbox.page','ok',{page,count:batch.items.length});
+      return batch;
+    },{all,onProgress});
     await verify();
-    return { identity, items };
+    return { identity, ...result };
   });
 }
 
@@ -415,10 +485,11 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
   neverRepliedOnly = false, initiator = 'any' }) {
   return usingProfile(env, async ({ cdp, port, identity: current, verify }) => {
     if (identity !== current) stop('登录账号已变化，请重新同步会话');
-    expectLatest(await readList(cdp), expected);
+    const latest = expectLatest(await currentList(cdp,expected), expected);
+    expected = { ...expected, sourcePage:latest.sourcePage };
     const tab = new CDP();
     const verifyHistory = async () => {
-      const items = await readList(tab, { historyFor:neverRepliedOnly && expected.bossId,
+      const items = await currentList(tab, expected, { historyFor:neverRepliedOnly && expected.bossId,
         initiatorFor:initiator !== 'any' && expected.bossId });
       expectLatest(items, expected, { neverRepliedOnly, initiator });
     };
@@ -432,7 +503,7 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
       record('chat.verify','start',{previousMid:expected.mid});
       await verifyChat(tab, expected, parts);
       record('chat.verify');
-      expectLatest(await readList(tab), expected);
+      expectLatest(await currentList(tab,expected), expected);
       await verify();
       const run = (phase, picture) => evalJs(tab, chatExpression(expected, phase, parts, text, picture), { timeoutMs: 5500 });
       if (image) {
@@ -496,7 +567,8 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if (receipt?.status !== 'confirmed') continue;
         if (image && ++historyReads > 3) break;
         const proof = image ? {bossId:expected.bossId,mid:receipt.mid} : null;
-        const matches = (await readList(tab,{imageReceipt:proof})).filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
+        const matches = (await currentList(tab,{...expected,sourcePage:1},{imageReceipt:proof}))
+          .filter(e => e.bossId === expected.bossId || e.jobId === expected.jobId);
         const last = matches[0];
         if (image) record('image.inbox','info',{count:matches.length,mid:last?.mid,history:last?.imageSaved,
           direction:last?.direction,result:last?.mid === receipt.mid ? 'matched' : 'mismatch'});

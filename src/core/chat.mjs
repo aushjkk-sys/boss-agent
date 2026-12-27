@@ -63,20 +63,25 @@ export function conversation(raw) {
   return { ...item, direction, reason, mid: String(info.msgId || ''), time: raw.lastTS, uid: raw.uid };
 }
 
-export const INBOX_API_EXPR = `(async function () {
+export function inboxPageExpression(page = 1) {
+  if (!Number.isSafeInteger(page) || page < 1) throw new TypeError('会话页码无效');
+  return `(async function () {
   try {
     const r = await fetch('https://www.zhipin.com/wapi/zprelation/friend/getGeekFriendList.json', {
       method: 'POST',
       credentials: 'include',
       headers: { 'x-requested-with': 'XMLHttpRequest', 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: 'page=1'
+      body: 'page=${page}'
     });
     const j = await r.json();
-    return { code: j.code, list: (j.zpData && j.zpData.result) || [] };
+    return { code: j.code, list: j.zpData?.result ?? [], more:j.zpData?.hasMore };
   } catch (e) {
     return { code: -1, error: String(e), list: [] };
   }
 })()`;
+}
+
+export const INBOX_API_EXPR = inboxPageExpression();
 
 export const INBOX_DOM_EXPR = `(function () {
   const items = Array.from(document.querySelectorAll('.user-list .friend-content'));

@@ -2,7 +2,13 @@ import { createReleaseNotes } from './release-notes.js';
 
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
-const sixHours = 6 * 60 * 60 * 1000;
+const retryDelay = 60 * 1000;
+
+export function shouldCheck(state,{force=false,foreground=false}={}) {
+  if (state.checking || state.installed || state.installing) return false;
+  return force || (state.mode!=='manual' && (state.checkedAt==null || state.nextCheckInMs===0 ||
+    (foreground && state.checkOnReturn===true)));
+}
 
 export async function initialDashboard(api,progress) {
   const data=await api('state');
@@ -40,6 +46,7 @@ export function versionNotice(data, shown) {
 export function wireUpdates({api,toast,click,listen,modal}) {
   const call = (action,data) => api('updates/' + action,data);
   let state, shown, busy=false, dismissed='', request=0, waiting=false;
+  let timer, suspended=false, refreshing=false;
   const notes=createReleaseNotes({call,modal,click,openHistory:()=>open(true),onTaken:version=>{
     if (state.current===version) {
       state.notesPending=false;
@@ -71,6 +78,9 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     $('releaseTime').textContent = state.checkedAt ? '上次检查 ' + new Date(state.checkedAt).toLocaleString('zh-CN',{hour12:false}) :
       state.justUpdated ? '刚刚完成更新' : '尚未检查';
     $('releaseMode').value = state.mode;
+    $('releasePolicy').textContent = state.mode==='manual' ? '只在点击「检查更新」时查询 Gitee。' :
+      '页面可见时每 5 分钟检查，回到窗口时按需检查。'+(state.mode==='auto' ?
+        '使用期间只提醒，下次启动本地服务时自动安装。' : '发现新版后由你决定何时安装。');
     $('releaseMode').disabled = busy || working;
     $('releaseMode').querySelector('[value=auto]').disabled = !state.managed;
     $('releaseCheck').disabled = busy || working || state.checking;
@@ -87,25 +97,48 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       changed ? message : problem || (state.checking ? '正在检查 Gitee 正式标签…' :
         newer ? '可以更新到 ' + state.latest : state.latest ? '当前没有更高的正式版本。' : '点击「检查更新」查看 Gitee 上的正式版。');
   }
+  function schedule(delay) {
+    clearTimeout(timer);
+    if (suspended || document.hidden || state?.mode==='manual' || state?.checking || state?.installed ||
+        state?.installing || state?.current!==shown) return;
+    timer=setTimeout(()=>quietly(false),Math.max(1000,delay ?? retryDelay));
+  }
   function accept(value) {
+    const discovered=value.available && (!state?.available || state.latest!==value.latest);
     state=value;
     shown ||= state.current;
     render();
+    if (discovered && !document.hidden && !$('versionBanner').hidden && $('toast').hidden &&
+        !document.querySelector('dialog[open]') && $('versionBanner').getBoundingClientRect().bottom<=0) {
+      toast('发现新版 '+value.latest+'，可在页面顶部查看更新。');
+    }
+    schedule(value.nextCheckInMs);
   }
-  async function refresh(force=false) {
+  async function refresh({force=false,foreground=false}={}) {
     if (busy) return;
     const id=++request;
-    let next=await call('status');
-    if (id!==request) return;
-    accept(next);
-    if (!next.checking && (force || (next.mode!=='manual' && (!next.checkedAt || Date.now()-next.checkedAt>=sixHours))) &&
-        !next.installed && !next.installing && shown===next.current) {
-      accept({...next,checking:true});
-      next=await call('check',{force});
+    refreshing=true;
+    clearTimeout(timer);
+    try {
+      let next=await call('status');
       if (id!==request) return;
       accept(next);
+      if (shown===next.current && shouldCheck(next,{force,foreground})) {
+        accept({...next,checking:true});
+        next=await call('check',{force,foreground});
+        if (id!==request) return;
+        accept(next);
+      }
+      if (next.installing || next.installed || next.checking) await reconnect();
+    } catch (err) {
+      if (id===request) {
+        if (state?.checking) accept({...state,checking:false,token:''});
+        schedule(retryDelay);
+      }
+      throw err;
+    } finally {
+      if (id===request) refreshing=false;
     }
-    if (next.installing || next.installed || next.checking) await reconnect();
   }
   async function reconnect() {
     if (waiting) return;
@@ -134,6 +167,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       '<label for="releaseMode">更新方式</label><select id="releaseMode">'+
       '<option value="notify">有新版本时提醒我（默认）</option><option value="auto">启动管理台时自动更新</option>'+
       '<option value="manual">仅手动检查</option></select>'+
+      '<p id="releasePolicy" class="release-note"></p>'+
       '<p class="release-note">只安装本项目在 Gitee 发布的正式版。请使用 master 分支并保留干净的工作区。投递和跟进期间不会更新。</p>'+
       '<details id="releaseHistory"><summary>版本历史<span id="releaseHistoryCount"></span></summary>'+
       '<div id="releaseHistoryList">正在读取本地版本记录…</div></details></section>',
@@ -149,10 +183,11 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     }
     if (history) revealHistory();
     click('releaseHistoryLink',revealHistory);
-    click('releaseCheck',()=>refresh(true));
+    click('releaseCheck',()=>refresh({force:true}));
     click('releaseLater',()=>{ dismiss(); $('dialog').close(); });
     listen($('releaseMode'),'change',async e=>{
       request++;
+      refreshing=false;
       busy=true;
       const mode=e.target.value;
       try {
@@ -168,6 +203,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       const token=state.token;
       if (!token) return;
       request++;
+      refreshing=false;
       busy=true;
       accept({...state,installing:true});
       try {
@@ -179,7 +215,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
         else { accept(await call('status'));throw err; }
       } finally {busy=false;render();}
     });
-    await refresh();
+    await refresh({foreground:true});
   }
   click('versionButton',()=>open());
   click('versionReview',()=>state?.current!==shown ? location.reload() : open());
@@ -190,11 +226,19 @@ export function wireUpdates({api,toast,click,listen,modal}) {
   }
   click('versionDismiss',dismiss);
   for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close',showNews);
-  window.addEventListener('focus',showNews);
-  window.addEventListener('pageshow',showNews);
-  const quietly = () => refresh().catch(()=>{ /* Failure must not block the dashboard. */ });
-  quietly();
-  const timer = setInterval(()=>{ if (!document.hidden) quietly(); },sixHours);
-  window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) { showNews(); quietly(); } });
+  function quietly(foreground) {
+    if (suspended || document.hidden || refreshing || waiting || busy) return;
+    refresh({foreground}).catch(()=>{ /* A failed background check is retried without blocking the dashboard. */ });
+  }
+  function resume() {
+    if (document.hidden || suspended) return;
+    showNews();
+    quietly(true);
+  }
+  window.addEventListener('focus',resume);
+  window.addEventListener('online',resume);
+  window.addEventListener('pagehide',()=>{ suspended=true; clearTimeout(timer); });
+  window.addEventListener('pageshow',()=>{ suspended=false; resume(); });
+  document.addEventListener('visibilitychange',()=>{ if (document.hidden) clearTimeout(timer); else resume(); });
+  resume();
 }

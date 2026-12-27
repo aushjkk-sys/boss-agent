@@ -1,0 +1,188 @@
+// Local connection errors, rejected requests and JavaScript bugs have different
+// recovery paths. Never retry a POST here: it may have already sent a message.
+export async function requestApi(route, data = {}, send = fetch) {
+  const options = {method:'POST', headers:{'Content-Type':'application/json','X-Boss-Local':'1'}, body:JSON.stringify(data)};
+  let res;
+  try { res = await send('/api/' + route,options); }
+  catch (cause) {
+    throw Object.assign(new Error('无法连接本地管理台，请确认运行 npm run web 的窗口仍然打开。',{cause}),
+      {code:'offline',route});
+  }
+  const trace = res.headers.get('X-Boss-Trace');
+  let payload;
+  try { payload = await res.json(); }
+  catch (cause) {
+    throw Object.assign(new Error('管理台响应不完整，请检查本地服务和当前操作记录。',{cause}),
+      {code:'invalid_response',status:res.status,trace,route});
+  }
+  if (!res.ok) throw Object.assign(new Error(payload?.error || '未能完成请求，请核对操作记录。'),
+    {code:payload?.code,status:res.status,trace,route});
+  return payload;
+}
+
+const names = {
+  'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/control':'操作任务','tasks/list':'刷新任务进度',
+  'tasks/extract':'提取关键词','ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
+  'applications/preview':'生成海投预览','applications/start':'启动海投','applications/next':'确认投递结果',
+  'applications/status':'刷新海投进度','followups/sync':'同步会话','followups/scan':'同步全部会话',
+  'followups/status':'刷新跟进进度','followups/preview':'生成跟进预览','followups/start':'启动跟进',
+  'followups/save':'保存跟进方案','resume/image/save':'保存图片简历','resume/save':'保存简历',
+  'search':'搜索岗位','preview':'筛选岗位','preferences':'保存偏好','detail':'读取岗位描述',
+  'connection':'检查登录状态','login':'打开登录窗口','greetings/save':'保存招呼语','greetings/preview':'预览招呼语',
+  'greetings/platform':'检查平台招呼','updates/check':'检查版本','updates/install':'安装更新',
+};
+export function transientError(err) {
+  return ['offline','timeout','connection'].includes(err.code) || [502,503,504].includes(err.status);
+}
+
+export function describeProblem(err) {
+  const {code,route,trace,field} = err;
+  const title = Object.hasOwn(names,route) ? names[route] + '未完成' : '操作未完成';
+  const message = err instanceof TypeError ? '页面处理数据时出现异常，请保留当前操作信息并反馈。' :
+    err.message || '请检查当前设置和操作记录。';
+  const issue = {title,detail:message,route,trace,field};
+  if (['offline','invalid_response'].includes(code)) {
+    issue.title = code === 'offline' ? '本地管理台连接中断' : '未收到完整的操作结果';
+    if (/^(applications|tasks|followups)\/(start|control|next)$/.test(route)) {
+      issue.detail += '操作可能已生效，请先核对任务进度和 BOSS 原会话，勿重复提交。';
+    }
+  } else if (code === 'browser_busy') {
+    issue.title = '专用浏览器正在使用中';
+    if (/自动海投|任务中心/.test(message)) issue.action = 'tasks';
+    else if (/HR 跟进/.test(message)) issue.action = 'followups';
+  } else if (code === 'session' && /请先登录|登录已失效|扫码登录|完成扫码|登录失效/.test(message)) {
+    issue.action = 'login';
+    if (route === 'tasks/preview') {
+      issue.title = '尚未登录 BOSS，任务未启动';
+      issue.detail = '请先扫码登录，再点「核对并启动」。已填写的条件会保留。';
+    }
+  } else if (/请先.*(图片简历|保存本地简历)/.test(message)) issue.action = 'resume';
+  else if (/请先.*AI 配置|尚未配置模型/.test(message)) issue.action = 'ai';
+  else if (/请先.*招呼语设置/.test(message)) issue.action = 'greetings';
+  if (/最高值需大于最低值|最低薪资不能高于最高薪资/.test(message)) {
+    issue.field = route === 'tasks/preview' ? 'taskCeiling' : 'ceiling';
+  }
+  if (route === 'tasks/preview' && /填写任务名称/.test(message)) issue.field = 'taskName';
+  if (route === 'tasks/preview' && /填写工作城市/.test(message)) issue.field = 'taskCities';
+  if (route === 'ai/test' && /401|密钥无效/.test(message)) issue.field = 'aiKey';
+  return issue;
+}
+
+// User actions may repeat. Keep a dismissed background condition silent until
+// it clears or changes, even if a poll gets a fresh request id every second.
+export function noticeQueue() {
+  const entries = new Map();
+  return {
+    put(source,issue) {
+      const last = entries.get(source);
+      if (!issue) return entries.delete(source);
+      const key = JSON.stringify([issue.title,issue.detail,issue.eventId]);
+      if (source !== 'user' && key === last?.key) return false;
+      entries.delete(source);
+      entries.set(source,{source,issue,key});
+      return true;
+    },
+    current() {
+      const list = [...entries.values()].filter(e=>!e.dismissed);
+      return list.find(e=>e.source === 'user') || list.at(-1);
+    },
+    dismiss(item) { if (item) item.dismissed = true; },
+    clear() { entries.clear(); },
+  };
+}
+
+const $ = id=>document.getElementById(id);
+const actionNames = {login:'去登录',tasks:'查看任务',followups:'查看跟进',ai:'AI 配置',resume:'我的简历',greetings:'招呼语设置'};
+export function createFeedback({navigate,login,openTrace}) {
+  const queue = noticeQueue();
+  const area = $('alert'), dialog = $('dialog'), modalArea = $('dialogAlert');
+  let shown, marked;
+  function unmark() {
+    if (!marked) return;
+    marked.removeAttribute('aria-invalid');
+    marked.removeAttribute('aria-errormessage');
+    marked = null;
+  }
+  function button(label,fn,style = 'notice-action') {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = style;
+    node.textContent = label;
+    node.addEventListener('click',()=>Promise.resolve().then(fn).catch(onError));
+    return node;
+  }
+  function paint(box,issue,dismiss) {
+    box.replaceChildren();
+    box.hidden = !issue;
+    if (!issue) return;
+    const mark = document.createElement('span'), main = document.createElement('div');
+    mark.className = 'notice-mark';
+    mark.setAttribute('aria-hidden','true');
+    mark.textContent = '!';
+    main.className = 'notice-main';
+    const title = document.createElement('strong'), detail = document.createElement('p');
+    title.textContent = issue.title;
+    detail.textContent = issue.detail || '';
+    if (issue.detail) main.append(title,detail);
+    else main.append(title);
+    const actions = document.createElement('div');
+    actions.className = 'notice-actions';
+    const field = issue.field && $(issue.field);
+    if (field && box === area) {
+      marked = field;
+      field.setAttribute('aria-invalid','true');
+      field.setAttribute('aria-errormessage',box.id);
+      actions.append(button('定位输入框',()=>{
+        const group = field.closest('details');
+        if (group) group.open = true;
+        field.focus({preventScroll:true});
+        field.scrollIntoView({block:'center'});
+      }));
+    }
+    if (Object.hasOwn(actionNames,issue.action)) {
+      actions.append(button(actionNames[issue.action]+' →',async()=>{
+        if (box === modalArea) dialog.close();
+        dismiss();
+        if (issue.action === 'login') await login();
+        else await navigate(issue.action);
+      }));
+    }
+    if (issue.trace) {
+      const log = button('查看日志',()=>openTrace(issue.trace));
+      const id = document.createElement('span');
+      id.className = 'trace-id';
+      id.textContent = '排查编号 ' + issue.trace.slice(0,8);
+      actions.append(log,id);
+    }
+    if (actions.childElementCount) main.append(actions);
+    const close = button('×',dismiss,'notice-dismiss');
+    close.setAttribute('aria-label','关闭提示');
+    box.append(mark,main,close);
+  }
+  function render() {
+    const current = queue.current();
+    if (current === shown) return;
+    shown = current;
+    unmark();
+    paint(area,current?.issue,()=>{queue.dismiss(current);render();});
+  }
+  function alertUser(value,source = 'user') {
+    const issue = typeof value === 'string' && value ? {title:value} : value;
+    if (queue.put(source,issue)) render();
+  }
+  function clearDialog() { paint(modalArea,null); }
+  function onError(err,source = 'user') {
+    const issue = describeProblem(err);
+    if (dialog.open && source === 'user') paint(modalArea,issue,clearDialog);
+    else alertUser(issue,source);
+  }
+  dialog.addEventListener('close',()=>{ if (!dialog.open) clearDialog(); });
+  document.addEventListener('input',e=>{
+    if (marked && (e.target === marked || (['ceiling','taskCeiling'].includes(marked.id) &&
+        ['floor','taskFloor','mode','taskSalary'].includes(e.target.id)))) alertUser();
+  });
+  function resolved(route) {
+    if (shown?.source === 'user' && shown.issue.route === route) alertUser();
+  }
+  return {alertUser,onError,clearDialog,resolved,reset() {queue.clear();render();clearDialog();}};
+}

@@ -22,6 +22,7 @@ import { classifyFailure, diagnosticScope, failure, identify, record, readDiagno
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/feedback.js', ['feedback.js', 'text/javascript']],
   ['/updates.js', ['updates.js', 'text/javascript']],
   ['/updates.css', ['updates.css', 'text/css']],
   ['/ai-config.js', ['ai-config.js', 'text/javascript']],

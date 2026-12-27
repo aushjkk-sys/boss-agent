@@ -101,7 +101,6 @@
           <button class="btn primary" id="search"><i data-icon="search"></i><span>搜索岗位</span></button>
         </div>
       </div>
-      <div id="alert" role="alert" hidden></div>
       <section id="ai" aria-label="AI 配置" hidden>
         <div class="panel ai-editor">
           <div class="ai-heading"><h2>模型服务</h2><span id="aiState" role="status">读取中</span></div>
@@ -349,7 +348,7 @@
               <div class="tc-option"><label><input type="checkbox" id="taskImage" autocomplete="off">招呼确认后追加图片简历</label>
                 <p>在「我的简历」保存图片。本次只向新联系且已核实的招聘者发送，每人一张。</p></div>
               <div class="tc-row tc-footer">
-                <span>核对任务后才能发起真实沟通</span>
+                <span id="taskPreviewHint" role="status">核对任务后才能发起真实沟通</span>
                 <button class="btn primary" id="taskPreview" type="submit"><i data-icon="play" data-size="16"></i>核对并启动</button>
               </div>
             </form>
@@ -839,10 +838,23 @@
       <div id="prefNote" class="notice" hidden>保存后，管理台和命令行会共用这份偏好。留空的条件不会参与筛选。</div>
     </div>
   </main>
+  <div id="alert" class="problem-notice" role="alert" aria-atomic="true" hidden></div>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <div class="dialog-header"><h2 id="dialogTitle"></h2><button class="icon-btn" id="close" aria-label="关闭"><i data-icon="x" data-size="21"></i></button></div>
+    <div id="dialogAlert" class="problem-notice" role="alert" aria-atomic="true" hidden></div>
     <div id="dialogBody"></div>
     <div id="dialogFoot"></div>
+  </dialog>
+  <dialog id="traceDialog" aria-labelledby="traceTitle">
+    <div class="dialog-header"><h2 id="traceTitle">本次操作日志</h2><button class="icon-btn" id="traceClose" aria-label="关闭日志"><i data-icon="x" data-size="21"></i></button></div>
+    <div class="trace-body">
+      <p id="traceId"></p><strong id="traceSummary" role="status"></strong>
+      <p id="traceDir"></p>
+      <details id="traceRaw" hidden><summary>查看操作记录</summary><pre id="traceText"></pre></details>
+      <textarea id="traceFallback" aria-label="手动复制本次诊断内容" readonly hidden></textarea>
+      <div class="trace-actions"><button id="traceAI" class="btn primary" disabled>复制给本机 AI</button>
+        <button id="traceReport" class="btn" disabled>复制反馈详情</button><span id="traceCopied" role="status"></span></div>
+    </div>
   </dialog>
   <div id="toast" role="status" hidden></div>
 </body>

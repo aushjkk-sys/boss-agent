@@ -118,8 +118,26 @@ header { height:64px; justify-content:space-between; border-bottom:1px solid var
 .select-box select { width:100%; outline:none }
 .select-box i { pointer-events:none; color:var(--muted); position:absolute; right:12px }
 .explain { font-size:13px; color:var(--muted); align-self:center; padding-top:18px }
-.notice,#alert { font-size:14px; background:#eaf7f4; padding:12px 20px; line-height:1.7; color:#327366 }
-#alert { background:#fff3e7; color:#965020; border-radius:8px; margin-bottom:15px }
+.notice { font-size:14px; background:#eaf7f4; padding:12px 20px; line-height:1.7; color:#327366 }
+.problem-notice { display:grid; grid-template-columns:22px minmax(0,1fr) 28px; gap:10px; align-items:start; background:#fffdfa; border:1px solid #edcfac; border-radius:12px; padding:14px 13px 14px 16px; color:#3c3021; line-height:1.55; overflow:auto; overflow-wrap:anywhere }
+#alert { position:fixed; top:14px; right:22px; z-index:16; width:max-content; max-width:410px; max-height:min(42vh,320px); box-shadow:0 6px 26px #55300b20,0 1px 3px #1723340a }
+#dialogAlert { flex:none; margin:12px 20px; max-height:26vh }
+.notice-mark { width:21px; margin-top:1px; background:#a85b0e; color:white; border-radius:50%; text-align:center; font-size:15px; font-weight:600; line-height:21px }
+.notice-main strong { font-size:15px; color:#432f1c }
+.notice-main p { font-size:13px; margin-top:4px; color:#594a3a }
+.notice-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:9px }
+.notice-action { font-size:13px; font-weight:600; color:var(--teal-deep) }
+.notice-dismiss { position:sticky; top:0; width:28px; height:28px; margin-top:-3px; border-radius:5px; font-size:20px; color:#806951 }
+.notice-dismiss:hover { background:#f9ecdb }
+.trace-id { margin-left:auto; font-size:12px; color:#756650; line-height:22px }
+[aria-invalid=true] { outline:2px solid #c07329 !important; outline-offset:2px }
+#traceDialog { width:min(680px,95vw) }
+.trace-body { display:grid; gap:14px; padding:20px 24px 24px; overflow:auto; font-size:14px; overflow-wrap:anywhere }
+.trace-body > * { min-width:0 }
+.trace-body p, #traceCopied { font-size:13px; color:#52667a }
+.trace-body summary { color:var(--teal-deep); cursor:pointer }
+#traceText,#traceFallback { width:100%; max-height:35vh; overflow:auto; white-space:pre-wrap; padding:12px; background:var(--surface); font:13px/1.6 Consolas,monospace }
+.trace-actions { display:flex; align-items:center; gap:12px }
 #prefNote { border-radius:8px }
 #results { overflow:hidden }
 .result-head { min-height:64px; padding:0 23px; gap:16px; flex-wrap:wrap }

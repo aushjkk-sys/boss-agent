@@ -6,7 +6,7 @@ const labels = { platform:'BOSS 平台', template:'随机模板', fallback:'备�
 const modes = [...document.querySelectorAll('input[name="greetMode"]')];
 const pair = ['您好，我想应聘贵公司的{岗位}。', '想请教一下，新同事入职后会先参与哪些项目？'];
 
-export function createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog }) {
+export function createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog, onError }) {
   let saved, draft, version, defaults, examples = [], remoteAvailable = false, modelLabel, apiVersion;
   let probe = { status:'unknown' }, activeRow = 0, timer, sequence = 0, loading = 0, saving = false;
   let copyText = '';
@@ -71,8 +71,9 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
   async function preview(generate = false) {
     clearTimeout(timer);
     const seq = ++sequence;
-    if (draft.mode === 'platform') { platformInfo(); return; }
+    if (draft.mode === 'platform') { alertUser(null,'greeting-preview'); platformInfo(); return; }
     if (combined() && !selectionValid()) {
+      alertUser(null,'greeting-preview');
       const count = draft.sequence.length;
       return message(count < 2 ? (count ? '再选一条模板即可预览组合。' : '勾选 2～3 条模板，预览分条发送的效果。') :
         '请设置 3～60 秒的整数间隔。', '组合发送 · 已选 ' + count + ' 条', '对方回复后将停止发送剩余消息。');
@@ -83,6 +84,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     try {
       const data = await api('greetings/preview', { settings:settings(), id:item?.id, source:item?.source, generate, apiVersion });
       if (seq !== sequence) return;
+      alertUser(null,'greeting-preview');
       if (data.source === 'sequence') {
         return message(data.messages, '组合发送 · ' + data.messages.length + ' 条',
           '逐条确认后再发送下一条。对方回复或回执不明时，停止发送。', true, data.intervalSeconds);
@@ -92,7 +94,10 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
           data.source === 'template' ? '同一岗位和模板列表会选中同一条。' : '');
       message(data.text, labels[data.source] + ' · ' + [...data.text].length + ' 字', note, true);
     } catch (err) {
-      if (seq === sequence) message('暂时无法预览', '请检查文案', err.message);
+      if (seq === sequence) {
+        message('暂时无法预览', '请检查文案', err.message);
+        if (!$('greetings').hidden) onError(err,generate ? 'user' : 'greeting-preview');
+      }
     } finally {
       if (seq === sequence) $('generateGreeting').disabled = !remoteAvailable || !item?.hasJd;
     }
@@ -256,7 +261,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
       const previous = list.findIndex(s => key(s) === key(part));
       return previous >= 0 ? previous : list.push(part) - 1;
     });
-    if (list.length > 20) return toast('模板库空间不足，请先删除不用的模板');
+    if (list.length > 20) return alertUser('模板库最多 20 条，请先删除不用的模板');
     draft.templates = list;
     draft.sequence = order;
     renderRows();

@@ -8,7 +8,7 @@ const modes = { platform:'平台默认', template:'随机模板', sequence:'组�
 const labels = { waiting:'待投递', sending:'正在核对', sent:'已沟通', skipped:'已跳过', failed:'未投递', pending:'待核实' };
 const active = job => job && ['running','paused'].includes(job.state);
 
-export function createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
+export function createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, clearDialog,
   state, source, prefs, keyOf, navigate, updateUsage, refresh }) {
   const call = (action, data) => api('applications/' + action, data);
   let job, timer, nextAt, inFlight = false, controlling = false, visible = false, opening = false;
@@ -115,7 +115,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       confirm.disabled = true;
       confirm.textContent = '确认投递';
       body.replaceChildren();
-      dialog.querySelector('.dialog-error')?.remove();
+      clearDialog();
       if (!limit.validity.valid) { hint.textContent = '留空投全部，或输入 1～' + ids.length + ' 的整数'; return; }
       hint.textContent = '正在更新名单…';
       debounce = setTimeout(() => load(stamp), 230);

@@ -17,7 +17,7 @@ function parseAddress() {
   } catch { return null; }
 }
 
-export function createAiPanel({ api, click, listen, modal, closeDialog, toast }) {
+export function createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError }) {
   const buttons = [...document.querySelectorAll('[data-ai-preset]')];
   let saved, defaults, preset, revision = 0, busy = false;
   function status(text = '', kind = '') {
@@ -61,11 +61,13 @@ export function createAiPanel({ api, click, listen, modal, closeDialog, toast })
     $('aiTimeout').value = data.timeoutSeconds;
     preset = data.baseUrl === defaults.baseUrl ? 'official' : parseAddress()?.local ? 'local' : 'custom';
     status(data.error || '', 'error');
+    if (data.error) alertUser({title:'AI 配置无法读取',detail:data.error});
     update();
   }
   function choose(next) {
     if (!saved || preset === next) return;
     preset = next;
+    alertUser();
     const sameSaved = (next === 'official' && saved.baseUrl === defaults.baseUrl) ||
       (next === 'local' && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(saved.baseUrl)) ||
       (next === 'custom' && saved.baseUrl !== defaults.baseUrl && !/^http:/.test(saved.baseUrl));
@@ -88,7 +90,7 @@ export function createAiPanel({ api, click, listen, modal, closeDialog, toast })
         !$('aiTimeout').value || !$('aiTimeout').validity.valid ? ['aiTimeout','请填写 5 到 180 之间的整数秒数。'] : null;
       if (missing) {
         status(missing[1],'error');
-        $(missing[0]).focus();
+        onError(Object.assign(new Error(missing[1]),{field:missing[0],route:'ai/'+action}));
         return;
       }
     }
@@ -113,7 +115,10 @@ export function createAiPanel({ api, click, listen, modal, closeDialog, toast })
         toast(message);
       }
     } catch (error) {
-      if (stamp === revision) status(error instanceof TypeError ? '无法连接本地管理台，请检查服务是否运行。' : error.message,'error');
+      if (stamp === revision) {
+        status(error.message,'error');
+        onError(error);
+      }
     } finally {
       if (stamp === revision) { busy = false; update(); }
     }
@@ -121,6 +126,7 @@ export function createAiPanel({ api, click, listen, modal, closeDialog, toast })
   for (const button of buttons) listen(button,'click',() => choose(button.dataset.aiPreset));
   listen($('aiFields'),'input', event => {
     if (!saved) return;
+    alertUser();
     status();
     if (event.target === $('aiBaseUrl')) {
       if ($('aiKey').value) status('接口地址已修改，请重新填写对应密钥。');

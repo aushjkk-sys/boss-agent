@@ -6,7 +6,8 @@ import { createTaskPanel } from './tasks.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
 import { activityPicker } from './activity.js';
 import { createImagePanel } from './resume-image.js';
-import { createDiagnostics } from './diagnostics.js';
+import { createDiagnostics, createTraceViewer } from './diagnostics.js';
+import { createFeedback, requestApi } from './feedback.js';
 import { createAiPanel } from './ai-config.js';
 import { initialDashboard, wireUpdates } from './updates.js';
 import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy } from './job-types.js';
@@ -36,15 +37,12 @@ try {
   if (Array.isArray(saved)) state.favorites = saved.filter(j => typeof j?.id === 'string');
 } catch { /* Storage may be unavailable in a private browser. */ }
 
-async function api(route, data = {}) {
-  const res = await fetch('/api/' + route, {
-    method:'POST', headers:{ 'Content-Type':'application/json', 'X-Boss-Local':'1' }, body:JSON.stringify(data),
-  });
-  const payload = await res.json();
-  if (!res.ok) {
-    const trace = res.headers.get('X-Boss-Trace');
-    throw new Error((payload.error || '操作失败') + (trace ? '（排查编号 ' + trace.slice(0,8) + '）' : ''));
-  }
+const openTrace = createTraceViewer(requestApi);
+const feedback = createFeedback({navigate,login:()=>login(true),openTrace});
+const {alertUser,onError} = feedback;
+async function api(route, data) {
+  const payload = await requestApi(route,data);
+  feedback.resolved(route);
   return payload;
 }
 let toastTimer;
@@ -55,28 +53,12 @@ function toast(message) {
   $('toast').hidden = false;
   toastTimer = setTimeout(() => $('toast').hidden = true, message.length > 26 ? 5600 : 3100);
 }
-function alertUser(message = '') {
-  $('alert').hidden = !message;
-  $('alert').textContent = message;
-}
-function onError(err) {
-  const message = err instanceof TypeError ? '无法连接管理台，请确认本地服务正在运行' : err.message;
-  if ($('dialog').open) {
-    let box = $('dialogBody').querySelector('.dialog-error');
-    if (!box) {
-      box = document.createElement('div');
-      box.className = 'notice warn dialog-error';
-      $('dialogBody').append(box);
-    }
-    box.textContent = message;
-    box.scrollIntoView({ block:'nearest' });
-  } else alertUser(message);
-}
 function listen(node, type, fn) {
   node.addEventListener(type, event => Promise.resolve().then(() => fn(event)).catch(onError));
 }
 function click(id, fn) { listen($(id), 'click', fn); }
 function modal(title, html, foot = '', drawer = false) {
+  feedback.clearDialog();
   $('dialogTitle').textContent = title;
   $('dialogBody').innerHTML = html;
   $('dialogFoot').innerHTML = foot;
@@ -150,12 +132,15 @@ function updateAdvanced() {
 }
 function number(id, factor = 1) {
   const field = $(id);
-  if (field.validity.badInput || field.validity.rangeUnderflow || field.validity.rangeOverflow) throw new Error('请检查薪资、经验和活跃天数');
+  if (field.validity.badInput || field.validity.rangeUnderflow || field.validity.rangeOverflow) {
+    throw Object.assign(new Error(id === 'maxRequiredMonths' ?
+      '经验上限请填写非负整数月。' : '月薪请填写 0 到 100000 之间的数。'),{field:id});
+  }
   if (!field.value) return null;
   return factor === 1 ? Number(field.value) : Math.round(Number(field.value) * factor);
 }
 function prefs() {
-  if (!$('activeDays').disabled && !$('activeDays').validity.valid) throw new Error('招聘者活跃天数应为正整数');
+  if (!$('activeDays').disabled && !$('activeDays').validity.valid) throw Object.assign(new Error('招聘者活跃天数应为正整数'),{field:'activeDays'});
   const p = { ...state.tags, jobTypes:state.jobTypes, jobTypeMode:$('jobTypeMode').value,
     salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
     maxRequiredMonths:number('maxRequiredMonths'), ...activity.read() };
@@ -214,8 +199,8 @@ async function refreshConnection(show = false) {
     $('check').classList.remove('spinning');
   }
 }
-async function login() {
-  if (state.connected) return refreshConnection(true);
+async function login(force = false) {
+  if (state.connected && !force) return refreshConnection(true);
   if (state.busy) return;
   $('connect').disabled = true;
   try {
@@ -230,7 +215,8 @@ async function search() {
   if (state.busy) return;
   commitTags();
   const draft = prefs();
-  if (!draft.cities.length || (!draft.directions.length && !draft.keywords.length)) throw new Error('请先填写岗位方向和工作城市');
+  if (!draft.cities.length) throw Object.assign(new Error('请先填写工作城市，也可选择「全国」。'),{field:'cities'});
+  if (!draft.directions.length && !draft.keywords.length) throw Object.assign(new Error('请先填写岗位方向或搜索关键词。'),{field:'directions'});
   if (!state.connected) { await refreshConnection(); if (!state.connected) return login(); }
   state.busy = true;
   alertUser();
@@ -446,7 +432,7 @@ function renderHistory() {
 function resumeCount() { $('chars').textContent = $('resumeText').value.length.toLocaleString('zh-CN') + ' 字'; }
 async function saveResume() {
   const text = $('resumeText').value;
-  if (!text.trim()) throw new Error('请先填写简历');
+  if (!text.trim()) throw Object.assign(new Error('请先填写简历，或导入本机的纯文本简历。'),{field:'resumeText'});
   const result = await api('resume/save', { text });
   state.savedResume = result.text;
   $('resumeText').value = result.text;
@@ -458,7 +444,7 @@ async function navigate(view, batchId) {
   menuClose();
   clearTimeout(timer);
   revision++;
-  alertUser();
+  feedback.reset();
   if (state.view === 'tasks' && view !== 'tasks') taskPanel.leave();
   if (state.view === 'followups' && view !== 'followups') followupPanel.leave();
   if (state.view === 'jobs' && view !== 'jobs') applicationPanel.leave();
@@ -574,12 +560,12 @@ function wireTags(field) {
 }
 function wire() {
   imagePanel = createImagePanel({ api, click, listen, modal, closeDialog, toast });
-  aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast });
-  applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
+  aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });
+  applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,clearDialog:feedback.clearDialog,
     state, source, prefs, keyOf, navigate, updateUsage, refresh:() => preview(true) });
   taskPanel = createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
     state, prefs, updateUsage, split, fmt });
-  greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog });
+  greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog, onError });
   followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view,button.dataset.detail));
   click('menu', () => {
@@ -591,7 +577,7 @@ function wire() {
   click('shade', menuClose);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') menuClose(); });
   click('check', () => refreshConnection(true));
-  click('connect', login);
+  click('connect', () => login());
   click('close', closeDialog);
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
   wireGuide({ navigate, listen, split });

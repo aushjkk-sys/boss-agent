@@ -310,9 +310,11 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const missingModel = !defaults.modelAvailable && (config.ai || config.mode === 'ai' || typeMode(config.prefs) === 'smart');
     $('taskPreview').disabled = following || !!data.activeId || !!defaults.settingsError || busy || extracting ||
       missingModel || needsExtraction() || hasPendingTerm() || !config.prefs.directions.length;
-    $('taskPreview').title = following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' :
+    $('taskPreview').title = defaults.settingsError || (following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' :
       missingModel ? '请先在「AI 配置」中设置模型' : needsExtraction() ? '请先提取 AI 关键词' :
-      hasPendingTerm() ? '请先添加或清空输入中的筛选词' : '';
+      hasPendingTerm() ? '请先添加或清空输入中的筛选词' : !config.prefs.directions.length ? '请先填写搜索关键词和岗位方向' : '');
+    const hint = $('taskPreview').title || '核对任务后才能发起真实沟通';
+    if ($('taskPreviewHint').textContent !== hint) $('taskPreviewHint').textContent = hint;
   }
   function monitor(task) {
     $('taskTitle').textContent = task.name;
@@ -372,8 +374,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '</b><span class="tc-badge" data-status="' + esc(t.state) + '">' + titles[t.state] +
       '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>').join('') ||
       '<div class="tc-empty">' + icon('history',22) + '<p>还没有任务记录</p><small>启动后可在这里查看进度、复用条件</small></div>');
-    if (data.damaged) alertUser('有 ' + data.damaged + ' 份任务记录无法读取，请核实本机任务文件。');
-    if (data.defaults.settingsError) alertUser(data.defaults.settingsError);
+    alertUser(data.damaged ? '有 ' + data.damaged + ' 份任务记录无法读取，请核实本机任务文件。' : null,'task-files');
+    alertUser(data.defaults.settingsError,'task-settings');
   }
   async function refresh() {
     clearTimeout(timer);
@@ -464,6 +466,16 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       if (viewing && stamp === generation) timer = setTimeout(() => refresh().catch(onError),5000);
     }
   }
+  $('taskForm').addEventListener('invalid',e=>{
+    e.preventDefault();
+    if (e.target !== $('taskForm').querySelector(':invalid')) return;
+    const field = e.target.id;
+    const message = {taskCities:'请填写工作城市，也可填「全国」。', taskKeywords:'请填写搜索关键词。',
+      taskFloor:'最低月薪应为非负数，最多一位小数。',taskCeiling:'最高月薪应为非负数，最多一位小数。',
+      taskLimit:'投递数量应为正整数，留空表示不限。',taskPages:'每组页数应为正整数，留空自动翻到末页。',
+      taskMonths:'经验上限应为非负整数月。',taskDays:'招聘者活跃天数应为正整数。'}[field] || e.target.validationMessage;
+    onError(Object.assign(new Error(message),{field,route:'tasks/preview'}));
+  },true);
   $('taskForm').addEventListener('submit', e => {
     e.preventDefault();
     submit().catch(onError);

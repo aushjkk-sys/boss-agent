@@ -67,6 +67,59 @@ export function deliverySummary(row, rows) {
   return parts.join('。');
 }
 
+// Use a separate modal so inspecting an error never closes a confirmation,
+// navigates away from a running queue, or clears unsaved input.
+export function createTraceViewer(api) {
+  const dialog = $('traceDialog');
+  let rev = 0;
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      $('traceFallback').hidden = true;
+      $('traceCopied').textContent = '已复制';
+    } catch {
+      $('traceFallback').value = text;
+      $('traceFallback').hidden = false;
+      $('traceFallback').select();
+      $('traceCopied').textContent = '请手动复制选中的内容';
+    }
+  }
+  $('traceClose').onclick = ()=>dialog.close();
+  dialog.addEventListener('click',e=>{if (e.target === dialog) dialog.close();});
+  dialog.addEventListener('close',()=>{if (!dialog.open) rev++;});
+  return async trace=>{
+    const stamp = ++rev;
+    $('traceId').textContent = '操作编号 ' + trace;
+    $('traceSummary').textContent = '正在读取本机日志…';
+    $('traceRaw').hidden = $('traceFallback').hidden = true;
+    $('traceRaw').open = false;
+    $('traceDir').textContent = $('traceText').textContent = $('traceCopied').textContent = '';
+    $('traceAI').disabled = $('traceReport').disabled = true;
+    if (!dialog.open) dialog.showModal();
+    try {
+      const data = await api('diagnostics',{trace,limit:250});
+      if (stamp !== rev || !dialog.open) return;
+      const rows = data.records.filter(row=>row.trace === trace);
+      const row = groupDiagnostics(rows)[0];
+      $('traceDir').textContent = '日志目录　' + data.dir + (data.truncated ? '（记录可能不完整）' : '');
+      $('traceAI').disabled = false;
+      $('traceAI').onclick = ()=>copy(diagnosisPrompt(data,row || {trace}));
+      if (!row) {
+        $('traceSummary').textContent = data.writeError || data.readError || '本地近期日志中未找到该编号。请核对日志目录和记录保留时间。';
+        return;
+      }
+      $('traceId').textContent = label(row)+' · '+time(row)+' · '+trace;
+      $('traceSummary').textContent = deliverySummary(row,rows);
+      $('traceRaw').hidden = false;
+      $('traceText').textContent = rows.slice().reverse().map(r=>JSON.stringify(r,null,2)).join('\n\n');
+      $('traceReport').disabled = false;
+      $('traceReport').onclick = ()=>copy(feedbackText(data,rows));
+    } catch {
+      if (stamp === rev) $('traceSummary').textContent = '暂时读不到本机日志。请保留上方操作编号，检查管理台服务和日志目录。';
+    }
+  };
+}
+
 export function createDiagnostics({ api, toast, click, listen }) {
   let errorsOnly = true, rev = 0, data, selected, rows = [];
   const copy = async text => {

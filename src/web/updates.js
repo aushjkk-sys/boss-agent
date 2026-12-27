@@ -20,7 +20,7 @@ export async function initialDashboard(api,progress) {
         if (!ready.startupUpdate) { progress(''); return ready; }
       }
       data.startupUpdate=value;
-    } catch (err) { if (!(err instanceof TypeError)) throw err; }
+    } catch (err) { if (err.code !== 'offline' && err.code !== 'invalid_response') throw err; }
   }
   throw new Error('暂时无法连接管理台，请检查终端后刷新页面。');
 }
@@ -150,7 +150,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
         await reconnect();
       } catch (err) {
         // An interrupted response is not proof of failure. Only read the status.
-        if (err instanceof TypeError) await reconnect();
+        if (err.code === 'offline' || err.code === 'invalid_response') await reconnect();
         else { accept(await call('status'));throw err; }
       } finally {busy=false;render();}
     });

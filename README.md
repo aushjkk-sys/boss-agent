@@ -4,7 +4,9 @@
 >
 > 初始版本为上游 [v0.8.1](https://github.com/gro83j/boss-job-agent/tree/v0.8.1)（提交 [`b621a04`](https://github.com/gro83j/boss-job-agent/commit/b621a04bf141a1d2fe64590a455ac0e9c832654a)）。本仓库保留原始提交历史、版权声明和 [MIT 许可证](LICENSE)。
 
-[English README](README.en.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
+[新手使用说明](docs/新手使用说明.md) · [English README](README.en.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
+
+第一次使用可以在线阅读[图文教程](docs/新手使用说明.md)，也可以下载并解压本仓库的 `master` 源码，双击根目录的[新手使用说明.html](新手使用说明.html)。离线版支持放大截图和复制命令。先练习预览一个岗位，再按需配置 DeepSeek 或接入 Codex。
 
 这个版本可以直接在浏览器中筛岗、投递和跟进 HR。需要接入自己的 Agent 时，也可以用仓库中的 Skill、CLI 和 MCP 服务。**使用本仓库的 Web 管理台，请运行仓库源码。** `npx dsh-boss-job` 获取的是上游发布的 npm 包。
 

@@ -6,16 +6,24 @@ const $ = id => document.getElementById(id);
 const formatTime = t => new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const keyName = 'boss-agent.followup-run';
 const modes = { fixed:'固定模板', random:'随机模板', sequence:'组合发送', ai:'AI 定制' };
+const origins = { me:'我先发', hr:'HR 先发', unknown:'发起人不明' };
+const originLabel = who => who === 'me' ? '仅我先发' : who === 'hr' ? '仅 HR 先发' : '发起人不限';
+function originTag(who) {
+  if (!who) return '';
+  const kind = who === 'me' || who === 'hr' ? who : 'unknown';
+  return '<span class="fu-origin-tag ' + kind + '">' + origins[kind] + '</span>';
+}
 const outcomes = { waiting:'待发送', sending:'正在核对', sent:'发送成功', skipped:'已跳过', pending:'待核实', failed:'失败' };
 
 export function createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError }) {
   const call = (name, data) => api('followups/' + name, data);
   let config, settings, list = [], filter = 'all', syncedAt = 0, focus = 0;
-  let historyChecked = false;
+  let historyChecked = false, initiatorChecked = false, checkingInitiator = false;
   let job, timer, nextAt = 0, busy = false, inFlight = false, controlling = false, visible = false;
   const chosen = new Set();
   const selected = () => list.filter(e => chosen.has(e.key));
   const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
+  const matchesOrigin = e => settings.initiator === 'any' || (initiatorChecked && e.initiator === settings.initiator);
   const onlyImage = () => $('followImage').value === 'only';
   const count = () => chosen.size * (onlyImage() ? 1 :
     (settings.mode === 'sequence' ? settings.templates.length : 1) + Number(!!$('followImage').value));
@@ -46,12 +54,17 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         all:true, due:!hint, waiting:e.direction === 'outgoing' && !e.reason, never:neverReplied(e),
         incoming:e.direction === 'incoming', manual:group === 'manual',
       }[filter];
-      return show && [e.bossName, e.company, e.title, e.bossTitle].join(' ').toLowerCase().includes(q);
+      return show && matchesOrigin(e) && [e.bossName, e.company, e.title, e.bossTitle].join(' ').toLowerCase().includes(q);
     });
   }
   function buttons() {
     $('followSync').disabled = busy || !!job;
     for (const b of $('followFilters').children) b.disabled = busy || !config;
+    for (const b of $('followInitiator').querySelectorAll('button')) {
+      b.disabled = busy || !config;
+      if (b.dataset.initiator) b.setAttribute('aria-pressed', String(b.dataset.initiator === settings?.initiator));
+    }
+    $('followCheckInitiator').hidden = initiatorChecked || checkingInitiator || settings?.initiator !== 'any';
     $('followFields').disabled = busy;
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
     $('followPreview').disabled = busy || !chosen.size || !config || !valid() || !canAI();
@@ -66,11 +79,19 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   function renderList() {
     if (!config) return;
     for (const e of selected()) {
-      if (eligibility(e).hint || (filter === 'never' && !neverReplied(e))) chosen.delete(e.key);
+      if (!matchesOrigin(e) || eligibility(e).hint || (filter === 'never' && !neverReplied(e))) chosen.delete(e.key);
     }
     const rows = filtered();
     const available = rows.filter(e => !eligibility(e).hint);
     const picked = available.filter(e => chosen.has(e.key)).length;
+    const note = $('followOriginHint');
+    note.hidden = !checkingInitiator && !initiatorChecked && settings.initiator === 'any';
+    if (checkingInitiator) note.textContent = '正在查找每段对话的第一条有效消息…';
+    else if (initiatorChecked) {
+      const me = list.filter(e => e.initiator === 'me').length, hr = list.filter(e => e.initiator === 'hr').length;
+      note.textContent = '全部会话中，我先发 ' + me + ' 位，HR 先发 ' + hr + ' 位，发起人不明 ' + (list.length - me - hr) + ' 位。' +
+        (settings.initiator === 'any' ? '' : '已排除发起人不明的会话。');
+    } else note.textContent = '发起人尚未核实，请重新同步。';
     $('followTotal').textContent = rows.length + ' 位';
     $('followAll').disabled = busy || !available.length;
     $('followAll').checked = !!available.length && picked === available.length;
@@ -86,19 +107,20 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         '<span class="fu-initial" aria-hidden="true">' + esc([...name][0]) + '</span><span class="fu-contact">' +
         '<span class="fu-name"><strong>' + esc(name) + (e.followed ? '<em>已跟进</em>' : '') +
         '</strong><span>' + esc(title) + '</span></span>' +
-        '<span class="fu-last" title="' + esc(preview) + '">' + esc(preview || '暂无消息') + '</span>' +
+        '<span class="fu-last" title="' + esc(preview) + '">' + originTag(e.initiator) + esc(preview || '暂无消息') + '</span>' +
         (group === 'manual' ? '<small>' + esc(hint) + '</small>' : '') + '</span>' +
         '<span class="fu-info"><span class="fu-status">' + esc(label) + '</span><time title="' +
         esc(e.time ? formatTime(e.time) : '') + '">' +
         esc(group === 'waiting' ? hint : e.time ? formatTime(e.time) : '时间未知') + '</time></span></label>';
     }).join('') || '<div class="fu-empty">' + icon('followups',32) + '<strong>' +
-      (!syncedAt ? (busy ? (filter === 'never' ? '正在核对聊天历史…' : '正在同步会话…') : '尚未同步会话') :
+      (!syncedAt ? (busy ? (filter === 'never' || checkingInitiator ? '正在核对聊天历史…' : '正在同步会话…') : '尚未同步会话') :
         list.length ? '没有符合筛选条件的会话' : '暂时没有会话') +
       '</strong><span>' + (!syncedAt ? '登录 BOSS 后同步最近的聊天。' : '可调整筛选条件或重新同步。') + '</span></div>';
     const hints = [];
     if (filter === 'never') {
-      hints.push('仅显示 HR 从未回复的会话。职位卡片和平台 PK 提示不算回复。');
-      const unknown = list.filter(e => e.direction === 'outgoing' && !e.reason && e.replyHistory !== 'replied' && !neverReplied(e));
+      hints.push(settings.initiator === 'hr' ? 'HR 先发的会话不属于「从未回复」，可切换到「全部」。' :
+        '仅显示 HR 从未回复的会话。职位卡片和平台 PK 提示不算回复。');
+      const unknown = list.filter(e => matchesOrigin(e) && e.direction === 'outgoing' && !e.reason && e.replyHistory !== 'replied' && !neverReplied(e));
       if (unknown.length) hints.push(unknown.length + ' 位历史不完整，已排除。');
     } else if (filter === 'waiting') hints.push('最后一条消息由我发出，包含此前回复过的 HR。');
     if (rows.length && !available.length && rows.some(e => eligibility(e).group === 'waiting')) {
@@ -134,11 +156,12 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     renderTemplates();
     renderList();
   }
-  async function sync() {
+  async function sync({ checkInitiator = initiatorChecked || settings?.initiator !== 'any' } = {}) {
     if (busy || job) return;
-    const checkHistory = filter === 'never';
+    const checkHistory = filter === 'never' || checkInitiator;
     busy = true;
-    historyChecked = false;
+    checkingInitiator = checkInitiator;
+    historyChecked = initiatorChecked = false;
     chosen.clear();
     list = [];
     syncedAt = 0;
@@ -146,13 +169,14 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     alertUser();
     renderList();
     try {
-      const data = await call('sync', { checkHistory });
+      const data = await call('sync', { checkHistory, checkInitiator });
       list = data.items;
       historyChecked = checkHistory;
+      initiatorChecked = checkInitiator;
       config.quota = data.quota;
       syncedAt = data.now;
     } finally {
-      busy = false;
+      busy = checkingInitiator = false;
       $('followSyncTime').textContent = syncedAt ? '同步于 ' + formatTime(syncedAt) : '同步未完成';
       renderList();
     }
@@ -170,12 +194,12 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:!imageOnly && settings.mode === 'ai' });
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
-      const body = '<div class="fu-review"><strong>' + (filter === 'never' ? '从未回复 · ' : '') +
+      const body = '<div class="fu-review"><strong>' + originLabel(data.initiator) + ' · ' + (filter === 'never' ? '从未回复 · ' : '') +
         (imageOnly ? '仅图片' : modes[settings.mode]) + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认后会向以下真实会话发送消息。' : '本次没有可发送的消息。') + '</p></div>' +
         imageReview(eligible ? image : null,'每位可发送的招聘者将收到一张图片，请核对隐私信息。') +
-        data.entries.map(e => '<section class="fu-review-row"><strong>' + esc(e.bossName) + '</strong> · ' +
+        data.entries.map(e => '<section class="fu-review-row">' + originTag(e.initiator) + '<strong>' + esc(e.bossName) + '</strong> · ' +
           esc([e.company,e.title].filter(Boolean).join(' · ')) + '<p>' + (e.direction === 'incoming' ? 'HR：' : '我：') + esc(e.lastMsg) + '</p>' +
           (e.reason ? '<div class="fu-skip">跳过 · ' + esc(e.reason) + '</div>' :
             e.messages.map(msg => '<div class="fu-bubble">' + esc(msg) + '</div>').join('') +
@@ -210,6 +234,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followProgress').hidden = false;
     $('followSync').disabled = true;
     $('followRunTitle').textContent = { running:'正在跟进', paused:'跟进已暂停', done:'跟进完成', stopped:'跟进已停止' }[job.state];
+    if (job.initiator && job.initiator !== 'any') $('followRunTitle').textContent += ' · ' + originLabel(job.initiator);
     $('followPause').hidden = $('followStop').hidden = !running && !paused;
     $('followPause').disabled = controlling || paused && (inFlight || job.working);
     $('followPause').innerHTML = icon(paused ? 'play' : 'pause',15) + (paused ? '继续' : '暂停');
@@ -295,6 +320,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     visible = true;
     if (!config) {
       config = await call('config');
+      if (!config.settings.initiator) {
+        config = null;
+        throw new Error('当前管理台服务版本较旧，请重启本地 Web 服务后再核对发起人');
+      }
       settings = structuredClone(config.settings);
       renderForm();
     }
@@ -318,7 +347,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     if (!syncedAt || Date.now() - syncedAt > 5 * 60000) await sync();
     else renderList();
   }
-  click('followSync', sync);
+  click('followSync', () => sync());
   click('followSave', async () => {
     if (busy || !settings) return;
     busy = true;
@@ -332,6 +361,16 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     } finally { busy = false; renderList(); }
   });
   listen($('followSearch'), 'input', renderList);
+  click('followInitiator', async e => {
+    const button = e.target.closest('button');
+    if (!button || busy || !config || job) return;
+    if (button.dataset.initiator) settings.initiator = button.dataset.initiator;
+    if (!initiatorChecked && (settings.initiator !== 'any' || button.id === 'followCheckInitiator')) {
+      if (chosen.size) toast('核对发起人后，请重新勾选跟进对象');
+      return sync({ checkInitiator:true });
+    }
+    renderList();
+  });
   click('followFilters', async e => {
     const button = e.target.closest('[data-fu-filter]');
     if (!button || busy || !config) return;

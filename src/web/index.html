@@ -556,6 +556,14 @@
                 <button data-fu-filter="incoming">已回复</button>
                 <button data-fu-filter="manual">需人工</button>
               </div>
+              <div class="fu-origin" id="followInitiator" role="group" aria-label="谁先打招呼">
+                <span>谁先打招呼</span>
+                <button data-initiator="any" aria-pressed="true">不限</button>
+                <button data-initiator="me" aria-pressed="false" title="排除 HR 先发和发起人不明的会话">仅我先发</button>
+                <button data-initiator="hr" aria-pressed="false">仅 HR 先发</button>
+                <button id="followCheckInitiator" title="只读核对最近会话的第一条有效消息">核对发起人</button>
+              </div>
+              <p id="followOriginHint" role="status" hidden></p>
             </div>
             <div class="fu-between fu-select"><label><input type="checkbox" id="followAll">全选可跟进</label>
               <span id="followChosen" role="status"></span><button id="followClear">清空</button>
@@ -597,7 +605,7 @@
             </section>
             <section class="panel fu-box fu-security">
               <h3><i data-icon="shield" data-size="17"></i>发送前逐条核对</h3>
-              <p>会话变化、HR 新回复或文案重复时跳过。面试、薪资、联系方式和简历请求等请在 BOSS 处理。回执不明时停止，不自动补发。</p>
+              <p>指定谁先打招呼后，每条消息发送前都会复核发起人。会话变化、HR 新回复或文案重复时跳过。面试、薪资、联系方式和简历请求等请在 BOSS 处理。回执不明时停止，不自动补发。</p>
             </section>
           </div>
         </div>

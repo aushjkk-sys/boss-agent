@@ -15,13 +15,23 @@
 #followFilters button { border-bottom:2px solid transparent; color:var(--muted); padding:11px 1px; white-space:nowrap }
 #followFilters button[aria-pressed=true] { color:var(--teal-deep); font-weight:600; border-color:var(--teal) }
 #followFilters button:hover { color:var(--teal) }
+.fu-origin { display:flex; align-items:center; gap:5px; flex-wrap:wrap; padding:12px 0; color:var(--muted); font-size:13px; border-top:1px solid var(--line) }
+.fu-origin>span { margin-right:6px }
+.fu-origin button { padding:5px 10px; border-radius:7px; white-space:nowrap; color:#536779 }
+.fu-origin button[aria-pressed=true] { background:var(--mint); color:var(--teal-deep); font-weight:600 }
+.fu-origin button:hover:not(:disabled) { color:var(--teal-deep); background:#effbf7 }
+#followCheckInitiator { margin-left:auto; font-size:12px; color:var(--teal-deep); padding-inline:2px }
+#followOriginHint { font-size:12px; line-height:1.6; margin:-3px 0 12px; color:var(--muted) }
+.fu-origin-tag { display:inline-block; font-size:11px; font-weight:500; color:#53718a; background:#edf2f7; border-radius:4px; padding:1px 5px; margin-right:6px; vertical-align:1px }
+.fu-origin-tag.hr { color:#365da8; background:#edf3ff }
+.fu-origin-tag.me { color:var(--teal-deep); background:var(--mint) }
 .fu-select { background:#f6f9fb; padding:11px 21px; font-size:13px; border-block:1px solid var(--line); color:#536779 }
 #followups input[type=checkbox] { margin:0; width:16px; height:16px; flex:none; padding:0; cursor:pointer; accent-color:var(--teal) }
 #followups input:disabled { cursor:default }
 .fu-select label,.fu-allow { cursor:pointer }
 #followChosen { margin-left:auto }
 #followClear,#followSave,#followAdd { color:var(--teal-deep); font-size:13px; gap:5px; font-weight:500 }
-#followRows { max-height:max(455px,calc(100dvh - 385px)); overflow-y:auto; overscroll-behavior:contain }
+#followRows { max-height:max(390px,calc(100dvh - 455px)); overflow-y:auto; overscroll-behavior:contain }
 .fu-row { display:grid; grid-template-columns:16px 38px minmax(0,1fr) max-content; align-items:center; gap:13px; cursor:pointer; padding:17px 21px; border-bottom:1px solid var(--line) }
 .fu-row:hover { background:#f8fbfb }
 .fu-row.checked { background:#effbf7 }
@@ -119,6 +129,9 @@
   .fu-name span,.fu-last { font-size:12px }
   #followFilters { justify-content:space-between; gap:0 6px }
   #followFilters button { font-size:13px }
+  .fu-origin { gap:3px; font-size:12px }
+  .fu-origin>span { margin-right:3px }
+  .fu-origin button { padding:5px 6px }
   .fu-search { width:52%; padding:6px 8px; gap:4px }
   .fu-search input { font-size:12px }
   #followups h2 { font-size:16px }

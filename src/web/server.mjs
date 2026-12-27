@@ -107,12 +107,39 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     available:() => !busy && !applications.status().activeRunId && !followups.running() });
   let requests = 0, closing = false, startingUpdate = false;
   const updates = createUpdater({ ...updateOptions, env, managed:typeof onUpdated==='function',
-    idle:() => !closing && !requests && !busy && !generating && !extracting && !testing &&
+    idle:() => !closing && server.listening && !requests && !busy && !generating && !extracting && !testing &&
       !tasks.active() && !applications.status().activeRunId && !followups.running() });
   function restart() {
     if (closing) return;
     closing = true;
     server.close(() => onUpdated(updates.status().installed));
+  }
+  // One timer per managed service, independent of how many tabs are open.
+  // A busy service only checks its local locks between remote checks.
+  let idleTimer, idleRunning=false;
+  function scheduleIdle() {
+    clearTimeout(idleTimer);
+    if (!onUpdated || closing || !server.listening || startingUpdate || idleRunning) return;
+    const info=updates.status();
+    if (info.mode!=='idle' || info.installing || info.installed || info.checking) return;
+    const delay=info.waitingForIdle ? Math.min(5000,info.nextCheckInMs) : info.token ? 0 : info.nextCheckInMs;
+    idleTimer=setTimeout(runIdle,delay);
+    idleTimer.unref();
+  }
+  async function runIdle() {
+    if (closing || !server.listening || idleRunning || updates.status().mode!=='idle') return;
+    idleRunning=true;
+    try {
+      await diagnosticScope(env,'web','updates/idle',async()=>{
+        await updates.inspect();
+        // The user can change mode or start a job while Git is checking.
+        const info=updates.status();
+        if (closing || !server.listening || info.mode!=='idle' || !info.token) return;
+        await updates.install({token:info.token,confirm:true});
+        restart();
+      },{quiet:true});
+    } catch { /* The updater keeps the cause for the next status request. */ }
+    finally { idleRunning=false; scheduleIdle(); }
   }
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
     '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
@@ -139,9 +166,13 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     if (updates.busy()) throw new InputError('管理台正在更新，请稍候再操作');
     if (route === '/api/updates/notes') return updates.notes({local:data.local===true});
     if (route === '/api/updates/whats-new') return updates.takeNotes(data.current);
-    if (route === '/api/updates/check') return updates.inspect({force:data.force===true,foreground:data.foreground===true});
-    if (route === '/api/updates/save') return updates.save(data.mode);
-    if (route === '/api/updates/install') return updates.install({token:data.token,confirm:data.confirm});
+    if (['/api/updates/check','/api/updates/save','/api/updates/install'].includes(route)) {
+      try {
+        if (route.endsWith('/save')) return updates.save(data.mode);
+        if (route.endsWith('/check')) return await updates.inspect({force:data.force===true,foreground:data.foreground===true});
+        return await updates.install({token:data.token,confirm:data.confirm});
+      } finally { scheduleIdle(); }
+    }
     if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');
     if (browserActions.has(route) && route !== '/api/followups/next' && followups.running()) {
       throw new InputError('HR 跟进正在使用专用浏览器，请先暂停或等待同步完成');
@@ -370,16 +401,17 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     }
   });
   server.once('listening', () => {
-    if (!onUpdated || updates.status().mode!=='auto' || updates.status().justUpdated) return;
+    const {mode,justUpdated}=updates.status();
+    if (!onUpdated || !['auto','idle'].includes(mode) || justUpdated) return scheduleIdle();
     startingUpdate = true;
     diagnosticScope(env,'web','updates/auto',async () => {
       const info = await updates.inspect();
-      if (closing || info.mode!=='auto' || !info.token) return;
+      if (closing || !server.listening || info.mode!==mode || !info.token) return;
       await updates.install({token:info.token,confirm:true});
       restart();
-    }).catch(()=>{}).finally(()=>{startingUpdate=false;}); // The installed version stays available after a failed check.
+    }).catch(()=>{}).finally(()=>{startingUpdate=false; scheduleIdle();});
   });
-  server.on('close', () => { closing = true; followups.close(); tasks.close(); });
+  server.on('close', () => { closing = true; clearTimeout(idleTimer); followups.close(); tasks.close(); });
   return server;
 }
 

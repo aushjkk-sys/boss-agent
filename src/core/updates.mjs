@@ -16,7 +16,7 @@ const official = /^(?:https:\/\/gitee\.com\/|git@gitee\.com:|ssh:\/\/git@gitee\.
 const minute = 60 * 1000;
 const checkInterval = 5 * minute;
 const readPackage = root => JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
-const modes = ['notify','auto','manual'];
+const modes = ['notify','auto','idle','manual'];
 const check = (ok, reason) => { if (!ok) throw new UpdateError(reason); };
 const taskBusy = '有投递、跟进或其他操作尚未结束，请在空闲时更新';
 const notClone = '没有找到本项目的 Git 仓库，请用 Git 克隆 Gitee 项目后再更新';
@@ -55,6 +55,8 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     }
   }
   let pending, release, checkedAt, issue='', blocked='', token='', installing=false, installed='';
+  // The worker that installed this version has just verified the remote.
+  if (mode==='idle' && justUpdated===current) checkedAt=now();
   const call = (...args) => git(root,args);
   const available = () => !!release && stable.test(current) && compareVersions(release.tag,current)>0 && !installed;
   // The service owns both the cache and the schedule. A visible page can
@@ -70,9 +72,11 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     return !idle() || !!(owner && !owner.dead);
   };
   function status() {
+    const waiting = managed && available() && !blocked && !issue && !installing && occupied();
     const reason = !managed ? '请通过 npm run web 启动管理台后安装更新' :
-      blocked || (available() && !installing && occupied() ? taskBusy : '');
+      blocked || (waiting ? taskBusy : '');
     return {current, latest:release?.tag, available:available(), mode, checkedAt, checking:!!pending, justUpdated:justUpdated===current,
+      waitingForIdle:mode==='idle' && waiting,
       nextCheckInMs:mode==='manual' ? null : checkDelay(), checkOnReturn:mode!=='manual' && checkDelay(true)===0,
       installing, installed, issue:issue || settingsIssue, blocked:reason, managed, notesPending:inbox.pending(),
       token:available() && !issue && !reason && !pending && !installing ? token : ''};
@@ -80,7 +84,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
   function save(value) {
     check(modes.includes(value),'请选择有效的更新方式');
     check(!installing,'正在更新，请稍候');
-    check(value!=='auto' || managed,'请通过 npm run web 启动管理台后开启自动更新');
+    check(managed || !['auto','idle'].includes(value),'请通过 npm run web 启动管理台后开启自动更新');
     mkdirSync(folder,{recursive:true});
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {

@@ -381,6 +381,7 @@ test('管理台更新接口只准本机同源操作，嵌入式服务、未确�
   const {post,url}=await serve(t,f);
   await post('updates/save',{mode:'auto'},403,'https://example.com');
   await post('updates/save',{mode:'auto'},400);
+  await post('updates/save',{mode:'idle'},400);
   assert.equal((await post('updates/status')).managed,false);
   assert.equal((await post('updates/check')).token,'');
   await post('updates/install',{confirm:true,token:'invented'},400);
@@ -421,7 +422,7 @@ test('空闲时通过 Web 安装并重启，更新过程中拦截其他写操作
   assert.equal(f.local('rev-parse','HEAD'),target);
 });
 
-test('仅自动模式在服务启动时安装一次，重启后不循环',async t=>{
+test('原启动时模式安装一次，重启后不循环',async t=>{
   const f=fixture(t);
   const target=f.release('1.3.0');
   f.publish('tag','v1.3.0');
@@ -436,6 +437,109 @@ test('仅自动模式在服务启动时安装一次，重启后不循环',async 
   const second=await serve(t,f,{updateOptions:{...f.options,justUpdated:'v1.3.0'},onUpdated:()=>assert.fail('重启循环')});
   assert.equal((await second.post('updates/status')).justUpdated,true);
   assert.equal(f.calls.length,checks);
+});
+
+async function checked(post) {
+  const until=Date.now()+10000;
+  do {
+    const value=await post('updates/status');
+    if (value.checkedAt!=null && !value.checking) return value;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  } while (Date.now()<until);
+  assert.fail('未完成后台检查');
+}
+
+test('空闲模式切换后无需页面驱动即可发现新版，跟进锁释放后自动安装且只重启一次',async t=>{
+  const f=fixture(t);
+  const target=f.release('1.3.0');
+  f.publish('tag','-a','v1.3.0','-m','release');
+  const restarts=[];
+  const {post,server}=await serve(t,f,{onUpdated:tag=>restarts.push(tag)});
+  const lock=acquireApplyLock(f.env,{followupId:'busy'});
+  try {
+    assert.equal((await post('updates/save',{mode:'idle'})).mode,'idle');
+    assert.equal(f.make().status().mode,'idle');
+    const data=await checked(post);
+    assert.ok(data.available && data.waitingForIdle);
+    assert.equal(data.token,'');
+    assert.match(versionNotice(data,data.current),/等待.*空闲/);
+    assert.equal(f.calls.filter(([cmd])=>cmd==='ls-remote').length,1);
+    assert.ok(!f.calls.some(([cmd])=>cmd==='fetch' || cmd==='merge'));
+    assert.equal(f.local('rev-parse','HEAD'),f.start);
+  } finally { lock.release(); }
+  // Do not issue a status/check request after releasing the lock.
+  await once(server,'close',{signal:AbortSignal.timeout(22000)});
+  assert.deepEqual(restarts,['v1.3.0']);
+  assert.equal(f.local('rev-parse','HEAD'),target);
+  assert.equal(f.calls.filter(([cmd])=>cmd==='merge').length,1);
+  assert.equal(f.calls.filter(([cmd])=>cmd==='ls-remote').length,2);
+  const count=f.calls.length;
+  const fresh=await serve(t,f,{onUpdated:()=>assert.fail('不能循环重启'),updateOptions:{...f.options,justUpdated:'v1.3.0'}});
+  const status=await fresh.post('updates/status');
+  assert.equal(status.mode,'idle');
+  assert.ok(status.justUpdated && status.nextCheckInMs>290000);
+  assert.equal(f.calls.length,count);
+});
+
+test('空闲模式启动后遇未完成的浏览器操作先等待，切换成提醒或手动会撤销待安装',async t=>{
+  const f=fixture(t);
+  f.make().save('idle');
+  let started,release;
+  const checking=new Promise(resolve=>{started=resolve;});
+  const finish=new Promise(resolve=>{release=resolve;});
+  const {post}=await serve(t,f,{onUpdated:()=>assert.fail('不能重启'),handlers:{
+    boss_doctor:async()=>{started();await finish;return {};}
+  }});
+  assert.equal((await checked(post)).available,false);
+  f.release('1.3.0');
+  f.publish('tag','v1.3.0');
+  const active=post('connection');
+  await Promise.race([checking,active.then(()=>assert.fail('检查未开始'))]);
+  try {
+    const info=await post('updates/check',{force:true});
+    assert.equal(info.waitingForIdle,true);
+    assert.equal(info.token,'');
+    assert.equal((await post('updates/save',{mode:'notify'})).waitingForIdle,false);
+  } finally { release();await active; }
+  assert.ok((await post('updates/check')).token);
+  await post('updates/save',{mode:'manual'});
+  assert.equal((await post('updates/status')).mode,'manual');
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  assert.ok(!f.calls.some(([cmd])=>cmd==='fetch' || cmd==='merge'));
+});
+
+test('空闲检查期间更换模式不安装，工作区有改动也不会重启',async t=>{
+  const f=fixture(t);
+  f.release('1.3.0');
+  f.publish('tag','v1.3.0');
+  let started,release;
+  const checking=new Promise(resolve=>{started=resolve;});
+  const finish=new Promise(resolve=>{release=resolve;});
+  const git=async (root,args)=>{
+    if (args[0]==='ls-remote') {started();await finish;}
+    return f.options.git(root,args);
+  };
+  const {post}=await serve(t,f,{updateOptions:{...f.options,git},onUpdated:()=>assert.fail('不能重启')});
+  await post('updates/save',{mode:'idle'});
+  try {
+    await checking;
+    assert.equal((await post('updates/status')).checking,true);
+    await post('updates/save',{mode:'auto'});
+  } finally { release(); }
+  const stopped=await checked(post);
+  assert.equal(stopped.mode,'auto');
+  assert.ok(stopped.available && stopped.token);
+  const draft=join(f.root,'draft.txt');
+  writeFileSync(draft,'不能覆盖');
+  await post('updates/save',{mode:'idle'});
+  const blocked=await checked(post);
+  assert.match(blocked.blocked,/本地改动/);
+  assert.equal(blocked.waitingForIdle,false);
+  assert.equal(blocked.token,'');
+  assert.match(versionNotice(blocked,blocked.current),/跳过自动更新/);
+  assert.equal(readFileSync(draft,'utf8'),'不能覆盖');
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  assert.ok(!f.calls.some(([cmd])=>cmd==='fetch' || cmd==='merge'));
 });
 
 test('启动时遇到任务锁或断网会跳过安装，手动模式完全不访问远端',async t=>{

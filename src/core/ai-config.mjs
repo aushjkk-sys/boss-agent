@@ -147,7 +147,7 @@ async function completion(config, fetchImpl, step, messages, maxTokens) {
 }
 
 export async function requestCompletion(env, fetchImpl, prompt, fields, maxTokens = 240) {
-  const step = fields.keywords ? 'keywords' : fields.directions ? 'judge' : fields.resume ? 'greeting' : 'followup';
+  const step = fields.keywords ? 'keywords' : fields.directions ? 'judge' : fields.resume ? 'greeting' : fields.jd ? 'jobType' : 'followup';
   return completion(readConfig(env), fetchImpl, step, [
     { role:'system', content:prompt }, { role:'user', content:JSON.stringify(fields) },
   ], maxTokens);

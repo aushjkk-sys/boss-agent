@@ -12,9 +12,10 @@ import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/
 import { contactRecruiterKey, recordSeen, loadTracker, markJobStatus } from '../core/tracker.mjs';
 import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
 import { imageId } from '../core/resume-image.mjs';
-import { InputError } from './workspace.mjs';
+import { InputError, typeHints } from './workspace.mjs';
+import { typeMode, TYPE_CONFLICT, TYPE_UNKNOWN } from './job-types.js';
 import { connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
-import { check, cityKey, companyKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, allowDecision } from './task-rules.mjs';
+import { check, cityKey, companyKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, decisionReason, judgeMissingType } from './task-rules.mjs';
 import { activeState, createTaskStore, publicTask } from './task-store.mjs';
 
 const normalTimer = (fn, ms) => {
@@ -40,10 +41,16 @@ function finish(task, state, reason) {
 }
 const label = job => job.title + ' · ' + job.company;
 const pair = (task) => groupAt(task.config, task.group);
+const typeContext = prefs => ({ jobTypeMode:typeMode(prefs), jobTypes:prefs.jobTypes.join('、') || '不限' });
+function countFiltered(counts, reason) {
+  counts.filtered++;
+  if (reason === TYPE_CONFLICT) counts.typeConflict = (counts.typeConflict || 0) + 1;
+  if (reason === TYPE_UNKNOWN) counts.typeUnknown = (counts.typeUnknown || 0) + 1;
+}
 
 export function createTaskCenter({ env = process.env, now = Date.now, random = Math.random,
   getIdentity = sessionIdentity, connect = connectBrowser, resolve = resolveCities, search = searchTaskPage,
-  contact = contactJob, detail = readApplicationDetail, judge = classifyTaskJob, generate, imageOptions,
+  contact = contactJob, detail = readApplicationDetail, judge = classifyTaskJob, judgeType, generate, imageOptions,
   schedule = normalTimer, port = () => 0, available = () => true } = {}) {
   const store = createTaskStore(env, now);
   let plan, current, lease, cancel, working = false, starting = false, closed = false;
@@ -127,8 +134,14 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       check(await identity() === task.account, '登录已失效或账号已切换，请使用原账号');
       check(!closed && available(), '请先结束其他浏览器操作');
       check(settingsFor(task.config, env).version === task.version, '招呼语、简历或 AI 配置已更新，请重新创建任务');
+      // A checkpoint created before the policy picker was confirmed under strict matching.
+      // Verify its original fingerprint before migrating the saved scope.
+      if (!fresh && task.config.prefs.jobTypeMode === undefined) {
+        task.config.prefs.jobTypeMode = 'strict';
+        task.version = settingsFor(task.config, env).version;
+      }
       current = task;
-      identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId});
+      identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId,...typeContext(task.config.prefs)});
       record(fresh ? 'task.created' : 'task.resumed');
       if (!fresh && task.reason?.includes(PAUSE_REASON) && task.priorPending && task.config.mode === 'platform') {
         task.recheckId = task.queue[0]?.id;
@@ -190,6 +203,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     store.write(task);
     cancel = schedule(() => diagnosticScope(env,'task',task.queue.length ? 'apply' : 'search',() => runStep(task),{
       taskId:task.id, group:task.group+1, page:task.page, ...pair(task), ai:task.config.ai, hasImage:!!task.config.imageId,
+      ...typeContext(task.config.prefs),
     }), wait);
   }
   const interrupted = new Error('任务已中断');
@@ -254,7 +268,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const seen = new Set(task.ids);
     const valid = [], rejected = new Map();
     const skip = reason => {
-      task.counts.filtered++;
+      countFiltered(task.counts, reason);
       rejected.set(reason,(rejected.get(reason) || 0)+1);
     };
     for (const raw of jobs) {
@@ -268,6 +282,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       valid.push(card);
       const reason = filterCard(card, config, { city, query });
       if (reason) { skip(reason); continue; }
+      if (!config.ai && typeMode(config.prefs) === 'loose' && !typeHints(card, config.prefs).length) {
+        task.counts.typeKept = (task.counts.typeKept || 0) + 1;
+      }
       task.queue.push(card);
     }
     if (valid.length) recordSeen(valid, env, { now:now(), warn:message => { throw new Error(message); } });
@@ -277,10 +294,11 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       result:repeated ? 'repeated' : task.more ? 'more' : 'last'});
     task.loaded = true;
     task.nextSearch = now() + 2500 + Math.floor(random() * 2001);
+    const typeSkips = [TYPE_CONFLICT,TYPE_UNKNOWN].filter(r => rejected.has(r)).map(r => '，' + r + ' ' + rejected.get(r)).join('');
     log(task, now, city + ' · ' + query + ' · 第 ' + task.page + ' 页',
       repeated ? '结果重复，本组停止翻页' :
         '搜索到 ' + jobs.length + ' 个，待核对 ' + task.queue.length + ' 个' +
-        (task.more ? '' : '，本组最后一页'));
+        typeSkips + (task.more ? '' : '，本组最后一页'));
   }
   async function applyOne(task, session) {
     const card = task.queue[0];
@@ -352,9 +370,17 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
               try { decision = await judge(live, config.prefs, env); }
               catch (err) { failure('ai.judge',err); throw new Error('AI 判断失败'); }
               verify(task);
-              if (!allowDecision(decision, config.prefs)) { excluded = 'AI 判断方向或招聘类型不符'; return null; }
+              excluded = decisionReason(decision, config.prefs, card);
+              if (!excluded && typeMode(config.prefs) === 'loose' && !decision.types.length && !typeHints(card, config.prefs).length) {
+                task.counts.typeKept = (task.counts.typeKept || 0) + 1;
+              }
+            } else if (typeMode(config.prefs) === 'smart' && !typeHints(card, config.prefs).length) {
+              await verifyIdentity(task, session.port);
+              task.counts.typeChecks = (task.counts.typeChecks || 0) + 1;
+              excluded = await judgeMissingType(live, config.prefs, env, judgeType);
+              verify(task);
             }
-            return live;
+            return excluded ? null : live;
           },
           reserve() {
             verify(task);
@@ -377,7 +403,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     }
     if (entry.status === 'skipped' || entry.status === 'already_greeted') {
       record('apply.skipped','skip',{reason:excluded || entry.reason || entry.status});
-      if (excluded) task.counts.filtered++;
+      if (excluded) countFiltered(task.counts, excluded);
       else task.counts.duplicates++;
       log(task, now, label(card), excluded || '曾经沟通或已处理，已跳过', 'skip');
     } else {

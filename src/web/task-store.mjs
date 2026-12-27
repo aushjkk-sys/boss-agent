@@ -76,5 +76,6 @@ export function publicTask(task, ownerPort, now, details = false) {
     phase:activeState(state) ? task.phase : '', current:task.current || '',
     delayMs:state === 'running' ? Math.max(0, task.nextAt - now) : 0,
     port:activeState(state) ? ownerPort : null,
-    ...(details ? { config, log:task.log } : {}) };
+    ...(details ? { config:config.prefs.jobTypeMode === undefined
+      ? { ...config, prefs:{ ...config.prefs, jobTypeMode:'strict' } } : config, log:task.log } : {}) };
 }

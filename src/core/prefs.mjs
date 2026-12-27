@@ -7,6 +7,7 @@ export const DEFAULT_PREFS = {
   cities: [],
   directions: [],
   jobTypes: [],
+  jobTypeMode: 'loose',
   maxRequiredMonths: null,
   salary: { floor: null, ceiling: null, currency: 'CNY' },
   experienceMonths: null,

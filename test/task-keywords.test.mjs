@@ -31,7 +31,10 @@ test('程序按用户原词拆分方向和性质，不擅自增加搜索词或�
   assert.throws(()=>taskConfig({...base,keywordSource:'local',prefs:{...base.prefs,keywords:['校招']}}),/具体岗位/);
   const test = (title,exp) => filterCard({title,exp,city:'南京',tags:[]},local,{city:'全国'});
   assert.equal(test('外卖员','在校/应届'),'');
-  assert.match(test('外卖员','经验不限'),/招聘类型/);
+  assert.equal(local.prefs.jobTypeMode,'loose');
+  assert.equal(test('外卖员','经验不限'),'');
+  const strict = {...local,prefs:{...local.prefs,jobTypeMode:'strict'}};
+  assert.equal(filterCard({title:'外卖员',exp:'经验不限',tags:[]},strict,{city:'全国'}),'招聘类型未标明');
   assert.match(test('销售','在校/应届'),/岗位方向/);
 });
 
@@ -190,7 +193,9 @@ test('预览按编辑后的方向匹配，原搜索词和招聘类型不变，�
   const checkTitle = title => filterCard({title,tags:[],city:'杭州'},config,{city:'全国'});
   assert.equal(checkTitle('智能代理研发实习生'),'');
   assert.match(checkTitle('智能体研发实习生'),/岗位方向/);
-  assert.match(checkTitle('智能代理开发工程师'),/招聘类型/);
+  assert.equal(checkTitle('智能代理开发工程师'),'');
+  assert.equal(filterCard({title:'智能代理开发工程师',tags:[],city:'杭州'},
+    {...config,prefs:{...config.prefs,jobTypeMode:'strict'}},{city:'全国'}),'招聘类型未标明');
   assert.equal((await post('list',{})).items.length,0);
 });
 

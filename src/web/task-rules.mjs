@@ -1,11 +1,13 @@
 import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
-import { loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { classifyJobType, loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { failure, record } from '../core/diagnostics.mjs';
 import { loadResume } from '../core/resume.mjs';
 import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
 import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
+import { typeMode, typeReason } from './job-types.js';
 
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
@@ -61,7 +63,7 @@ export function settingsFor(config, env) {
   requireImage(env,config.imageId);
   const base = loadGreetingSettings(env);
   if (config.mode === 'sequence') check(base.sequence, '请先在招呼语设置中保存组合模板');
-  const model = config.mode === 'ai' || config.ai ? aiStatus(env) : null;
+  const model = config.mode === 'ai' || config.ai || typeMode(config.prefs) === 'smart' ? aiStatus(env) : null;
   if (model) check(model.available, model.error || '请先在「AI 配置」设置模型服务');
   const settings = validateGreetingSettings({ ...base, mode:config.mode,
     provider:config.mode === 'ai' ? 'api' : base.provider });
@@ -74,11 +76,6 @@ export const totalGroups = config => config.prefs.cities.length * config.prefs.k
 export function groupAt(config, index) {
   const { cities, keywords } = config.prefs;
   return { city:cities[Math.floor(index / keywords.length)], query:keywords[index % keywords.length] };
-}
-
-function typeMatches(accepted, types) {
-  return !accepted.length || types.some(t => accepted.includes(t) ||
-    (accepted.includes('校招') && ['春招','秋招'].includes(t)));
 }
 
 function directionMatches(card, directions) {
@@ -121,14 +118,32 @@ export function filterCard(card, config, group) {
   const { prefs, ai } = config;
   if (group.city !== '全国' && cityKey(card.city) !== cityKey(group.city)) return '工作城市不符';
   if (!ai && !directionMatches(card, prefs.directions)) return '标题和标签未匹配岗位方向';
-  const types = /实习/.test(card.title) ? ['实习'] : typeHints(card);
-  if (!ai && !typeMatches(prefs.jobTypes, types)) return '招聘类型不符或未标明';
   const { rejected } = applyFilters([card], filterPrefs(prefs, { mode:'broad' }));
-  return rejected[0]?.reasons.join('，') || '';
+  if (rejected.length) return rejected[0].reasons.join('，');
+  return ai ? '' : typeReason(prefs, typeHints(card, prefs));
 }
 
-export function allowDecision(result, prefs) {
-  check(typeof result?.matches === 'boolean' && Array.isArray(result.types) &&
-    result.types.every(t => JOB_TYPES.includes(t)), 'AI 判断结果无效，本轮已停止');
-  return result.matches && typeMatches(prefs.jobTypes, result.types);
+function checkedTypes(result) {
+  check(Array.isArray(result?.types) && result.types.every(t => JOB_TYPES.includes(t)), 'AI 判断结果无效，本轮已停止');
+  return result.types;
+}
+
+export function decisionReason(result, prefs, card) {
+  check(typeof result?.matches === 'boolean', 'AI 判断结果无效，本轮已停止');
+  const types = checkedTypes(result);
+  if (!result.matches) return 'AI 判断岗位方向不符';
+  // Never discard explicit evidence on the card merely because the JD returned no type.
+  return typeReason(prefs, !types.length && typeMode(prefs) !== 'strict' ? typeHints(card, prefs) : types, true);
+}
+
+export async function judgeMissingType(live, prefs, env, judgeType = classifyJobType) {
+  try {
+    const types = checkedTypes(await judgeType(live, env));
+    const reason = typeReason(prefs, types, true);
+    record('ai.jobType', 'info', { result:types.join('、') || '未标明', reason });
+    return reason;
+  } catch (err) {
+    failure('ai.jobType', err);
+    throw new Error('AI 判断失败');
+  }
 }

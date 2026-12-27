@@ -17,6 +17,8 @@ import { loadResume } from '../core/resume.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { contactRecruiterKey } from '../core/tracker.mjs';
 import { InputError } from './workspace.mjs';
+import { judgeMissingType } from './task-rules.mjs';
+import { typeMode } from './job-types.js';
 
 const check = (ok, reason) => { if (!ok) throw new InputError(reason); };
 const minute = 60000;
@@ -26,6 +28,7 @@ export const safeReason = reason => {
   const text = String(reason || '');
   if (text.includes(PAUSE_REASON)) return PAUSE_REASON;
   if (text.includes(LAST_REASON)) return LAST_REASON;
+  if (/AI 判断/.test(text)) return 'AI 判断失败，未投递该岗位，任务已停止';
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
   if (/安全验证|频繁操作|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
@@ -95,12 +98,12 @@ const isActive = run => ['running','paused'].includes(run?.state);
 // One server-owned preview, then one short-lived run. No worker, timers or
 // saved confirmation: only a fresh, single-use ticket can advance one posting.
 export function createApplications({ workspace, env, now = Date.now, getIdentity = sessionIdentity,
-  connect = connectBrowser, contact = contactJob, generate, random = Math.random, imageOptions }) {
+  connect = connectBrowser, contact = contactJob, detail = readApplicationDetail, judgeType, generate, random = Math.random, imageOptions }) {
   let plan, run, working = false, nextAt = 0;
   const expired = task => now() >= task.until || dateKey(now()) !== task.day;
   const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的沟通统计文件'); } });
-  const version = settings => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '',
-    apiVersion:usesModelApi(settings) ? aiStatus(env).version : undefined });
+  const version = (settings, typeChecks) => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '',
+    apiVersion:usesModelApi(settings) || typeChecks ? aiStatus(env).version : undefined });
   const identity = async port => {
     try { return await getIdentity(env, port); } catch { return null; }
   };
@@ -126,17 +129,21 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     const result = planSelectedJobs({ jobs:batch.jobs, greetings:batch.greetings, limit, env, now:now() });
     const cards = new Map(batch.jobs.map(job => [job.id, job]));
     const entries = result.selected.map(item => ({ job:cards.get(item.id), item, status:'waiting', reason:'' }));
+    const typeChecks = entries.filter(e => e.job.needsTypeCheck).length;
     const demo = batch.meta.kind === 'demo';
     working = true;
     try {
       const account = entries.length && !demo ? await identity() : null;
-      const model = usesModelApi(settings) ? aiStatus(env) : null;
+      const model = usesModelApi(settings) || typeChecks ? aiStatus(env) : null;
+      if (typeChecks && !demo) check(model.available, model.error || '智能补判需要先在「AI 配置」设置模型服务');
       const token = account ? randomUUID() : null;
       if (token) plan = { token, entries, picture, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
-        day:usage.day, version:version(settings), until:now() + 10 * minute };
+        day:usage.day, typeChecks, version:version(settings, typeChecks), until:now() + 10 * minute };
       return { token, demo, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
+        typeChecks, jobTypes:batch.prefs.jobTypes, jobTypeMode:typeMode(batch.prefs),
         modelLabel:model?.available ? model.label : undefined,
         selected:entries.map(({ job, item }) => ({ ...publicCard(job), greetingSource:item.greetingSource,
+          needsTypeCheck:job.needsTypeCheck,
           messages:item.greetingMessages || (item.greeting ? [item.greeting] : []), intervalSeconds:item.intervalSeconds })),
         skipped:result.skipped.map(({ id, title, company, reason }) => ({ id, title, company,
           reason:reason.replace(/本地已标记为 (\w+)/, (_, key) => titles[key] || '已处理') })) };
@@ -168,7 +175,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       const batch = workspace.applicationBatch(agreed.source, agreed.entries.map(e => e.job.id), agreed.prefs);
       check(batch.meta.kind !== 'demo' && batch.meta.time === agreed.timestamp &&
         settingsVersion(batch.jobs) === settingsVersion(agreed.entries.map(e => e.job)), '岗位批次已变化，请重新预览');
-      check(!expired(agreed) && version(loadGreetingSettings(env)) === agreed.version, '预览已过期或设置已变化，请重新预览');
+      check(!expired(agreed) && version(loadGreetingSettings(env), agreed.typeChecks) === agreed.version, '预览已过期或设置已变化，请重新预览');
       quota();
       run = { ...agreed, id:randomUUID(), ticket:randomUUID(), state:'running', reason:'', until:now() + 30 * minute };
     } finally { working = false; }
@@ -197,7 +204,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     working = true;
     run.ticket = randomUUID();
     entry.status = 'sending';
-    identify({runId:run.id,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture});
+    identify({runId:run.id,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture,
+      jobTypeMode:typeMode(run.prefs),jobTypes:run.prefs.jobTypes.join('、') || '不限'});
     identifyJob(entry.job);
     let session, interrupted = false, reserved = false, excluded = '';
     const verifyScope = () => {
@@ -206,7 +214,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         interrupted = true;
         throw new InputError('任务已暂停或停止');
       }
-      check(version(loadGreetingSettings(env)) === run.version, '简历或招呼语设置已变化');
+      check(version(loadGreetingSettings(env), run.typeChecks) === run.version, '简历、AI 配置或招呼语设置已变化');
       requireImage(env,run.picture);
     };
     try {
@@ -225,7 +233,15 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
           contactRecruiterKey(job, env);
           return contact(job, { ...options,
             onSkip:why => { excluded = why; },
-            prepareJob:(cdp, card) => readApplicationDetail(cdp, card, run.prefs, evalJs, why => { excluded = why; }),
+            async prepareJob(cdp, card) {
+              const live = await detail(cdp, card, run.prefs, evalJs, why => { excluded = why; });
+              if (!live || !entry.job.needsTypeCheck) return live;
+              check(await identity(session.port) === run.identity, '账号已变化');
+              verifyScope();
+              excluded = await judgeMissingType(live, run.prefs, env, judgeType);
+              verifyScope();
+              return excluded ? null : live;
+            },
             reserve() {
               options.reserve();
               reserved = true;

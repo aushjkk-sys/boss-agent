@@ -18,7 +18,7 @@ const cleanupDates = new Map();
 const writeErrors = new Map();
 const issue = status => ['error','pending','warn'].includes(status);
 const fields = new Set(('runId taskId jobId bossId bossName company title city query page group index step total count ' +
-  'mode ai sourceType imageOnly hasImage imageType size width height statusCode transport connected receipt ' +
+  'mode ai jobTypeMode jobTypes sourceType imageOnly hasImage imageType size width height statusCode transport connected receipt ' +
   'mid previousMid result reason confirmed attempted pending elapsedMs counts delayMs direction history initiator ' +
   'error errorCode errorName stack cause advice code exitCode').split(' '));
 

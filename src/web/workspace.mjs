@@ -8,6 +8,7 @@ import { applyFilters, salaryMinFrom } from '../core/filter.mjs';
 import { readCityCache } from '../core/city.mjs';
 import { getDailyUsage } from '../core/safety.mjs';
 import { listTrackedJobs, loadTracker } from '../core/tracker.mjs';
+import { DEFAULT_TYPE_MODE, TYPE_MODES, typeMode, typeReason } from './job-types.js';
 
 export class InputError extends Error {}
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -32,7 +33,8 @@ export function editable(prefs, catalog = []) {
       catalog.find(item => item.code === String(c?.code))?.name || str(c?.code)));
   }
   const { floor = null, ceiling = null, mode } = prefs.salary || {};
-  return { ...out, salary: { floor, ceiling, mode: mode === 'overlap' ? 'overlap' : 'floor' },
+  return { ...out, jobTypeMode:prefs.jobTypeMode ?? DEFAULT_TYPE_MODE,
+    salary: { floor, ceiling, mode: mode === 'overlap' ? 'overlap' : 'floor' },
     maxRequiredMonths: prefs.maxRequiredMonths ?? null, activeDays: prefs.activeDays ?? null,
     ...(prefs.activeStatus ? {activeStatus:prefs.activeStatus} : {}) };
 }
@@ -46,6 +48,8 @@ export function validatePrefs(data) {
     clean[field] = stringList(arr);
   }
   check(clean.jobTypes.every(t => JOB_TYPES.includes(t)), '招聘类型无效');
+  clean.jobTypeMode = data.jobTypeMode === undefined ? DEFAULT_TYPE_MODE : data.jobTypeMode;
+  check(typeof clean.jobTypeMode === 'string' && Object.hasOwn(TYPE_MODES,clean.jobTypeMode), '招聘类型筛选模式无效');
   check(['','online','today'].includes(data.activeStatus ?? ''), '招聘者活跃状态无效');
   check(!data.activeStatus || data.activeDays == null, '请只选择一种活跃范围');
   if (data.activeStatus) clean.activeStatus = data.activeStatus;
@@ -155,29 +159,41 @@ function batch(id, kind, time, payload) {
   return { meta, jobs, drafts, contacts };
 }
 
-// One conservative local hint for unclassified cards. Never manufacture an AI recommendation.
-export function typeHints(job) {
+// Respect an existing report classification. A missing type is not a refusal.
+export function typeHints(job, prefs) {
+  const strict = prefs?.jobTypeMode === 'strict';
+  if (job.analysis && (strict || job.analysis.jobTypes.length)) return job.analysis.jobTypes;
+  // An internship often carries a generic 在校/应届 experience label.
+  if (/实习/.test(job.title)) return ['实习'];
   const text = [job.title, job.exp, ...job.tags].join(' ');
   const types = JOB_TYPES.filter(t => text.includes(t));
   if (/应届|在校|校园招聘/.test(text) && !types.includes('校招')) types.push('校招');
-  if (!types.length && /[1-9]\d*\s*年/.test(job.exp)) types.push('社招');
+  if (!strict) {
+    for (const [label,alias] of [['社招','社会招聘'],['春招','春季招聘'],['秋招','秋季招聘']]) {
+      if (text.includes(alias) && !types.includes(label)) types.push(label);
+    }
+  }
+  // A range with a positive lower bound indicates experienced hiring. A ceiling
+  // like "1年以内" or "0-1年" does not. Preserve the older rule for strict tasks.
+  const experienced = strict ? /[1-9]\d*\s*年/.test(job.exp) :
+    /^\s*[1-9]\d*\s*(?:[-~至–—]\s*\d+\s*)?年(?:以上)?\s*$/.test(job.exp);
+  if (!types.length && experienced) types.push('社招');
   return types;
 }
 
 function reasonFor(job, types, prefs, source) {
   const { rejected } = applyFilters([job], filterPrefs(prefs, { mode: 'broad' }));
   if (rejected.length) return rejected[0].reasons.join('，');
-  const { directions, jobTypes } = prefs;
+  const { directions } = prefs;
   if (job.analysis) {
-    return broadDecision(job.analysis, { directions: directions.length ? directions : source.directions, jobTypes });
+    // Respect the report's direction and explicit refusal, then apply the Web type policy once.
+    return broadDecision(job.analysis, { directions: directions.length ? directions : source.directions, jobTypes:[] }) ||
+      typeReason(prefs, types);
   }
   const queries = prefs.keywords.length ? prefs.keywords : directions;
   if (queries.length && !queries.some(d => key(job.searchQuery) === key(d) ||
     key(job.title + ' ' + job.tags.join(' ')).includes(key(d)))) return '岗位标题、标签和搜索词未匹配方向';
-  if (jobTypes.length && !types.some(t => jobTypes.includes(t) || (jobTypes.includes('校招') && ['春招', '秋招'].includes(t)))) {
-    return types.length ? '招聘类型不符' : '职位卡片未标明招聘类型';
-  }
-  return '';
+  return typeReason(prefs, types);
 }
 
 export function createWorkspace(env) {
@@ -237,9 +253,9 @@ export function createWorkspace(env) {
         jobs: ids.map(id => {
           const job = jobs.get(id);
           const contact = contacts.get(id);
-          const types = job.analysis?.jobTypes || typeHints(job);
+          const types = typeHints(job, prefs);
           const excluded = reasonFor(job, types, prefs, meta) || (contact.declined ? '报告中已排除此岗位' : '');
-          return { ...job, ...contact, excluded };
+          return { ...job, ...contact, excluded, needsTypeCheck:!excluded && typeMode(prefs) === 'smart' && !types.length };
         }) };
     },
     greetingExamples() {
@@ -288,9 +304,10 @@ export function createWorkspace(env) {
       const states = loadTracker(env).jobs;
       return [...jobs.values()].map(job => {
         const { analysis, ...item } = job;
-        const types = analysis ? analysis.jobTypes : typeHints(job);
+        const types = typeHints(job, prefs);
         const excluded = reasonFor(job, types, prefs, meta);
-        return { ...item, types, excluded, reason: analysis?.reason || '', analyzed: !!analysis,
+        return { ...item, types, excluded, needsTypeCheck:!excluded && typeMode(prefs) === 'smart' && !types.length,
+          reason: analysis?.reason || '', analyzed: !!analysis,
           status: meta.kind === 'demo' ? '' : states[job.id]?.status || '' };
       });
     },

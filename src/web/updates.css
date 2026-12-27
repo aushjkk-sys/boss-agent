@@ -1,0 +1,37 @@
+#versionButton { margin-right:12px; padding:3px 9px; border-radius:6px; font-size:12px; line-height:20px;
+  color:#53697a; background:#f3f6f8; font-variant-numeric:tabular-nums }
+#versionButton:hover,#versionButton[data-new=true] { color:var(--teal-deep); background:var(--mint) }
+#versionButton[data-new=true]::before { content:""; width:6px; height:6px; background:var(--teal); border-radius:50% }
+#versionBanner { margin:0 0 18px; display:flex; align-items:center; gap:10px; background:#e5f7f2; border:1px solid #c9eae1;
+  padding:8px 12px 8px 16px; border-radius:10px; color:#216056; font-size:14px }
+#versionMessage { flex:1; min-width:0 }
+#versionReview,.release-meta a { color:var(--teal-deep); font-weight:600 }
+#versionReview:hover,.release-meta a:hover { text-decoration:underline }
+#versionDismiss { width:28px; height:28px; color:#347266 }
+.release-versions { display:grid; grid-template-columns:1fr 1fr; background:var(--surface); border-radius:11px; padding:16px 0; color:var(--muted); font-size:13px }
+.release-versions div { padding:0 20px; min-width:0 }
+.release-versions div+div { border-left:1px solid var(--border) }
+.release-versions strong { display:block; color:var(--ink); font-size:21px; font-variant-numeric:tabular-nums; line-height:1.4 }
+#releaseLatest { color:var(--teal-deep) }
+.release-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:9px 0 15px; font-size:12px; color:var(--muted) }
+.release-meta a { font-size:13px }
+#releasePanel #releaseStatus { margin:0 0 20px; background:var(--mint); padding:10px 13px; color:#216056; font-size:14px; border-radius:8px }
+#releasePanel #releaseStatus[data-warning=true],#releasePanel #releaseCaution { color:#995121; background:#fff4e9 }
+#releasePanel label { display:block; font-weight:600; font-size:14px }
+#releaseMode { appearance:auto; margin:6px 0 8px; padding:0 10px; width:100%; height:42px; border:1px solid #ced9e1; border-radius:8px }
+#releasePanel .release-note,#releasePanel #releaseCaution { color:var(--muted); font-size:13px; line-height:1.7 }
+#releasePanel #releaseCaution { color:#995121; margin-top:15px; padding:10px 13px; border-radius:8px }
+@media(max-width:720px) {
+  #versionButton { padding:2px 6px; margin-right:4px }
+  #versionBanner { font-size:13px; gap:7px; padding:9px 8px }
+  #versionBanner>i { display:none }
+}
+@media(max-width:490px) {
+  #crumb { display:none }
+  .release-versions div { padding:0 12px }
+  .release-versions strong { font-size:18px }
+}
+@media(max-width:365px) {
+  #versionButton { margin-right:0; font-size:11px }
+  #versionButton[data-new=true]::before { display:none }
+}

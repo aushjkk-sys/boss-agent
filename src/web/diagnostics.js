@@ -5,6 +5,7 @@ const names = {
   'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/extract':'提取关键词','tasks/control':'任务操作',
   'greetings/preview':'招呼语预览','greetings/platform':'平台招呼检查','resume/image/save':'保存图片',
   'ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
+  'updates/check':'检查新版本','updates/auto':'启动时自动更新','updates/save':'更新偏好','updates/install':'安装新版本',
   'login':'登录','search':'搜索岗位','apply':'投递岗位','connection':'检查连接','detail':'读取岗位',
 };
 const statuses = {pending:'待核实',error:'失败',warn:'提醒',ok:'完成',skip:'已跳过',start:'已开始',info:'记录'};

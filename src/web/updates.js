@@ -1,0 +1,171 @@
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
+const sixHours = 6 * 60 * 60 * 1000;
+
+export async function initialDashboard(api,progress) {
+  const data=await api('state');
+  if (!data.startupUpdate) return data;
+  const previous=data.startupUpdate.current;
+  for (let n=0;n<120;n++) {
+    progress(data.startupUpdate.checking ? '正在检查新版本…' : '正在更新管理台，请保持终端打开…');
+    await wait(1000);
+    try {
+      const value=await api('updates/status');
+      if (value.current!==previous) {
+        location.reload();
+        return;
+      }
+      if (!value.checking && !value.installing && !value.installed) {
+        const ready=await api('state');
+        if (!ready.startupUpdate) { progress(''); return ready; }
+      }
+      data.startupUpdate=value;
+    } catch (err) { if (!(err instanceof TypeError)) throw err; }
+  }
+  throw new Error('暂时无法连接管理台，请检查终端后刷新页面。');
+}
+
+export function versionNotice(data, shown) {
+  if (data.current !== shown) return '管理台已更新到 ' + data.current + '，保存当前编辑后刷新页面。';
+  if (data.installing || data.installed) return '正在更新管理台，请稍候…';
+  if (data.mode==='auto' && (data.issue || (data.available && data.blocked))) return '已跳过自动更新。' + (data.issue || data.blocked);
+  if (data.available) return '发现正式版 ' + data.latest + (data.mode === 'auto' && !data.blocked && !data.issue ?
+    '，下次启动管理台时自动安装。' : '，当前使用 ' + shown + '。');
+  if (data.justUpdated) return '已更新到 ' + data.current + '，本地设置和投递记录已保留。';
+  return '';
+}
+
+export function wireUpdates({api,toast,click,listen,modal}) {
+  const call = (action,data) => api('updates/' + action,data);
+  let state, shown, busy=false, dismissed='', request=0, waiting=false;
+  const opened = () => $('dialog').open && !!$('releasePanel');
+  const dismissKey = () => 'boss-agent.release.'+(state.available ? state.latest : state.current) +
+    (state.available ? '.available' : '.installed');
+  function render() {
+    if (!state) return;
+    const changed = shown!==state.current;
+    const working = state.installing || !!state.installed;
+    const newer = state.available && !changed;
+    $('versionLabel').textContent = newer ? '新版 '+state.latest : state.current;
+    $('versionButton').dataset.new = String(newer);
+    const message = versionNotice(state,shown);
+    let hidden = dismissed===dismissKey();
+    try { hidden ||= sessionStorage.getItem(dismissKey())==='1'; } catch { /* Optional preference. */ }
+    $('versionBanner').hidden = !message || (hidden && !changed && !working);
+    $('versionMessage').textContent = message;
+    $('versionReview').textContent = changed ? '刷新页面' : newer ? '查看更新' : '版本详情';
+    $('versionDismiss').hidden = changed || working;
+    if (!opened()) return;
+    $('releaseCurrent').textContent = state.current;
+    $('releaseLatest').textContent = state.latest || (state.justUpdated ? state.current : '暂未获取');
+    $('releaseTime').textContent = state.checkedAt ? '上次检查 ' + new Date(state.checkedAt).toLocaleString('zh-CN',{hour12:false}) :
+      state.justUpdated ? '刚刚完成更新' : '尚未检查';
+    $('releaseMode').value = state.mode;
+    $('releaseMode').disabled = busy || working;
+    $('releaseMode').querySelector('[value=auto]').disabled = !state.managed;
+    $('releaseCheck').disabled = busy || working || state.checking;
+    $('releaseCheck').textContent = state.checking ? '检查中…' : '检查更新';
+    $('releaseInstall').hidden = !newer && !changed;
+    $('releaseInstall').disabled = busy || !!working || state.checking || (!changed && !state.token);
+    $('releaseInstall').textContent = changed ? '刷新页面' : '更新并重启';
+    $('releaseCaution').hidden = !newer || !!working;
+    const problem = state.issue || (state.available && state.blocked);
+    const status = $('releaseStatus');
+    status.dataset.warning = String(!!problem);
+    status.textContent = working ? '正在安装，请保持终端打开，服务会在原端口重新启动。' :
+      changed ? message : problem || (state.checking ? '正在检查 Gitee 正式标签…' :
+        newer ? '可以更新到 ' + state.latest : state.latest ? '当前没有更高的正式版本。' : '点击「检查更新」查看 Gitee 上的正式版。');
+  }
+  function accept(value) {
+    state=value;
+    shown ||= state.current;
+    render();
+  }
+  async function refresh(force=false) {
+    if (busy) return;
+    const id=++request;
+    let next=await call('status');
+    if (id!==request) return;
+    accept(next);
+    if (!next.checking && (force || (next.mode!=='manual' && (!next.checkedAt || Date.now()-next.checkedAt>=sixHours))) &&
+        !next.installed && !next.installing && shown===next.current) {
+      accept({...next,checking:true});
+      next=await call('check',{force});
+      if (id!==request) return;
+      accept(next);
+    }
+    if (next.installing || next.installed || next.checking) await reconnect();
+  }
+  async function reconnect() {
+    if (waiting) return;
+    waiting=true;
+    try {
+      for (let n=0;n<100;n++) {
+        await wait(1000);
+        try {
+          const value=await call('status');
+          accept(value);
+          if (!value.checking && !value.installing && !value.installed) return;
+        } catch { /* The worker can be between two listeners on this port. */ }
+      }
+      if (state) accept({...state,issue:'尚未连接新版管理台，请查看终端并重新运行 npm run web。',installing:false,installed:'',token:''});
+    } finally { waiting=false; }
+  }
+  async function open() {
+    if (!state) accept(await call('status'));
+    modal('版本与更新',
+      '<section id="releasePanel"><div class="release-versions"><div>当前版本<strong id="releaseCurrent"></strong></div>'+
+      '<div>最新正式版<strong id="releaseLatest"></strong></div></div>'+
+      '<div class="release-meta"><span id="releaseTime"></span><a href="https://gitee.com/cccrobin/boss-agent/tags" target="_blank" rel="noopener noreferrer">查看发布记录 ↗</a></div>'+
+      '<p id="releaseStatus" role="status"></p>'+
+      '<label for="releaseMode">更新方式</label><select id="releaseMode">'+
+      '<option value="notify">有新版本时提醒我（默认）</option><option value="auto">启动管理台时自动更新</option>'+
+      '<option value="manual">仅手动检查</option></select>'+
+      '<p class="release-note">只安装本项目在 Gitee 发布的正式版。请使用 master 分支并保留干净的工作区。投递和跟进期间不会更新。</p>'+
+      '<p id="releaseCaution" hidden>请先保存表单。服务重启后请刷新页面，重新核对投递预览。</p></section>',
+      '<button class="btn" id="releaseCheck">检查更新</button><button class="btn primary" id="releaseInstall" hidden>更新并重启</button>');
+    render();
+    click('releaseCheck',()=>refresh(true));
+    listen($('releaseMode'),'change',async e=>{
+      request++;
+      busy=true;
+      const mode=e.target.value;
+      try {
+        $('releaseMode').disabled=true;
+        accept(await call('save',{mode}));
+        toast('更新方式已保存到本机');
+      } finally { busy=false;render(); }
+      if (mode!=='manual') await refresh();
+    });
+    click('releaseInstall',async()=>{
+      if (busy) return;
+      if (shown!==state.current) { location.reload();return; }
+      const token=state.token;
+      if (!token) return;
+      request++;
+      busy=true;
+      accept({...state,installing:true});
+      try {
+        accept(await call('install',{confirm:true,token}));
+        await reconnect();
+      } catch (err) {
+        // An interrupted response is not proof of failure. Only read the status.
+        if (err instanceof TypeError) await reconnect();
+        else { accept(await call('status'));throw err; }
+      } finally {busy=false;render();}
+    });
+    await refresh();
+  }
+  click('versionButton',open);
+  click('versionReview',()=>state?.current!==shown ? location.reload() : open());
+  click('versionDismiss',()=>{
+    dismissed=dismissKey();
+    try { sessionStorage.setItem(dismissed,'1'); } catch { /* Kept for this page only. */ }
+    render();
+  });
+  const quietly = () => refresh().catch(()=>{ /* Failure must not block the dashboard. */ });
+  quietly();
+  const timer = setInterval(()=>{ if (!document.hidden) quietly(); },sixHours);
+  window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) quietly(); });
+}

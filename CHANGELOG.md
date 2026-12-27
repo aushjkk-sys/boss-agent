@@ -2,6 +2,16 @@
 
 The **cccrobin/boss-agent** fork's release notes appear above the upstream history.
 
+## [1.3.0] - 2026-12-28
+
+### 新增
+- 在「版本与更新」里预览新版功能、优化和修复。跨版本升级时，可以一次看完中间各版的变化。
+- 管理台更新完成后，首次打开会显示本次更新说明。以后可在「版本历史」里随时回看。
+
+### 优化
+- 本机已有的版本记录支持离线查看。读取新版说明沿用现有 Git 权限，无需另配令牌。
+- 更新说明暂时无法获取时，仍可检查版本并按原流程安装。
+
 ## [1.2.1] - 2026-12-28
 
 ### 新增
@@ -20,30 +30,39 @@ The **cccrobin/boss-agent** fork's release notes appear above the upstream histo
 
 ## [1.2.0] - 2026-12-27
 
-- Add an all-conversations view with automatic paging, progress, cancellation and recruiter deduplication. Keep the recent 50 as the quick view.
-- Run confirmed follow-ups in the local Node.js service. The queue continues after closing the dashboard and across midnight. Track progress and estimated time in the dashboard.
-- Save a checkpoint per message. Resume after a service restart only with user confirmation. Stop on uncertain receipts and never retry them automatically.
-- Locate older conversations in the virtualized BOSS sidebar and recheck their identity and latest message before each send.
-- Fix false skips when BOSS renders escaped middle dots or ampersands in messages, or collapses repeated spaces in job titles. Keep the original inbox and message ID checks.
+### 新增
+- HR 跟进可读取全部会话，自动翻页、按招聘者去重，支持查看进度和取消。也可以只看最近 50 位。
+- 确认名单后由本地服务执行跟进。关掉网页或跨过午夜仍可继续，管理台显示进度和预计剩余时间。
+
+### 优化
+- 每条消息都保存进度，服务重启后由你确认继续。回执不明确时停止，不自动重发。
+- 发送前定位较早的会话，再次核对收件人和最新消息。
+
+### 修复
+- 修复消息中特殊符号和岗位名连续空格导致的误跳过，保留会话和消息编号校验。
 
 ## [1.1.0] - 2026-12-27
 
-- Filter recruiter follow-ups by who sent the first message. Save the preference with the follow-up plan or combine it with the existing “never replied” filter.
-- Check the earliest message across history pages, ignoring platform job cards and PK notices. Exclude unverifiable conversations when a specific initiator is selected.
-- Recheck the selected filters before each text or image. Clear incompatible selections when the initiator filter changes.
-- Wait for the initial login check to finish before syncing conversations when opening the dashboard directly on the follow-ups page.
+### 新增
+- 可按谁先打招呼筛选 HR，支持与「从未回复」组合使用，并保存到跟进方案。
+- 任务可选择每家公司只联系一人。识别 BOSS 已知提醒，并单独显示平台报告的数量和时间。
 
-## [1.0.1] - 2026-12-27
+### 优化
+- 翻页核对最早的有效消息，排除系统卡片。发起人不明时不纳入指定名单，发送每条文字或图片前再次检查。
+- 按已确认联系的岗位统计进度。遇到平台上限会停止，遇到未知弹窗会暂停并在本机保留 14 天的排查记录。
 
-- Watch BOSS dialogs and brief notifications during first contact. Acknowledge recognized reminders, check the final contact and stop on platform limits.
-- Count confirmed contacts toward Web task targets. Keep uncertain sends reserved and show actual progress when searches run out.
-- Add an optional one-contact-per-company setting for each Web task. Wait for page initialization before clicking and recheck delayed receipts without resending.
-- Display the latest count and time reported by BOSS separately from local attempts. No fixed daily threshold is used.
-- Pause for unknown dialogs. Keep local evidence for 14 days and check the original conversation on manual resume without sending a second greeting.
+### 修复
+- 直接打开跟进页时先等登录检查完成，避免与会话同步争用浏览器。
+- 等待页面就绪并核对延迟回执，恢复时检查原会话，避免重复招呼。
+
+1.0.1 为未单独打标签的中间版本，相关变动已合并到 1.1.0 的发布说明中。
 
 ## [1.0.0] - 2026-12-27
 
-The first tagged fork release includes the local Web dashboard, application tasks, editable AI keyword suggestions, per-job screening, greeting templates, résumé images and recruiter follow-ups. The tag retained the upstream package version. The fork's package version starts at 1.0.1.
+### 新增
+- 首次发布本地 Web 管理台，支持投递任务、AI 扩词后手动编辑、逐岗筛选、招呼模板、图片简历和 HR 跟进。
+
+本标签沿用上游软件包版本，二开包从 1.0.1 开始单独编号。
 
 # Upstream boss-job-agent
 

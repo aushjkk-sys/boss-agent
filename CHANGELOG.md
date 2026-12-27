@@ -2,6 +2,14 @@
 
 The **cccrobin/boss-agent** fork's release notes appear above the upstream history.
 
+## [1.2.0] - 2026-12-27
+
+- Add an all-conversations view with automatic paging, progress, cancellation and recruiter deduplication. Keep the recent 50 as the quick view.
+- Run confirmed follow-ups in the local Node.js service. The queue continues after closing the dashboard and across midnight. Track progress and estimated time in the dashboard.
+- Save a checkpoint per message. Resume after a service restart only with user confirmation. Stop on uncertain receipts and never retry them automatically.
+- Locate older conversations in the virtualized BOSS sidebar and recheck their identity and latest message before each send.
+- Fix false skips when BOSS renders escaped middle dots or ampersands in messages, or collapses repeated spaces in job titles. Keep the original inbox and message ID checks.
+
 ## [1.1.0] - 2026-12-27
 
 - Filter recruiter follow-ups by who sent the first message. Save the preference with the follow-up plan or combine it with the existing “never replied” filter.

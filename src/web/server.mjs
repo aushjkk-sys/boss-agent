@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
 import { withApplyLock } from '../core/apply-lock.mjs';
+import { createUpdater, UpdateError } from '../core/updates.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
@@ -21,6 +22,8 @@ import { diagnosticScope, failure, identify, record, readDiagnostics } from '../
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/updates.js', ['updates.js', 'text/javascript']],
+  ['/updates.css', ['updates.css', 'text/css']],
   ['/ai-config.js', ['ai-config.js', 'text/javascript']],
   ['/ai-config.css', ['ai-config.css', 'text/css']],
   ['/activity.js', ['activity.js', 'text/javascript']],
@@ -72,7 +75,7 @@ function browserError(error) {
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
   probe = readPlatformGreeting, generate, extractKeywords = generateTaskKeywords,
-  followupOptions, applicationOptions, taskOptions } = {}) {
+  followupOptions, applicationOptions, taskOptions, updateOptions, onUpdated } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
   const followups = createFollowups({ ...followupOptions, env, port:() => server.address()?.port });
@@ -82,6 +85,15 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   let testing = false;
   const tasks = createTaskCenter({ generate, ...taskOptions, env, port:() => server.address()?.port,
     available:() => !busy && !applications.status().activeRunId && !followups.running() });
+  let requests = 0, closing = false, startingUpdate = false;
+  const updates = createUpdater({ ...updateOptions, env, managed:typeof onUpdated==='function',
+    idle:() => !closing && !requests && !busy && !generating && !extracting && !testing &&
+      !tasks.active() && !applications.status().activeRunId && !followups.running() });
+  function restart() {
+    if (closing) return;
+    closing = true;
+    server.close(() => onUpdated(updates.status().installed));
+  }
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
     '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
     '/api/followups/start','/api/followups/next']);
@@ -94,6 +106,14 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   }
 
   async function api(route, data) {
+    if (route === '/api/updates/status') return updates.status();
+    // A browser may already be open when the CLI starts. Don't initialize an
+    // editable dashboard with the old JS while a startup upgrade is running.
+    if (route === '/api/state' && (startingUpdate || updates.busy())) return {startupUpdate:updates.status()};
+    if (updates.busy()) throw new InputError('管理台正在更新，请稍候再操作');
+    if (route === '/api/updates/check') return updates.inspect({force:data.force===true});
+    if (route === '/api/updates/save') return updates.save(data.mode);
+    if (route === '/api/updates/install') return updates.install({token:data.token,confirm:data.confirm});
     if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');
     if (browserActions.has(route) && route !== '/api/followups/next' && followups.running()) {
       throw new InputError('HR 跟进正在使用专用浏览器，请先暂停或等待同步完成');
@@ -285,7 +305,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
-      const quiet = ['state','tasks/list','applications/status','followups/status','followups/config','followups/scan-status','history',
+      const quiet = ['state','updates/status','tasks/list','applications/status','followups/status','followups/config','followups/scan-status','history',
         'resume','resume/image','greetings','connection','preview','diagnostics','ai/config'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
@@ -296,7 +316,16 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
           const terms = list => Array.isArray(list) ? list.filter(v => typeof v === 'string').join('，') : undefined;
           identify({query:terms(body.prefs?.keywords) || terms(body.prefs?.directions),city:terms(body.prefs?.cities)});
         }
-        const result = await api(route,body);
+        const track = !operation.startsWith('updates/');
+        if (track) requests++;
+        let result;
+        try { result = await api(route,body); }
+        finally { if (track) requests--; }
+        if (operation==='updates/install' && result?.installed) {
+          // Do not lose a completed installation when the initiating tab closes.
+          if (res.destroyed) restart();
+          else res.once('close',restart);
+        }
         if (result?.runId) identify({runId:result.runId});
         if (operation === 'tasks/start' || operation === 'tasks/control') identify({taskId:result?.id});
         if (result?.warning) record('warning','warn',{reason:result.warning});
@@ -307,13 +336,23 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);
     } catch (err) {
-      if (err instanceof InputError || err instanceof AiConfigError || err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
+      if (err instanceof InputError || err instanceof UpdateError || err instanceof AiConfigError || err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
         return json(400, { error: err.message });
       }
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });
     }
   });
-  server.on('close', () => { followups.close(); tasks.close(); });
+  server.once('listening', () => {
+    if (!onUpdated || updates.status().mode!=='auto' || updates.status().justUpdated) return;
+    startingUpdate = true;
+    diagnosticScope(env,'web','updates/auto',async () => {
+      const info = await updates.inspect();
+      if (closing || info.mode!=='auto' || !info.token) return;
+      await updates.install({token:info.token,confirm:true});
+      restart();
+    }).catch(()=>{}).finally(()=>{startingUpdate=false;}); // The installed version stays available after a failed check.
+  });
+  server.on('close', () => { closing = true; followups.close(); tasks.close(); });
   return server;
 }
 

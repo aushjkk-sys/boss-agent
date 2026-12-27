@@ -760,9 +760,8 @@ export const COMMANDS = {
       if (flags.port === true || !Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error('请指定 1 到 65535 之间的端口');
       }
-      const { startWeb } = await import('./web/server.mjs');
-      const server = await startWeb({ port, env: io.env });
-      io.stdout(`本地管理台已启动  http://127.0.0.1:${server.address().port}/  （按 Ctrl+C 停止）\n`);
+      const { runWeb } = await import('./web/runtime.mjs');
+      await runWeb({port,env:io.env,stdout:io.stdout,stderr:io.stderr});
       return 0;
     },
   },

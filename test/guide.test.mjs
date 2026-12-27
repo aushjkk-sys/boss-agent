@@ -40,6 +40,11 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  const exclusions = results.split('id="guide-exclusions-20"')[1].split('</section>')[0];
+  const rows = [...exclusions.matchAll(/<th scope="row">[^<]+<\/th><td>(\d+)<\/td><td>(\d+)<\/td><td>(\d+)<\/td>/g)];
+  assert.equal(rows.length,4);
+  assert.deepEqual([1,2,3].map(i=>rows.reduce((sum,row)=>sum+Number(row[i]),0)),[39,6,20]);
+  assert.match(exclusions,/17 张预查卡片/);
   const regression = results.split('id="guide-regression-60"')[1].split('</section>')[0];
   const batches = [...regression.matchAll(/<th scope="row">[^<]+<\/th><td>(\d+)<\/td><td>(\d+)<\/td><td>(\d+)<\/td>/g)];
   assert.equal(batches.length,8);

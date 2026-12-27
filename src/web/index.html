@@ -516,6 +516,22 @@
           </section>
         </article>
         <article id="guide-results" hidden>
+          <section class="panel guide-card" id="guide-exclusions-20">
+            <div class="guide-heading"><h2>「不投哪些」能在开聊前拦住吗？</h2><time datetime="2026-12-28">2026 年 12 月 28 日</time></div>
+            <p>通过 Web 任务中心接口实投，全国搜索、严格匹配实习，使用本地规则和单条随机模板。4 组各启动 1 次，联系 20 位不同招聘者，20 条文字有回执，无待核实、无重启。任务用时合计 7 分 51 秒，含组间核对共 8 分 46 秒。</p>
+            <div class="guide-scroll" role="region" aria-label="反向筛选实测" tabindex="0">
+              <table><thead><tr><th>场景</th><th>卡片命中</th><th>详情新增命中</th><th>确认沟通</th><th>用时</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Java 开发实习 · 公司、标题</th><td>7</td><td>0</td><td>5</td><td>92.7 秒</td></tr>
+                  <tr><th scope="row">Java 开发实习 · 追加地点、行业</th><td>14</td><td>0</td><td>5</td><td>89.8 秒</td></tr>
+                  <tr><th scope="row">Agent 开发实习 · 通用词、标题</th><td>7</td><td>1</td><td>5</td><td>115.7 秒</td></tr>
+                  <tr><th scope="row">Agent 开发实习 · 追加 JD、公司、地点、行业</th><td>11</td><td>5</td><td>5</td><td>172.5 秒</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>共扫描 120 条，去重后 71 个岗位。排除规则命中 45 次，组间有重复。重读全部 20 份已联系岗位的详情，结合回执和能对应上的 17 张预查卡片，未发现命中当组排除词的岗位。另 3 个岗位缺少对应的预查卡片。这次未启用 AI 或图片，回执不代表 HR 已读。</p>
+            <p class="guide-note"><strong>怎么选范围</strong>　测试中有研发岗因为正文提到「销售」或「运营」而被排除。如果只是想避开销售岗、运营岗，优先填「仅岗位标题」。</p>
+          </section>
           <section class="panel guide-card" id="guide-regression-60">
             <div class="guide-heading"><h2>分批实投 60 个岗位，遇到了什么问题？</h2><time datetime="2026-12-28">2026 年 12 月 28 日</time></div>
             <p>测试账号在本机通过 Web 管理台接口执行 8 批，实际尝试开聊 61 次，确认联系 60 位不同的招聘者，共核对 66 条文字回执，重复联系 0 次。各批合计 24 分 09 秒，含批间只读核对、排查和修复共 32 分 02 秒。组合组主动暂停并恢复 1 次。AI 读 JD 组中断 1 次，修复后另开新批次。</p>

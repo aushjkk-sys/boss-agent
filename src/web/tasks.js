@@ -295,9 +295,10 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     options[2].disabled = !defaults.hasSequence;
     options[2].textContent = defaults.hasSequence ? '组合发送' : '组合发送 · 先保存组合模板';
     options[3].disabled = !defaults.modelAvailable;
-    $('taskPreview').disabled = !!data.activeId || !!defaults.settingsError || busy || extracting ||
+    const following = data.followup?.state === 'running';
+    $('taskPreview').disabled = following || !!data.activeId || !!defaults.settingsError || busy || extracting ||
       needsExtraction() || hasPendingTerm() || !config.prefs.directions.length;
-    $('taskPreview').title = data.activeId ? '请先暂停或结束当前任务' : needsExtraction() ? '请先提取 AI 关键词' :
+    $('taskPreview').title = following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' : needsExtraction() ? '请先提取 AI 关键词' :
       hasPendingTerm() ? '请先添加或清空输入中的筛选词' : '';
   }
   function monitor(task) {
@@ -338,6 +339,9 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   }
   function draw() {
     if (!viewing || !data) return;
+    const follow = data.followup;
+    $('followTaskSummary').textContent = follow?.state === 'damaged' ? follow.reason : follow ? titles[follow.state] + ' · 成功 ' + follow.sent +
+      ' / ' + follow.total + ' 位 · 剩余 ' + follow.remaining + ' 位' : '从历史会话创建后台跟进任务';
     if (!initialized) fromPreferences();
     if (!data.task) editing = true;
     $('taskForm').hidden = !editing;
@@ -362,6 +366,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       if (stamp !== generation) return;
       data = next;
       $('taskActive').hidden = !data.activeId;
+      $('followActive').hidden = data.followup?.state !== 'running';
       updateUsage(data.usage);
       if (viewing) {
         if (first && data.task && (data.activeId || data.task.state === 'paused')) editing = false;
@@ -416,7 +421,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '</strong>关闭管理台页面后，本机服务仍会继续执行。可在任务中心暂停或停止。已发出的消息无法撤回。</div>';
   }
   async function submit() {
-    if (busy || extracting || needsExtraction() || hasPendingTerm() || !read().prefs.directions.length || data?.activeId) return;
+    if (busy || extracting || needsExtraction() || hasPendingTerm() || !read().prefs.directions.length || data?.activeId ||
+        data?.followup?.state === 'running') return;
     alertUser();
     busy = true;
     $('taskPreview').disabled = true;

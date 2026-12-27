@@ -1,5 +1,9 @@
 #followups { --fu-gap:20px; font-size:14px }
 #followActions { color:var(--muted); font-size:13px }
+.fu-task-link { display:flex; align-items:center; gap:10px; width:100%; padding:15px 20px; margin-bottom:16px; text-align:left; color:var(--ink) }
+.fu-task-link span { flex:1; color:var(--muted); font-size:13px }
+.fu-task-link strong,.fu-task-link svg { color:var(--teal-deep); font-size:13px }
+.fu-task-link:hover { border-color:var(--teal) }
 .fu-scope { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:15px 0 0; padding:4px; background:#f4f7fa; border-radius:9px }
 .fu-scope button { padding:6px 10px; font-size:13px; color:#536779; border-radius:6px }
 .fu-scope button[aria-pressed=true] { background:white; color:var(--teal-deep); font-weight:600; box-shadow:0 1px 3px #22384b18 }

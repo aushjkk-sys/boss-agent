@@ -491,7 +491,7 @@ async function navigate(view, batchId) {
   if (view === 'followups') {
     // Both the startup login check and inbox sync need exclusive browser access.
     await initialConnection;
-    if (state.view === 'followups') await followupPanel.open();
+    if (state.view === 'followups') await followupPanel.open(batchId);
   }
   if (view === 'tasks') await taskPanel.open();
   if (view === 'resume') {
@@ -570,7 +570,7 @@ function wire() {
     state, prefs, updateUsage, split, fmt });
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog });
   followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError });
-  for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view));
+  for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view,button.dataset.detail));
   click('menu', () => {
     if (matchMedia('(max-width:1000px)').matches) {
       document.body.classList.add('menu-open');

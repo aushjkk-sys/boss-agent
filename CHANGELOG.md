@@ -2,6 +2,22 @@
 
 The **cccrobin/boss-agent** fork's release notes appear above the upstream history.
 
+## [1.2.1] - 2026-12-28
+
+### 新增
+- 可以在管理台配置并测试自定义 AI 接口，支持 DeepSeek、兼容服务和本机模型。
+- 通过 Git 安装的用户可以检查正式版、手动更新，或选择在下次启动时自动更新。
+- 增加零基础图文教程和离线使用说明。
+
+### 优化
+- 招聘类型默认宽松筛选，也可选择严格、智能补判或不限制。
+- 桌面报错保持在可见位置，支持定位出错字段、查看本次日志和核对发送进度。
+
+### 修复
+- 修复全国搜索范围不一致，以及部分首聊弹窗延迟导致组合招呼中断的问题。
+- 分开显示文字和图片回执，区分图片未启动、发送失败和待核实，避免误判后重复发送。
+- 修复海投占用时仍可同步跟进会话的问题，补充断连和会话失效提示。
+
 ## [1.2.0] - 2026-12-27
 
 - Add an all-conversations view with automatic paging, progress, cancellation and recruiter deduplication. Keep the recent 50 as the quick view.

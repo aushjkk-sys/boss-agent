@@ -13,7 +13,8 @@ export { compareVersions, latestRelease, UpdateError };
 const exec = promisify(execFile);
 const appRoot = fileURLToPath(new URL('../../', import.meta.url));
 const official = /^(?:https:\/\/gitee\.com\/|git@gitee\.com:|ssh:\/\/git@gitee\.com\/)cccrobin\/boss-agent(?:\.git)?\/?$/i;
-const sixHours = 6 * 60 * 60 * 1000;
+const minute = 60 * 1000;
+const checkInterval = 5 * minute;
 const readPackage = root => JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
 const modes = ['notify','auto','manual'];
 const check = (ok, reason) => { if (!ok) throw new UpdateError(reason); };
@@ -56,6 +57,14 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
   let pending, release, checkedAt, issue='', blocked='', token='', installing=false, installed='';
   const call = (...args) => git(root,args);
   const available = () => !!release && stable.test(current) && compareVersions(release.tag,current)>0 && !installed;
+  // The service owns both the cache and the schedule. A visible page can
+  // resume midway through an interval, or after a laptop wakes from sleep.
+  function checkDelay(foreground=false) {
+    if (checkedAt===undefined) return 0;
+    const elapsed=now()-checkedAt;
+    if (elapsed<0) return 0;
+    return Math.max(0,(issue || foreground ? minute : checkInterval)-elapsed);
+  }
   const occupied = () => {
     const owner = applyOwner(env);
     return !idle() || !!(owner && !owner.dead);
@@ -64,6 +73,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     const reason = !managed ? '请通过 npm run web 启动管理台后安装更新' :
       blocked || (available() && !installing && occupied() ? taskBusy : '');
     return {current, latest:release?.tag, available:available(), mode, checkedAt, checking:!!pending, justUpdated:justUpdated===current,
+      nextCheckInMs:mode==='manual' ? null : checkDelay(), checkOnReturn:mode!=='manual' && checkDelay(true)===0,
       installing, installed, issue:issue || settingsIssue, blocked:reason, managed, notesPending:inbox.pending(),
       token:available() && !issue && !reason && !pending && !installing ? token : ''};
   }
@@ -77,6 +87,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       writeFileSync(tmp,JSON.stringify({mode:value})+'\n',{flag:'wx',mode:0o600});
       renameSync(tmp,file);
     } finally { rmSync(tmp,{force:true}); }
+    if (value!==mode && value!=='manual') checkedAt=undefined;
     mode = value;
     settingsIssue = '';
     return status();
@@ -135,9 +146,9 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     if (target.commit!==release?.commit || target.tag!==release?.tag || !available()) return {history};
     return {history,latest:target.tag,entries};
   }
-  async function inspect({force=false}={}) {
+  async function inspect({force=false,foreground=false}={}) {
     if (pending) { await pending; return status(); }
-    if (installing || installed || (!force && checkedAt && now()-checkedAt < (issue ? 60000 : sixHours))) return status();
+    if (installing || installed || (!force && (mode==='manual' || checkDelay(foreground)>0))) return status();
     pending = (async()=>{
       try {
         const next = await remote();

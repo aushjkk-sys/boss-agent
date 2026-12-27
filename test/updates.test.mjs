@@ -179,7 +179,7 @@ test('默认只提醒，更新偏好按数据目录保存，损坏时禁止自�
   assert.throws(()=>createUpdater({env,managed:false}).save('auto'),/npm run web/);
 });
 
-test('合并并发检查，缓存 6 小时，不向页面泄露 Git 错误内容或访问陌生仓库',async t=>{
+test('合并并发检查，缓存 5 分钟，失败后 1 分钟重试，不泄露 Git 错误或访问陌生仓库',async t=>{
   const {base,env} = homeForTest(t);
   writeFileSync(join(base,'package.json'),'{"name":"dsh-boss-job","version":"1.2.0"}');
   let remote = 'https://gitee.com/cccrobin/boss-agent.git.bad', count=0, fail=false, clock=10000;
@@ -199,7 +199,10 @@ test('合并并发检查，缓存 6 小时，不向页面泄露 Git 错误内容
   assert.equal(a.checking,false);
   assert.equal(b.checking,false);
   assert.equal(count,1);
-  clock+=6*3600000-1;
+  assert.equal(a.nextCheckInMs,300000);
+  assert.equal(a.checkOnReturn,false);
+  clock+=300000-1;
+  assert.equal(updater.status().nextCheckInMs,1);
   await updater.inspect();
   assert.equal(count,1);
   fail=true;
@@ -209,8 +212,61 @@ test('合并并发检查，缓存 6 小时，不向页面泄露 Git 错误内容
   assert.doesNotMatch(JSON.stringify(failed),/secret-password/);
   assert.equal(count,2);
   assert.equal(failed.token,'');
+  assert.equal(failed.nextCheckInMs,60000);
+  fail=false;
+  clock+=59999;
   await updater.inspect();
   assert.equal(count,2);
+  clock++;
+  const recovered=await updater.inspect();
+  assert.equal(count,3);
+  assert.equal(recovered.issue,'');
+  assert.equal(recovered.nextCheckInMs,300000);
+});
+
+test('切到自动模式立即发现刚发布的标签，后台恢复有冷却，多页合并，手动模式仅响应主动检查',async t=>{
+  const f=fixture(t);
+  let clock=100000;
+  const {post}=await serve(t,f,{onUpdated:()=>assert.fail('发现新版不能直接安装'),
+    updateOptions:{...f.options,now:()=>clock}});
+  const count=()=>f.calls.filter(([cmd])=>cmd==='ls-remote').length;
+  const initial=await post('updates/check');
+  assert.equal(initial.mode,'notify');
+  assert.equal(initial.available,false);
+  assert.equal(count(),1);
+  f.release('1.2.1');
+  f.publish('tag','v1.2.1');
+  assert.equal((await post('updates/save',{mode:'auto'})).nextCheckInMs,0);
+  const next=await post('updates/check');
+  assert.equal(next.available,true);
+  assert.equal(next.latest,'v1.2.1');
+  assert.equal(count(),2);
+  f.release('1.3.0');
+  f.publish('tag','v1.3.0');
+  clock+=59999;
+  const foreground=()=>post('updates/check',{foreground:true});
+  assert.equal((await foreground()).checkOnReturn,false);
+  assert.equal(count(),2);
+  clock++;
+  assert.equal((await post('updates/status')).checkOnReturn,true);
+  assert.equal((await post('updates/check')).latest,'v1.2.1');
+  const pages=await Promise.all([foreground(),foreground(),foreground()]);
+  assert.ok(pages.every(value=>value.latest==='v1.3.0'));
+  assert.equal(count(),3);
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  assert.equal(f.calls.some(([cmd])=>cmd==='merge'||cmd==='fetch'),false);
+  assert.equal((await post('updates/save',{mode:'manual'})).nextCheckInMs,null);
+  clock+=3600000;
+  assert.equal((await foreground()).checkOnReturn,false);
+  await post('updates/check');
+  assert.equal(count(),3);
+  await post('updates/check',{force:true});
+  assert.equal(count(),4);
+  assert.equal((await post('updates/save',{mode:'notify'})).nextCheckInMs,0);
+  await post('updates/check');
+  assert.equal(count(),5);
+  clock-=3600000;
+  assert.equal((await post('updates/status')).nextCheckInMs,0);
 });
 
 test('真实 Git 快进至确认过的正式标签，不安装之后的 master 提交，保留用户数据',async t=>{

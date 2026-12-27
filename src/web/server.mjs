@@ -139,7 +139,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     if (updates.busy()) throw new InputError('管理台正在更新，请稍候再操作');
     if (route === '/api/updates/notes') return updates.notes({local:data.local===true});
     if (route === '/api/updates/whats-new') return updates.takeNotes(data.current);
-    if (route === '/api/updates/check') return updates.inspect({force:data.force===true});
+    if (route === '/api/updates/check') return updates.inspect({force:data.force===true,foreground:data.foreground===true});
     if (route === '/api/updates/save') return updates.save(data.mode);
     if (route === '/api/updates/install') return updates.install({token:data.token,confirm:data.confirm});
     if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');

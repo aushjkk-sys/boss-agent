@@ -678,6 +678,7 @@ async function init() {
   updateUsage(data.usage);
   populate(data.prefs);
   wire();
+  $('followActive').hidden = !data.followupActive;
   if (data.taskActive && location.hash !== '#tasks') taskPanel.refresh().catch(onError);
   initialConnection = refreshConnection().catch(onError);
   const section = guideSection(location.hash);

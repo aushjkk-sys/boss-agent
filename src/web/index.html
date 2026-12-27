@@ -26,7 +26,7 @@
       <button data-view="favorites"><i data-icon="bookmark"></i>我的收藏<span id="favoriteCount" class="side-count">0</span></button>
       <button data-view="history"><i data-icon="history"></i>搜索历史</button>
       <button data-view="tracker"><i data-icon="send"></i>投递记录</button>
-      <button data-view="followups"><i data-icon="followups"></i>HR 跟进</button>
+      <button data-view="followups"><i data-icon="followups"></i>HR 跟进<span id="followActive" class="side-count" hidden>运行中</span></button>
       <div class="nav-label">个人管理</div>
       <button data-view="resume"><i data-icon="file"></i>我的简历</button>
       <button data-view="greetings"><i data-icon="message"></i>招呼语设置</button>
@@ -78,6 +78,8 @@
         <div id="taskActions" class="actions" hidden><button class="btn primary" id="taskNew"><i data-icon="plus" data-size="16"></i>新建任务</button></div>
         <div id="followActions" class="actions" hidden>
           <span id="followSyncTime"></span>
+          <button class="btn" id="followLast" hidden>上次任务</button>
+          <button class="btn" id="followCancelScan" hidden>取消同步</button>
           <button class="btn" id="followSync"><i data-icon="refresh" data-size="16"></i>同步会话</button>
         </div>
         <div id="greetActions" class="actions" hidden>
@@ -544,6 +546,7 @@
           </div>
           <progress id="followBar" max="1" value="0" aria-label="跟进进度"></progress>
           <div class="fu-between fu-stats"><span id="followTally"></span><span id="followCountdown" role="status"></span></div>
+          <div id="followRemaining"></div>
           <p id="followRunReason"></p>
           <div id="followResults"></div>
         </section>
@@ -551,8 +554,13 @@
           <section class="panel follow-inbox">
             <div class="fu-inbox-head">
               <div class="fu-between">
-                <h2>最近会话 <small id="followTotal"></small></h2>
+                <h2>会话列表 <small id="followTotal"></small></h2>
                 <label class="fu-search"><i data-icon="search" data-size="16"></i><input id="followSearch" type="search" placeholder="搜索 HR、公司或岗位" aria-label="搜索 HR、公司或岗位"></label>
+              </div>
+              <div class="fu-scope" role="group" aria-label="同步范围">
+                <button id="followRecent" aria-pressed="true">最近 50 位</button>
+                <button id="followComplete" aria-pressed="false">全部会话</button>
+                <span id="followScopeHint" role="status">选择全部会话可自动翻页</span>
               </div>
               <div id="followFilters" role="group" aria-label="筛选会话">
                 <button data-fu-filter="all" aria-pressed="true">全部</button>
@@ -607,7 +615,7 @@
               </fieldset>
               <div class="fu-between fu-quota"><span id="followQuota"></span><span id="followEstimate"></span></div>
               <button class="btn primary" id="followPreview" disabled><i data-icon="message" data-size="17"></i><span>预览跟进消息</span></button>
-              <p class="fu-note">预览不会发送。确认名单和文案后，才会逐条发送。</p>
+              <p class="fu-note">预览不会发送。确认一次后，本机后台会处理整份名单。关闭管理台仍会继续，请保持本地服务和专用浏览器运行。</p>
             </section>
             <section class="panel fu-box fu-security">
               <h3><i data-icon="shield" data-size="17"></i>发送前逐条核对</h3>

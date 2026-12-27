@@ -1,5 +1,12 @@
 #followups { --fu-gap:20px; font-size:14px }
 #followActions { color:var(--muted); font-size:13px }
+.fu-scope { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:15px 0 0; padding:4px; background:#f4f7fa; border-radius:9px }
+.fu-scope button { padding:6px 10px; font-size:13px; color:#536779; border-radius:6px }
+.fu-scope button[aria-pressed=true] { background:white; color:var(--teal-deep); font-weight:600; box-shadow:0 1px 3px #22384b18 }
+.fu-scope span { margin:0 7px 0 auto; font-size:12px; color:var(--muted); line-height:1.8 }
+#followRemaining { color:var(--muted); font-size:13px; margin:10px 0; line-height:1.65 }
+.fu-page { font-size:11px; color:var(--muted); white-space:nowrap; margin-right:5px }
+#followRows .fu-row,#followResults .fu-result,.fu-review-row { content-visibility:auto; contain-intrinsic-size:auto 76px }
 .follow-layout { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(360px,1fr); gap:var(--fu-gap); align-items:start }
 #followups h2 { font-size:17px; letter-spacing:0 }
 #followups h2 small { color:var(--muted); font-size:13px; margin-left:6px; font-weight:400 }

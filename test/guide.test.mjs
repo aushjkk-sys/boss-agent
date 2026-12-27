@@ -40,6 +40,8 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  for (const text of ['谁先打招呼','仅我先发','仅 HR 先发','核对发起人','发起人不明']) assert.ok(html.includes(text),text);
+  assert.ok(results.includes('选择「仅我先发」并叠加「从未回复」后剩 42 段'));
   const notices = results.split('id="guide-contact-notices"')[1].split('</section>')[0];
   for (const word of ['测试账号实投','3 次任务 · 84 次尝试','确认沟通 82 人','78 个公司名','本机累计 152 次',
     '已沟通 150 位','调试期间恢复 3 次','单次启动离线回放','120 次提醒只确认 1 次','尚未从零连续实投 150 家']) {

@@ -28,6 +28,12 @@ The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 
 
 This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
 
+### Recruiter follow-ups in v1.1.0
+
+In **HR 跟进**, choose **仅我先发** to exclude conversations started by recruiters. Add **从未回复** to keep only recruiters who have never replied. You can also choose **仅 HR 先发** for conversations started by recruiters. **不限** keeps the original behavior. Click **保存方案** to remember your choice of initiator.
+
+The dashboard checks the earliest message across chat history pages, ignoring platform job cards and PK notices. When you select an initiator, it excludes conversations with incomplete or ambiguous histories and checks the initiator again before each text or image.
+
 ### BOSS contact notices in v1.0.1
 
 The dashboard separates local attempts from the most recent count and time shown by BOSS. Attempts on other devices may be missing locally. If no number was displayed, the dashboard shows an unknown count. The worker never infers the remaining allowance from either value.

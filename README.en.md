@@ -28,6 +28,10 @@ The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 
 
 This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
 
+### Release notes in v1.3.0
+
+Open the version button and select **版本历史** to browse the fork's Chinese release history offline. **查看更新** previews all changes between the installed version and the new stable tag using your existing Git access. After a dashboard upgrade, the first visit shows the changes once. The v1.2.1 dashboard can show only a version number before installation. Preview is available for future upgrades from v1.3.0.
+
 ### Background follow-ups in v1.2.0
 
 Choose **全部会话** to load older conversations. The dashboard reads all available pages, removes duplicate recruiters and lets you review the recipients and messages together. Confirm once to run the approved list in the local Node.js service. Keep the computer, service and dedicated browser running. You can close the dashboard. Open **任务中心** or **HR 跟进** to see progress. After a service restart, check the original account and choose **继续** to resume. The latest plan and progress are stored under `chats/followup-task/`.

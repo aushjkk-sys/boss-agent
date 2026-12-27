@@ -2,14 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dataDir, replyLogFile } from './paths.mjs';
-import { withApplyLock } from './apply-lock.mjs';
+import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
+import { createFollowupStore } from './followup-store.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
 import { imageId, imageAttempted, requireImage, ResumeImageError } from './resume-image.mjs';
 import { sendPicture } from './image-delivery.mjs';
-import { failure, identify, identifyJob, record } from './diagnostics.mjs';
+import { diagnosticScope, failure, identify, identifyJob, record } from './diagnostics.mjs';
 
 const defaults = {
   mode: 'fixed', waitHours: 24, intervalSeconds: 10,
@@ -88,7 +89,7 @@ function counts(env, now) {
 function publicItem(item) {
   const { key, bossName, company, bossTitle, title, city, time, direction, reason, followed } = item;
   return { key, bossName, company, bossTitle, title, city, time, direction, reason, followed,
-    replyHistory: item.replyHistory, initiator:item.initiator, lastMsg: item.lastMsg.slice(0, 300) };
+    sourcePage:item.sourcePage, replyHistory: item.replyHistory, initiator:item.initiator, lastMsg: item.lastMsg.slice(0, 300) };
 }
 function dueReason(item, settings, now, includeReplies) {
   if (item.reason) return item.reason;
@@ -114,25 +115,87 @@ async function draft(item, settings, generate, env) {
   return result.messages || [result.text];
 }
 
-// One in-memory, account-bound plan is confirmed once. Each explicit "next"
-// advances by at most one message. No background worker or send-on-load path.
+const normalTimer = (fn,ms) => {
+  const timer = setTimeout(fn,ms);
+  return () => clearTimeout(timer);
+};
+
+// A background plan is advanced exclusively by the local service. The legacy
+// single-step API stays available only for explicitly foreground plans.
 export function createFollowups({ env = process.env, now = Date.now, inbox = readFollowupInbox,
-  deliver = deliverFollowup, generate = generateFollowup } = {}) {
-  let snapshot, plan, run, working = false;
+  deliver = deliverFollowup, generate = generateFollowup, schedule = normalTimer, port = () => 0 } = {}) {
+  const store = createFollowupStore(env);
+  let snapshot, plan, run, working = false, lease, cancel, closed = false, scan;
+  const worker = Symbol('followup worker');
   const load = () => followupSettings(read(configFile(env), defaults));
   const active = () => run && ['running', 'paused'].includes(run.state);
   const expired = task => now() >= task.until || dateKey(now()) !== task.day;
   function expire() {
-    if (active() && expired(run)) { run.state = 'stopped'; run.reason = '本轮已过期，请重新同步并预览'; }
+    if (run === undefined || run?.external) run = store.read();
+    if (active() && !run.background && expired(run)) { run.state = 'stopped'; run.reason = '本轮已过期，请重新同步并预览'; }
+  }
+  function release() {
+    cancel?.();
+    cancel = null;
+    lease?.release();
+    lease = null;
+  }
+  function acquire(task, fresh) {
+    check(!closed && !lease, '跟进服务正在停止或已有任务');
+    try { lease = acquireApplyLock(env,{followupId:task.id,port:port()}); }
+    catch { fail('当前有其他投递或跟进任务正在使用浏览器'); }
+    try {
+      const previous = store.read(true);
+      if (fresh) {
+        check(previous?.state !== 'paused', '已有暂停的任务，请先刷新并处理');
+        store.create(task,previous);
+      } else {
+        check(previous?.id === task.id && previous.rev === task.rev && previous.state === 'paused',
+          '跟进进度已变化，请刷新管理台');
+      }
+    } catch (err) { release(); throw err; }
+  }
+  function checkpoint(entry) {
+    run.updated = now();
+    try { store.save(run,entry); }
+    catch (error) {
+      failure('followup.checkpoint',error);
+      run.state = 'stopped';
+      run.reason = '无法保存跟进进度，请核实本机记录与原会话，禁止补发';
+      throw new FollowupError(run.reason);
+    }
+  }
+  function queue() {
+    cancel?.();
+    cancel = null;
+    if (working) return;
+    if (run.state !== 'running' || closed) { release(); return; }
+    const runId = run.id, ticket = run.ticket;
+    cancel = schedule(async () => {
+      if (!lease || run.id !== runId || run.ticket !== ticket || run.state !== 'running' || closed) return;
+      cancel = null;
+      try {
+        await diagnosticScope(env,'worker','followups/next',() => next({runId,ticket},worker),{runId});
+      } catch (err) {
+        if (run.id !== runId || !lease) return;
+        if (run.state === 'running') {
+          run.state = 'paused';
+          run.reason = safeMessage(err);
+          try { checkpoint(); } catch { /* checkpoint already failed closed */ }
+        }
+        release();
+      }
+    },Math.max(0,run.nextAt-now()));
   }
   function idle() {
     expire();
-    check(!working && !active(), '已有跟进任务，请先停止当前任务');
+    check(!closed && !working && !active(), '已有跟进任务或服务已关闭，请先检查当前任务');
   }
   function config() {
     expire();
     const settings = load();
-    return { settings, version: settingsVersion(settings), quota: counts(env, now()),
+    return { settings, version: settingsVersion(settings), quota: counts(env, now()), background:true,
+      latestRunId:run?.background ? run.id : null, scanId:scan?.state === 'reading' ? scan.id : null,
       activeRunId: active() || run?.entries.some(e => e.status === 'sending') ? run.id : null,
       aiAvailable: !!env.DEEPSEEK_API_KEY?.trim(), now: now() };
   }
@@ -143,30 +206,40 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     plan = null;
     return config();
   }
-  async function sync({ checkHistory = false, checkInitiator = false } = {}) {
+  async function sync({ checkHistory = false, checkInitiator = false, all = false } = {}, progress) {
     idle();
     working = true;
     plan = snapshot = null;
     try {
-      const { identity, items } = await inbox(env, { checkHistory:checkHistory === true, checkInitiator:checkInitiator === true });
+      const { identity, items, pages, duplicates = 0 } = await inbox(env, {
+        checkHistory:checkHistory === true, checkInitiator:checkInitiator === true,
+        ...(all === true ? { all:true } : {}),
+        ...(progress ? {onProgress:data => Object.assign(progress,data),cancelled:() => progress.cancelled} : {}) });
+      check(!progress?.cancelled, '已取消同步，未发送消息');
       check(identity && Array.isArray(items), '请先登录 BOSS');
       const tracker = loadTracker(env, { warn: fail });
-      const list = items.slice(0, 50).map(e => {
+      const bosses = new Map(), jobs = new Map();
+      for (const item of items) {
+        bosses.set(item.bossId, (bosses.get(item.bossId) || 0) + 1);
+        jobs.set(item.jobId, (jobs.get(item.jobId) || 0) + 1);
+      }
+      const list = (all === true ? items : items.slice(0,50)).map(e => {
         const job = tracker.jobs[e.jobId];
         const log = e.bossId ? history(env, e) : null;
         let reason = e.reason;
-        if (items.filter(x => x.bossId === e.bossId || x.jobId === e.jobId).length !== 1) reason = '会话身份不唯一';
+        if (bosses.get(e.bossId) !== 1 || jobs.get(e.jobId) !== 1) reason = '会话身份不唯一';
         if (job?.recruiterKey && job.recruiterKey !== recruiterKey(e)) reason = '招聘者与投递记录不一致';
         if (['pending', 'ignored', 'interview'].includes(job?.status)) reason = '该岗位待核实、已忽略或已进入面试';
         if (log?.pending) reason = '上次发送待核实，不会补发';
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!(log?.hashes.length || log?.picture) };
       });
-      snapshot = { identity, list, until: now() + 30 * minute };
+      snapshot = { identity, list, all:all === true, pages:pages ?? Number(!!list.length), until: now() + 30 * minute };
       record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true,
         counts:checkInitiator === true ? Object.fromEntries(['me','hr','unknown'].map(who =>
           [who,list.filter(e => (e.initiator || 'unknown') === who).length])) : undefined});
-      return { items: list.map(publicItem), now: now(), quota: counts(env, now()) };
+      return { items: list.map(publicItem), now: now(), quota: counts(env, now()), all:snapshot.all, pages:snapshot.pages,
+        duplicates, checkHistory:checkHistory === true, checkInitiator:checkInitiator === true };
     } catch (err) {
       failure('inbox.sync',err);
       if (err instanceof FollowupError) throw err;
@@ -174,7 +247,25 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     } finally { working = false; }
   }
 
+  function beginScan(options) {
+    idle();
+    const current = scan = {id:randomUUID(),state:'reading',page:1,count:0};
+    sync({...options,all:true},current).then(data => {
+      current.state = 'done';
+      current.data = data;
+    },err => {
+      current.state = current.cancelled ? 'cancelled' : 'failed';
+      current.reason = safeMessage(err);
+    });
+    return {id:current.id};
+  }
+  function scanStatus({ id, cancel = false }) {
+    check(scan && scan.id === id, '本次同步已失效，请重新同步');
+    if (cancel === true && scan.state === 'reading') scan.cancelled = true;
+    return { ...scan };
+  }
   async function preview({ keys, settings: raw, includeReplies = false, generateAI = false, neverRepliedOnly = false,
+    background = false,
     imageId:requested, imageOnly = false }) {
     idle();
     plan = null;
@@ -183,8 +274,11 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     check(typeof imageOnly === 'boolean' && (!imageOnly || picture), '只发送图片时需要选择图片简历');
     requireImage(env,picture);
     const settings = followupSettings(imageOnly ? {...raw,mode:'fixed',templates:defaults.templates} : raw);
-    check(Array.isArray(keys) && between(keys.length, 1, 50) && keys.length === new Set(keys).size, '请选择 1～50 个不同的会话');
-    const selected = keys.map(key => snapshot.list.find(i => i.key === key));
+    check(typeof background === 'boolean', '跟进运行方式无效');
+    const max = background && snapshot.all ? snapshot.list.length : 50;
+    check(Array.isArray(keys) && between(keys.length, 1, max) && keys.length === new Set(keys).size, '请选择已同步的不同会话，超过 50 位请使用全部会话后台跟进');
+    const byKey = new Map(snapshot.list.map(i => [i.key,i]));
+    const selected = keys.map(key => byKey.get(key));
     check(selected.every(Boolean), '会话选择已失效，请重新同步');
     if (settings.initiator !== 'any') check(selected.every(e => e.initiator === settings.initiator),
       '名单包含发起人不符或无法核实的会话，请重新核对谁先打招呼');
@@ -209,55 +303,86 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         const total = reason ? 0 : messages.length + Number(!!picture);
         record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture,initiator:settings.initiator});
         count += total;
-        entries.push({ item, total, neverRepliedOnly:item.replyHistory === 'never',
+        entries.push({ item, total, sourcePage:item.sourcePage, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
       }
       const token = count ? randomUUID() : null;
-      plan = { token, entries, settings, picture, identity: snapshot.identity, day: dateKey(now()), version: settingsVersion(load()),
-        until: Math.min(snapshot.until, now() + 10 * minute) };
-      return { token, count, quota: q, intervalSeconds: settings.intervalSeconds, imageId:picture, initiator:settings.initiator,
+      plan = { token, entries, settings, picture, background, pages:snapshot.pages, identity: snapshot.identity,
+        day: dateKey(now()), version: settingsVersion(load()), until: now() + 10 * minute };
+      return { token, count, quota: q, background, intervalSeconds: settings.intervalSeconds, imageId:picture, initiator:settings.initiator,
         entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, hasImage:!!picture && !e.reason, reason: e.reason })) };
     } finally { working = false; }
   }
 
-  function status({ runId }) {
-    check(run && run.id === runId, '跟进任务不存在或已过期');
+  function status({ runId, revision }) {
     expire();
-    return { runId: run.id, state: run.state, reason: run.reason, ticket: run.ticket, working, initiator:run.settings.initiator,
-      delayMs: Math.max(0, run.nextAt - now()), quota: counts(env, now()),
+    check(run && run.id === runId, '跟进任务不存在或已过期');
+    const stamp = run.background ? [run.rev, run.state, working, !!run.external].join('-') : null;
+    const meta = { runId: run.id, state: run.state, reason: run.reason, working, initiator:run.settings.initiator,
+      ...(run.background ? {background:true, revision:stamp, created:run.created, updated:run.updated,
+        processingMs:run.processingMs, pages:run.pages, intervalSeconds:run.settings.intervalSeconds,
+        external:!!run.external, ownerPort:run.ownerPort } : {ticket:run.ticket}),
+      delayMs: run.state === 'done' || run.state === 'stopped' ? 0 : Math.max(0, run.nextAt - now()) };
+    if (stamp && revision === stamp) return meta;
+    return { ...meta, quota: counts(env, now()),
       entries: run.entries.map(e => ({ key: e.item.key, bossName: e.item.bossName, company: e.item.company,
-        confirmed: e.confirmed, total:e.total, hasImage:!!run.picture && !!e.total, status: e.status, reason: e.reason })) };
+        sourcePage:e.sourcePage, confirmed: e.confirmed, total:e.total, hasImage:!!run.picture && !!e.total, status: e.status, reason: e.reason })) };
   }
-  function start({ token, confirm, imageId:approved }) {
+  function start({ token, confirm, imageId:approved, background = false }) {
     idle();
     check(confirm === true && token && token === plan?.token && !expired(plan), '需要确认当前有效的跟进预览');
+    check(background === plan.background, '运行方式已变化，请重新预览并确认后台跟进');
     check(plan.version === settingsVersion(load()), '设置已变化，请重新预览');
     check(imageId(approved) === plan.picture,'请重新核对图片简历');
     requireImage(env,plan.picture);
-    run = { ...plan, id: randomUUID(), state: 'running', ticket: randomUUID(), reason: '', nextAt: 0, until: now() + 30 * minute };
-    plan = snapshot = null;
+    const task = { ...plan, schema:1, rev:0, processingMs:0, created:now(), updated:now(), id:randomUUID(), state:'running',
+      ticket:randomUUID(), reason:'', nextAt:0, until:now() + 30 * minute };
+    if (background) acquire(task,true);
+    run = task;
+    plan = snapshot = scan = null;
+    if (background) {
+      record('followup.started','ok',{runId:run.id,total:run.entries.length,page:run.pages});
+      queue();
+    }
     return status({ runId: run.id });
   }
-  function control({ runId, action }) {
+  function control({ runId, action, confirm }) {
     status({ runId });
+    check(!run.external, '请在启动任务的管理台操作');
     check(active() && ['pause', 'resume', 'stop'].includes(action), '当前任务无法执行此操作');
+    if (action === 'pause') check(run.state === 'running', '当前任务已经暂停');
     if (action === 'resume') check(run.state === 'paused' && !working, '请等待上一条操作结束');
+    if (run.background && action === 'resume') {
+      check(confirm === true, '请确认继续原跟进任务');
+      check(run.version === settingsVersion(load()), '设置已变化，停止原任务后请重新预览');
+      requireImage(env,run.picture);
+    }
+    if (run.background && !lease) acquire(run,false);
     run.state = { pause: 'paused', resume: 'running', stop: 'stopped' }[action];
+    run.reason = {pause:'已暂停，已确认的消息不会重复发送',resume:'',stop:'已手动停止'}[action];
     run.ticket = randomUUID();
+    if (run.background) {
+      try { checkpoint(); } finally { queue(); }
+    }
     return status({ runId });
   }
-  async function next({ runId, ticket }) {
-    status({ runId });
+  async function next({ runId, ticket }, caller) {
+    expire();
+    check(run && run.id === runId, '跟进任务不存在或已过期');
+    check(!run.background || (caller === worker && lease), '后台跟进仅由本机服务推进');
     check(!working && run.state === 'running' && ticket === run.ticket, '跟进已暂停、正在执行或请求已失效');
-    if (run.nextAt > now()) return status({ runId });
+    if (run.nextAt > now()) {
+      if (run.background) return queue();
+      return status({ runId });
+    }
     const entry = run.entries.find(e => e.status === 'waiting');
     check(entry, '没有待发送的消息');
     working = true;
     run.ticket = randomUUID();
-    const current = run.ticket;
+    const current = run.ticket, started = now();
     const expected = entry.item, text = entry.messages[entry.confirmed];
     const imageStep = !!run.picture && entry.confirmed === entry.messages.length;
-    identify({runId:run.id,mode:run.settings.mode,index:run.entries.indexOf(entry)+1,step:entry.confirmed+1,
+    identify({runId:run.id,mode:run.settings.mode,page:entry.sourcePage,index:run.entries.indexOf(entry)+1,step:entry.confirmed+1,
       total:entry.total,hasImage:imageStep,history:entry.neverRepliedOnly,initiator:run.settings.initiator,previousMid:expected.mid});
     identifyJob(expected);
     record('followup.preflight','start');
@@ -279,6 +404,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       return log;
     };
     entry.status = 'sending';
+    entry.reason = '';
     try {
       await withApplyLock(env, async () => {
         verify();
@@ -287,12 +413,14 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           onReserve() {
             reserved = true;
             write(logFile(env,expected),{...history(env,expected), pending:true, picture:true, time:now()});
+            if (run.background) checkpoint(entry);
           }}) : await deliver({ ...common,
           parts: entry.messages.slice(entry.confirmed), text, reserve() {
             check(!reserved, '重复发送已拦截');
             const log = verify();
             write(logFile(env, expected), { pending: true, hashes: [...log.hashes, fingerprint(text)], time: now() });
             reserved = true;
+            if (run.background) checkpoint(entry);
             recordReplyUsage(1, env, now());
           } });
         check(reserved && latest && sameThread(latest, expected) && latest.mid && latest.mid !== expected.mid &&
@@ -301,9 +429,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         write(logFile(env, expected), { ...log, pending: false });
         entry.item = { ...expected, ...latest, key: expected.key, title: expected.title, city: expected.city };
         entry.confirmed++;
+        run.processingMs = (run.processingMs || 0) + Math.max(0,now()-started);
         record('followup.confirmed','ok',{mid:latest.mid,confirmed:entry.confirmed});
         entry.status = entry.confirmed === entry.total ? 'sent' : 'waiting';
-      });
+      },lease);
     } catch (err) {
       if (reserved) failure('followup.send',err,{pending:true,confirmed:entry.confirmed});
       else if (err instanceof FollowupSkip || run.ticket !== current || run.state !== 'running') {
@@ -319,6 +448,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       } else if (err instanceof FollowupSkip) {
         entry.status = 'skipped';
         entry.reason = err.message;
+      } else if (run.background) {
+        entry.status = 'waiting';
+        run.state = 'paused';
+        run.reason = entry.reason = safeMessage(err);
       } else {
         entry.status = 'failed';
         run.state = 'stopped';
@@ -326,8 +459,39 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       }
     } finally { working = false; }
     if (reserved) run.nextAt = now() + run.settings.intervalSeconds * 1000;
-    if (active() && run.entries.every(e => e.status !== 'waiting')) run.state = 'done';
+    if (active() && run.entries.every(e => e.status !== 'waiting')) { run.state = 'done'; run.reason = ''; }
+    if (run.background) {
+      if (run.state !== 'running') record('followup.settled','info',{result:run.state,reason:run.reason});
+      try { checkpoint(entry); } finally { queue(); }
+      return;
+    }
     return status({ runId });
   }
-  return { config, save, sync, preview, start, status, control, next };
+  function close() {
+    closed = true;
+    if (scan?.state === 'reading') scan.cancelled = true;
+    if (lease && run?.state === 'running') {
+      run.state = 'paused';
+      run.reason = '服务已停止，已保留进度。请确认后继续。';
+      run.ticket = randomUUID();
+      try { checkpoint(); } catch { /* on restart the journal will pause or block replay */ }
+    }
+    if (!working) release();
+  }
+  function summary() {
+    try { expire(); }
+    catch (err) {
+      failure('followup.restore',err);
+      return {state:'damaged',reason:safeMessage(err)};
+    }
+    if (!run?.background) return null;
+    return {runId:run.id,state:run.state,created:run.created,total:run.entries.length,
+      sent:run.entries.filter(e => e.status === 'sent').length,
+      remaining:run.entries.filter(e => ['waiting','sending'].includes(e.status)).length};
+  }
+  function running() {
+    if (run?.external) expire();
+    return !!lease || !!run?.external || scan?.state === 'reading' || (run?.state === 'running' && !run.background);
+  }
+  return { config, save, sync, beginScan, scanStatus, preview, start, status, control, next, running, summary, close };
 }

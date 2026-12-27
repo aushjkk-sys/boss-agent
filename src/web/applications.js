@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { activityLabel } from './activity.js';
+import { typeSummary } from './job-types.js';
 import { chosenImage, imageReview } from './resume-image.js';
 
 const $ = id => document.getElementById(id);
@@ -31,10 +32,15 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
         item.intervalSeconds ? '共 ' + item.messages.length + ' 条 · 至少间隔 ' + item.intervalSeconds + ' 秒' : '';
       return '<li><span class="apply-index">' + String(i + 1).padStart(2,'0') + '</span><div><strong>' +
         esc(item.title) + '</strong><div class="apply-meta">' + esc([item.company,item.city,item.salary].filter(Boolean).join(' · ')) +
-        '</div>' + (note ? '<small>' + note + '</small>' : '') + lines + '</div></li>';
+        '</div>' + (item.needsTypeCheck ? '<small>待 AI 补判招聘类型</small>' : '') +
+        (note ? '<small>' + note + '</small>' : '') + lines + '</div></li>';
     }).join('');
     return '<div class="apply-bar apply-summary"><strong>本次将处理 ' + selected.length + ' 个岗位</strong>' +
       '<button id="applySettings">' + icon('message',16) + esc(modes[mode]) + ' · 修改</button></div>' +
+      '<p>招聘类型 · ' + esc(typeSummary(plan)) + '</p>' +
+      (plan.typeChecks && !plan.demo ? '<div class="notice warn">' + plan.typeChecks +
+        ' 个岗位待补判。确认后才会将这些岗位的标题、经验和 JD 片段发给 ' + esc(plan.modelLabel) +
+        '，可能产生费用。类型不符或仍不明确时跳过。</div>' : '') +
       (mode === 'platform' ? '<p>点击「立即沟通」后，招呼语由 BOSS 的自动招呼设置决定。</p>' :
         '<p>请先关闭 BOSS 的自动招呼。发送前会核对开关和会话，避免重复发送。</p>') +
       (remote ? '<div class="notice warn">' + (plan.modelLabel ?

@@ -203,6 +203,11 @@
             <span class="line"></span><button id="reset"><i data-icon="refresh" data-size="15"></i>重置</button>
           </div>
         </div>
+        <div class="type-policy">
+          <label for="jobTypeMode">类型筛选</label>
+          <div class="select-box"><select id="jobTypeMode" aria-describedby="jobTypeHint"></select><i data-icon="down" data-size="14"></i></div>
+          <small id="jobTypeHint" aria-live="polite"></small>
+        </div>
         <div class="advanced" id="advanced" hidden>
           <div class="field"><label for="mode">薪资匹配方式</label>
             <div class="select-box"><select id="mode"><option value="floor">按岗位起薪</option><option value="overlap">区间有交集</option></select><i data-icon="down" data-size="16"></i></div>
@@ -301,6 +306,11 @@
                 <div class="field tc-full">
                   <span class="field-label">招聘类型 <small>可多选</small></span>
                   <div id="taskTypes" role="group" aria-label="任务招聘类型"></div>
+                  <div class="type-policy">
+                    <label for="taskTypeMode">类型筛选</label>
+                    <div class="select-box"><select id="taskTypeMode" aria-describedby="taskTypeHint"></select><i data-icon="down" data-size="14"></i></div>
+                    <small id="taskTypeHint" aria-live="polite"></small>
+                  </div>
                 </div>
                 <div class="field"><label for="taskFloor">月薪范围 <small>千元</small></label>
                   <div class="salary-range"><div class="num"><input type="number" min="0" step=".1" id="taskFloor" placeholder="最低" aria-label="任务最低月薪">K</div>–<div class="num"><input type="number" min="0" step=".1" id="taskCeiling" placeholder="最高" aria-label="任务最高月薪">K</div></div>
@@ -447,6 +457,15 @@
               <div><strong>AI 逐岗读 JD</strong><p>标题含糊、应届要求写在正文时再开。所选模型读取岗位方向、标题、经验和职位描述片段，判断方向和招聘类型。这个环节不读简历。</p></div>
               <div><strong>全程 AI</strong><p>想为每个岗位定制开场白。除提取和判断外，还会把标题、JD 和本地简历片段交给所选模型写招呼语。生成失败会用备用模板。</p></div>
             </div>
+            <h3>招聘类型怎么筛？</h3>
+            <p>在「岗位筛选」或「任务中心」的「招聘类型」下面选择「类型筛选」。海投可先用默认的宽松模式。选「校招」也接受春招、秋招。未选类型时不限制招聘类型。</p>
+            <div class="guide-compare">
+              <div><strong>宽松（默认）</strong><p>筛除明确不符的岗位，保留类型不明的岗位，可能混入其他类型。「经验不限」和「1 年以内」本身不能证明是社招。</p></div>
+              <div><strong>严格</strong><p>只保留能确认符合所选类型的岗位。旧版暂停任务继续沿用严格规则。</p></div>
+              <div><strong>智能补判</strong><p>确认投递后，仅对类型不明的岗位把标题、经验和 JD 片段交给 AI。可能收费。仍不明确就跳过，调用失败则停止。开启逐岗读 JD 时不重复调用。</p></div>
+              <div><strong>不限制</strong><p>忽略选中的招聘类型。岗位方向、城市、薪资、招聘者活跃状态和去重仍生效。</p></div>
+            </div>
+            <p>想记住选择，在「岗位筛选」点「保存偏好」。任务中心里修改只影响本次任务。切回「不用 AI」或「AI 只提关键词」会把智能补判改回宽松。</p>
             <h3>怎样修改 AI 提取的筛选词？</h3>
             <p>每次新提取都默认保留去掉招聘类型后的原词，AI 补充简短别称。输入「agent实习」会保留「agent」，能匹配「Agent 工程师」和「Agent 产品实习生」里的方向。自己写的「Java后端工程师」也会完整保留。</p>
             <p>「岗位方向筛选词」会标明来源。程序会合并多余的职称变体，缩短过的词标为「AI 建议简化」。展开「查看 AI 原始返回词」可对照模型输出。点 × 删除任意词，输入新词后按回车或点「添加」，多个词用逗号分隔。点「未选原词」旁的 + 补回原词，或点「恢复提取结果」撤销修改，无需再次调用 AI。</p>
@@ -610,7 +629,7 @@
             <details><summary>怎样让 AI 帮我查一次失败？</summary><p>打开「排查日志」，选中对应时间的异常，点「复制给本机 AI」，粘贴给有权限读取该目录的助手。若日志里显示待核实，请先检查 BOSS 原会话，切勿自动补发。</p><button class="guide-link" data-guide="logs">查看本机日志 <i data-icon="arrow" data-size="16"></i></button></details>
             <details open><summary>只想投给最近活跃的招聘者，在哪里选？</summary><p>在「岗位筛选」或「任务中心」展开「更多筛选」，选择「招聘者活跃状态」。可选仅在线、今日活跃（含在线）、3 天、7 天、30 天或自定义天数。默认不限。卡片缺少标记时留到详情页核对，投递时仍无法确认就跳过。</p></details>
             <details><summary>沟通已成功，为什么没有收到图片回执？</summary><p>平台没有发出招呼、HR 已回复、图片入口不可用或收件人无法确认时会跳过。聊天连接不稳定时会停止选图。若已看到图片但结果仍待核实，请重新打开原会话，查看图片旁是否显示「送达」或「已读」。上传完成或出现预览都不能单独证明送达。请勿补发。同一张图片向同一招聘者只尝试一次，换岗位或换到跟进页也不会重发。替换图片后需重新预览。</p></details>
-            <details open><summary>为什么搜得到，却没投递？</summary><p>先看任务的「执行记录」或一键海投预览中的「跳过或暂缓」。本地规则看标题、标签和招聘类型。选择校招包含春招、秋招，未标明类型的岗位可能被跳过。只支持网申、匿名代招、公司缺失和已联系的招聘者也会跳过。</p></details>
+            <details open><summary>为什么搜得到，却没投递？</summary><p>先看任务的「执行记录」或一键海投预览中的「跳过或暂缓」。本地规则根据标题、标签和经验字段推断类型。没有其他标记时，要求 1–3 年等工作经验的岗位按社招处理。「招聘类型不符」表示与所选类型冲突，「招聘类型未标明」表示无法确认类型，宽松模式会保留后者。仅限网申、匿名代招、公司缺失和已联系的招聘者也会跳过。</p></details>
             <details><summary>怎样设置薪资、页数和投递数量？</summary><p>月薪以千元计。最低填 12，默认按起薪时 10–15K 不通过，选择「区间有交集」则保留。面议保留。想一次投 150 个岗位，在任务中心填 150，页数留空，按需填写多个城市和关键词，核对后启动一次。程序会自动翻页和切换搜索组，跳过已联系的岗位和招聘者。只把已确认的沟通计入进度。待核实的点击会预留名额，避免超投。数量留空会处理全部搜索组或停在平台限制处。</p><p>想投 150 家不同公司，可勾选「本次每家公司只投一个岗位」。按本次任务内的公司显示名去重，忽略大小写、全半角和空格差异。不同名称的关联公司会分别计算。筛掉的岗位不会占用公司名额。</p></details>
             <details><summary>为什么本机投递次数和 BOSS 显示的不一样？</summary><p>本机记录尝试次数。手机、其他设备上的沟通和平台未确认的点击都会造成差异。侧栏单独显示 BOSS 今天最近一次明确提示的次数和时间。没有提示时显示未知，不推算剩余额度。遇到可识别的普通次数提醒会关闭提醒并继续。最后一次沟通只核对本岗，确认后计入成功并停止。遇到明确上限立即停止，不会试投下一岗。</p></details>
             <details><summary>任务中断或出现「待核实」怎么办？</summary><p>未知弹窗会暂停投递。请查看专用浏览器和本机日志目录下的 notices 文件夹，核对弹窗和原会话后再决定是否继续。发起过的沟通会保留防重标记，结果不明确时不会自动补发。遇到验证、平台上限或登录变化时停止任务。</p></details>

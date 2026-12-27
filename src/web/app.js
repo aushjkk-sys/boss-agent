@@ -8,6 +8,7 @@ import { activityPicker } from './activity.js';
 import { createImagePanel } from './resume-image.js';
 import { createDiagnostics } from './diagnostics.js';
 import { createAiPanel } from './ai-config.js';
+import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy } from './job-types.js';
 
 const $ = id => document.getElementById(id);
 const activity = activityPicker('activeStatus','activeDays');
@@ -131,6 +132,7 @@ function populate(p) {
     drawTags(field);
   }
   state.jobTypes = [...(p.jobTypes || [])];
+  $('jobTypeMode').value = p.jobTypeMode ?? DEFAULT_TYPE_MODE;
   drawTypes();
   for (const field of ['floor','ceiling']) $(field).value = p.salary?.[field] == null ? '' : p.salary[field] / 1000;
   $('mode').value = p.salary?.mode || 'floor';
@@ -140,6 +142,7 @@ function populate(p) {
   updateAdvanced();
 }
 function updateAdvanced() {
+  showTypePolicy({jobTypes:state.jobTypes,jobTypeMode:$('jobTypeMode').value}, $('jobTypeHint'), $('types'));
   $('salaryNote').textContent = $('mode').value === 'floor' ? '起薪须达到最低值，且低于最高值。面议岗位保留。' : '岗位薪资与期望区间有交集即保留，含端点。面议岗位保留。';
   state.advanced = $('mode').value !== 'floor' || [...advancedWords,'activeStatus','maxRequiredMonths'].some(id => $(id).value.trim());
   $('advancedButton').classList.toggle('active', state.advanced);
@@ -152,7 +155,8 @@ function number(id, factor = 1) {
 }
 function prefs() {
   if (!$('activeDays').disabled && !$('activeDays').validity.valid) throw new Error('招聘者活跃天数应为正整数');
-  const p = { ...state.tags, jobTypes:state.jobTypes, salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
+  const p = { ...state.tags, jobTypes:state.jobTypes, jobTypeMode:$('jobTypeMode').value,
+    salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
     maxRequiredMonths:number('maxRequiredMonths'), ...activity.read() };
   for (const key of advancedWords) p[key] = split($(key).value);
   return p;
@@ -282,6 +286,7 @@ function progressText(j) {
 function chips(j) {
   if (state.view === 'tracker') return '<span class="chip ' + (j.status === 'pending' ? 'negative' : 'social') + '">' +
     esc(statuses[j.status]) + '</span>' + (j.greetingProgress ? '<span class="message-count">' + esc(progressText(j)) + '</span>' : '');
+  if (j.needsTypeCheck) return '<span class="chip campus">待 AI 补判</span>';
   if (!j.types?.length) return '<span class="chip">未标明</span>';
   return j.types.map(t => '<span class="chip ' + (t === '社招' ? 'social' : t === '实习' ? 'intern' : 'campus') + '">' + esc(t) + '</span>').join('');
 }
@@ -593,6 +598,10 @@ function wire() {
   click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
   wireTags('directions');
   wireTags('cities');
+  listen($('jobTypeMode'), 'change', () => {
+    schedulePreview();
+    toast($('jobTypeHint').textContent);
+  });
   click('types', e => {
     const type = e.target.closest('[data-type]')?.dataset.type;
     if (type === undefined) return;
@@ -681,6 +690,7 @@ async function init() {
   state.cities = data.cities;
   $('favoriteCount').textContent = state.favorites.length;
   updateUsage(data.usage);
+  setupTypePicker($('jobTypeMode'));
   populate(data.prefs);
   wire();
   $('followActive').hidden = !data.followupActive;

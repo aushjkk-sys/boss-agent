@@ -1,6 +1,7 @@
 import { icon } from './icons.js';
 import { aiPreset, createDirectionDraft, presetOptions, programKeywords } from './task-keywords.js';
 import { greetingNotice, taskNotice } from './mode-notices.js';
+import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary } from './job-types.js';
 import { activityPicker, activityLabel } from './activity.js';
 import { chosenImage, imageReview } from './resume-image.js';
 
@@ -40,6 +41,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   state, prefs, updateUsage, split, fmt }) {
   const call = (action, data) => api('tasks/' + action, data);
   const activity = activityPicker('taskActivity','taskDays');
+  setupTypePicker($('taskTypeMode'));
   let initialized = false, viewing = false, selected = '', editing = true, first = true;
   let types = [], timer, generation = 0, busy = false, data;
   let manualTypes = false, extracted = null, extracting = false, revision = 0, suggestedTypes = [];
@@ -100,8 +102,10 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     }
   }
   function choosePreset(preset) {
-    if (aiPreset(read()) === preset && source() !== 'manual') return;
     const next = presetOptions(preset,lastLocalGreeting);
+    const resetSmart = !next.ai && $('taskTypeMode').value === 'smart';
+    if (!resetSmart && aiPreset(read()) === preset && source() !== 'manual') return;
+    if (resetSmart) set('taskTypeMode',DEFAULT_TYPE_MODE);
     if (next.keywordSource !== source()) {
       set('taskKeywordSource',next.keywordSource);
       syncKeywords();
@@ -109,10 +113,12 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     set('taskMode',next.mode);
     $('taskAi').checked = next.ai;
     summary();
-    notifyMode();
+    if (resetSmart) toast('已关闭智能补判并切回宽松模式，类型未标明的岗位会保留。投递时不调用 AI。');
+    else notifyMode();
   }
   function notifyMode(field) {
     const config = read();
+    if (field === 'taskTypeMode') return toast($('taskTypeHint').textContent);
     if (field === 'taskMode') return toast(greetingNotice(config.mode));
     const notice = taskNotice(config, needsExtraction());
     toast(notice.title + '。' + notice.text);
@@ -160,6 +166,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskDirectionInput').focus();
   }
   function keywordState(config,available) {
+    showTypePolicy(config.prefs, $('taskTypeHint'), $('taskTypes'), { fullAI:config.ai, available });
     $('taskModelInfo').textContent = available ? data.defaults.modelLabel : '尚未配置模型，仍可使用本地规则。';
     const preset = aiPreset(config);
     const pending = needsExtraction(), ai = source() === 'ai';
@@ -204,6 +211,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     suggestedTypes = [];
     const p = config.prefs;
     types = [...(p.jobTypes || [])];
+    set('taskTypeMode',p.jobTypeMode ?? DEFAULT_TYPE_MODE);
     manualTypes = types.length > 0 || !!config.keywordSource;
     typeButtons();
     set('taskName',config.name);
@@ -235,7 +243,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const cities = split($('taskCities').value), terms = split($('taskKeywords').value);
     const auto = [cities[0],terms[0]].filter(Boolean).join(' · ');
     $('taskName').placeholder = auto ? auto + ' 海投' : '根据城市和关键词自动命名';
-    const p = { cities, keywords:terms, jobTypes:types, maxRequiredMonths:number('taskMonths'), ...activity.read(),
+    const p = { cities, keywords:terms, jobTypes:types, jobTypeMode:$('taskTypeMode').value,
+      maxRequiredMonths:number('taskMonths'), ...activity.read(),
       salary:{ mode:$('taskSalary').value, floor:number('taskFloor',1000), ceiling:number('taskCeiling',1000) } };
     for (const [id,key] of Object.entries(extras)) p[key] = split($(id).value);
     p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
@@ -263,11 +272,12 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('工作城市', keywords(p.cities) || '待填写') + value('搜索关键词',keywords(p.keywords) || '待填写') +
       value('关键词提取',sourceLabel) +
       value('岗位方向',keywords(p.directions) || (config.keywordSource === 'ai' && needsExtraction() ? '待提取' : '待填写')) +
-      value('招聘类型',keywords(p.jobTypes) || '不限') + value('薪资范围',salary) +
+      value('招聘类型',typeSummary(p)) + value('薪资范围',salary) +
       value('每组页数',config.pages ? config.pages + ' 页' : '自动翻到末页') +
       value('投递数量',config.limit ? '确认沟通 ' + config.limit + (config.onePerCompany ? ' 家' : ' 个') : '不限') +
       (config.onePerCompany ? value('公司去重','本次每家公司只投一个岗位') : '') +
-      value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'DeepSeek + 本地条件' : '本地规则') +
+      value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'AI + 本地条件' :
+        typeMode(p) === 'smart' ? '本地规则 + AI 补判' : '本地规则') +
       value('图片简历',withPicture ? '招呼确认后发一张' : '不发送') +
       (p.maxRequiredMonths != null ? value('经验上限',p.maxRequiredMonths + ' 个月') : '') +
       (p.activeStatus || p.activeDays ? value('招聘者',activityLabel(p)) : '') +
@@ -297,7 +307,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     options[2].textContent = defaults.hasSequence ? '组合发送' : '组合发送 · 先保存组合模板';
     options[3].disabled = !defaults.modelAvailable;
     const following = data.followup?.state === 'running';
-    const missingModel = !defaults.modelAvailable && (config.ai || config.mode === 'ai');
+    const missingModel = !defaults.modelAvailable && (config.ai || config.mode === 'ai' || typeMode(config.prefs) === 'smart');
     $('taskPreview').disabled = following || !!data.activeId || !!defaults.settingsError || busy || extracting ||
       missingModel || needsExtraction() || hasPendingTerm() || !config.prefs.directions.length;
     $('taskPreview').title = following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' :
@@ -330,11 +340,14 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       task.state === 'stopping' ? '正在停止，不会开始下一岗' : (delay ? delay + ' 秒后' : '正在') +
       task.phase + (task.current ? ' · ' + task.current : ''));
     const progress = taskProgress(task);
+    const typeStats = [['类型不符筛除',c.typeConflict],['未标明筛除',c.typeUnknown],
+      ['未标明保留',c.typeKept],['AI 补判',c.typeChecks]].filter(([,v]) => v).map(([k,v]) => k + ' ' + v).join(' · ');
     setHtml('taskProgress','<div class="tc-row"><strong>' + esc(task.city + ' · ' + task.query) + ' · 第 ' + task.page +
       ' 页</strong><span>' + esc(progress.text) + '</span></div>' +
       '<progress aria-label="' + esc(progress.text) + '" max="' + progress.max + '" value="' + progress.value + '"></progress>' +
       '<div class="tc-row tc-current"><span role="status">' + esc(text) + '</span><small>已查 ' + c.pages +
       ' 页 · ' + esc(progress.detail) + '</small></div>' +
+      (typeStats ? '<div class="tc-current">' + esc(typeStats) + '</div>' : '') +
       (c.pictures ? '<div class="tc-current">图片简历 · 已发 ' + esc(c.pictures.sent) + ' · 跳过 ' +
         esc(c.pictures.skipped) + ' · 待核实 ' + esc(c.pictures.pending) + ' · 失败 ' + esc(c.pictures.failed) + '</div>' : ''));
     setHtml('taskLog',task.log.map(e => '<div class="tc-log-item" data-kind="' + esc(e.kind) + '"><time>' +
@@ -412,10 +425,13 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     click('taskConfirm',() => operation(action));
   }
   function review(config,image,modelLabel = data.defaults.modelLabel) {
-    const remote = config.ai || config.mode === 'ai';
+    const smart = typeMode(config.prefs) === 'smart';
+    const remote = config.ai || config.mode === 'ai' || smart;
     const uses = [config.ai && '逐岗判断会发送岗位方向、标题、经验和 JD 片段。',
+      smart && !config.ai && '仅类型不明时发送标题、经验和 JD 片段给 AI 补判，仍无法确认则跳过。',
       config.mode === 'ai' && '生成招呼语会发送简历、岗位标题和 JD 片段，生成失败时使用备用模板。'].filter(Boolean);
     return '<h3>' + esc(config.name) + '</h3>' + scope(config) +
+      (!smart || config.ai ? '<div class="notice">' + esc(typeModeHint(config.prefs,config.ai)) + '</div>' : '') +
       (config.mode !== 'platform' ? '<div class="notice">请先关闭 BOSS 自动招呼。发送前会再次核对开关。</div>' : '') +
       (remote ? '<div class="notice warn">投递时将调用 ' + esc(modelLabel) + '，可能产生费用。' + uses.join('') + '</div>' :
         '<div class="notice">投递过程中不会调用 AI。' + (config.keywordSource === 'ai' ? '按上方确认的方向和类型在本地筛选。' : '') + '</div>') +
@@ -424,7 +440,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '</strong>关闭管理台页面后，本机服务仍会继续执行。可在任务中心暂停或停止。已发出的消息无法撤回。</div>';
   }
   async function submit() {
-    if (busy || extracting || needsExtraction() || hasPendingTerm() || !read().prefs.directions.length || data?.activeId ||
+    if ($('taskPreview').disabled || busy || extracting || needsExtraction() || hasPendingTerm() || !read().prefs.directions.length || data?.activeId ||
         data?.followup?.state === 'running') return;
     alertUser();
     busy = true;
@@ -452,6 +468,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     submit().catch(onError);
   });
   listen($('taskForm'),'input',e => {
+    if (e.target.id === 'taskTypeMode') return;
     if (['taskKeywords','taskKeywordSource'].includes(e.target.id)) syncKeywords();
     if (e.target.id === 'taskMode' && e.target.value !== 'ai') lastLocalGreeting = e.target.value;
     if (e.target.id === 'taskDirectionInput') termFeedback = '';
@@ -459,6 +476,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     if (['taskKeywordSource','taskMode','taskAi'].includes(e.target.id)) notifyMode(e.target.id);
     if (e.target.id === 'taskImage') toast(e.target.checked ? '本次会追加图片简历，启动前请核对图片。' : '本次不发送图片简历');
   });
+  listen($('taskTypeMode'),'change',() => { summary(); notifyMode('taskTypeMode'); });
   click('taskExtract',extractOnce);
   click('taskDirectionAdd',addTerms);
   $('taskDirectionInput').addEventListener('keydown',e => {
@@ -495,6 +513,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     manualTypes = true;
     types = !type ? [] : types.includes(type) ? types.filter(t=>t!==type) : [...types,type];
     typeButtons(); summary();
+    if ($('taskTypeMode').value === 'smart') notifyMode('taskTypeMode');
   });
   click('taskImport',() => { fromPreferences(); toast('已带入岗位筛选条件'); });
   click('taskNew',() => {

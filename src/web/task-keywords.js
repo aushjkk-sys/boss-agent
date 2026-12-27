@@ -88,7 +88,8 @@ export function createDirectionDraft(terms, directions, reused = false, modelDir
   };
 }
 
-export function aiPreset({ keywordSource, ai, mode }) {
+export function aiPreset({ keywordSource, ai, mode, prefs }) {
+  if (!ai && prefs?.jobTypeMode === 'smart' && prefs.jobTypes?.length) return 'custom';
   const extract = keywordSource === 'ai', greet = mode === 'ai';
   if (!greet && !ai) return extract ? 'keywords' : 'off';
   if (ai && !greet && !extract) return 'jd';

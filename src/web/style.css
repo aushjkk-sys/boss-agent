@@ -103,6 +103,13 @@ header { height:64px; justify-content:space-between; border-bottom:1px solid var
 #types button { border-radius:7px; padding:0 15px; height:32px; font-size:14px; color:#536578; background:#f4f6f8; border:1px solid transparent }
 #types button:hover { background:#edf3f5 }
 #types button[aria-pressed=true] { color:#007c6c; border-color:#a8e3d5; background:#e5f8f2; font-weight:600 }
+.type-policy { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; margin-top:4px }
+.second-row + .type-policy { margin-top:14px }
+.type-policy > label { font-size:14px; font-weight:500 }
+.type-policy .select-box { min-height:35px; padding:4px 32px 4px 10px; font-size:14px; background:white }
+.type-policy small { flex:1 1 245px; font-size:13px; color:var(--muted); line-height:1.6 }
+.type-policy small[data-warn=true],#tasks .type-policy small[data-warn=true] { color:#995100 }
+#types button:disabled,#taskTypes button:disabled { opacity:.5; cursor:not-allowed }
 .filter-tools,.tools { gap:10px; color:#65778b }
 .filter-tools .line { margin:0 5px }
 #advancedButton[aria-expanded=true],#advancedButton.active { color:var(--teal) }

@@ -67,13 +67,24 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     '只填「agent实习」','都没有补出「智能体」','未修改结果，未启动投递','手动填写了「Agent 实习」和「智能体 实习」','不能算作自动扩词',
     '各从 Web 启动 1 次','均为 0 次','1 次 · 0.56 秒','27 + 3 个','25 + 5 个','15 个重合','60 个不同会话',
     '26 / 30（86.7%）','第一轮未逐条复核完整 JD','不能据此判断哪种方式更准']) assert.ok(run.includes(word),word);
-  for (const file of ['guide.css','guide.js','mode-notices.js','diagnostics.js','ai-config.js','ai-config.css']) {
+  for (const file of ['guide.css','guide.js','mode-notices.js','diagnostics.js','ai-config.js','ai-config.css','job-types.js']) {
     assert.equal((await fetch(base+'/'+file)).status,200);
   }
   assert.match(html,/data-view="ai"/);
   assert.match(html,/type="password" id="aiKey"/);
+  for (const id of ['jobTypeMode','taskTypeMode']) assert.ok(html.includes('id="'+id+'"'));
   assert.match(html,/自定义 API/);
   assert.doesNotMatch(html,/DEEPSEEK_API_KEY|用 DeepSeek 提取一次/);
+});
+
+test('智能补判有实际招聘类型时才显示可能调用 AI，不误报为「不用 AI」',()=>{
+  const config={ai:false,mode:'platform',keywordSource:'local',prefs:{jobTypes:['校招'],jobTypeMode:'smart'}};
+  const notice=taskNotice(config,false);
+  assert.ok(notice.billable);
+  assert.match(notice.title,/自定义组合/);
+  assert.match(notice.text,/补判/);
+  assert.doesNotMatch(notice.text,/不调用 AI/);
+  assert.equal(taskNotice({...config,prefs:{jobTypes:[],jobTypeMode:'smart'}},false).billable,false);
 });
 
 test('模式提示随有效组合变化，已提取的词不再提示重复收费', () => {

@@ -207,8 +207,10 @@ test('快捷模式可以关闭已选 AI 招呼，保留模板选择，支持独�
   assert.equal(aiPreset({keywordSource:'ai',mode:'platform',ai:true}),'custom');
 });
 
-test('AI 只向模型发送搜索词，禁止联系方式和无效模型结果', async () => {
-  const env = { DEEPSEEK_API_KEY:'mock',BOSS_JOB_DEEPSEEK_MODEL:'model-test' };
+test('AI 只向模型发送搜索词，禁止联系方式和无效模型结果', async t => {
+  const BOSS_JOB_HOME = mkdtempSync(join(tmpdir(),'boss-keyword-api-'));
+  t.after(() => rmSync(BOSS_JOB_HOME,{ recursive:true, force:true }));
+  const env = { BOSS_JOB_HOME,DEEPSEEK_API_KEY:'mock',BOSS_JOB_DEEPSEEK_MODEL:'model-test' };
   let calls=0;
   const provider = async (url,opts) => {
     calls++;
@@ -225,7 +227,7 @@ test('AI 只向模型发送搜索词，禁止联系方式和无效模型结果',
   for (const query of ['投递 13800000000','简历 user@example.com','联系 https://example.com','微信号：abcd1234']) {
     await assert.rejects(generateTaskKeywords([query],env,provider),/联系方式/);
   }
-  await assert.rejects(generateTaskKeywords(terms,{},provider),/未配置/);
+  await assert.rejects(generateTaskKeywords(terms,{ BOSS_JOB_HOME },provider),/未配置/);
   assert.equal(calls,1);
   for (const data of [null,{}, {directions:[],jobTypes:[]}, {...expected,jobTypes:['试用']},
     {...expected,directions:['Java，运营']}, {...expected,directions:['<script>']},

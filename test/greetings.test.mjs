@@ -106,7 +106,7 @@ test('外部生成仅传必要片段，过滤联系方式，拒绝截断回答�
   finish = 'length';
   assert.equal(await generateGreeting(item, env, mock), '');
   await assert.rejects(generateGreeting(item, env, async () => ({ ok: false })), /unavailable/);
-  await assert.rejects(generateGreeting(item, {}, mock), /DEEPSEEK_API_KEY/);
+  await assert.rejects(generateGreeting(item, local(t), mock), /AI 配置/);
 });
 
 test('开关状态需页面、标签、选中状态及隐藏值一致，读取过程不操作开关', () => {

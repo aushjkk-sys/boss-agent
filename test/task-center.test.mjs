@@ -534,10 +534,10 @@ test('后台搜索严格使用当前城市和页码，识别末页、验证码�
   assert.equal(requests,4);
 });
 
-test('AI 判断仅提交必要的岗位片段，过滤电话、邮箱、账号和本机简历', async () => {
+test('AI 判断仅提交必要的岗位片段，过滤电话、邮箱、账号和本机简历', async t => {
   const job = { ...raw('a'),jd:'负责开发 Java 系统\n电话 13800000000\nhello@example.com',resume:'private-cv' };
   const answer = {matches:true,types:['校招']};
-  const decision = await classifyTaskJob(job,params.prefs,{DEEPSEEK_API_KEY:'test-key'},async (url,options) => {
+  const decision = await classifyTaskJob(job,params.prefs,{...fixture(t).env,DEEPSEEK_API_KEY:'test-key'},async (url,options) => {
     assert.equal(url,'https://api.deepseek.com/chat/completions');
     const fields = JSON.parse(JSON.parse(options.body).messages[1].content);
     assert.deepEqual(fields,{directions:['Java'],title:job.title,experience:job.exp,jd:'负责开发 Java 系统'});

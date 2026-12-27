@@ -28,6 +28,12 @@ The [original release](https://github.com/gro83j/boss-job-agent/tree/v0.8.1) by 
 
 This fork adds the Web dashboard, broader matching, an optional salary overlap filter, background tasks, per-step AI controls, custom greeting sequences, batch follow-ups and cross-job recruiter deduplication. It keeps the daily counters and platform safeguards and removes the local daily limits. Three new per-job MCP tools bring the total to 19.
 
+### Background follow-ups in v1.2.0
+
+Choose **全部会话** to load older conversations. The dashboard reads all available pages, removes duplicate recruiters and lets you review the recipients and messages together. Confirm once to run the approved list in the local Node.js service. Keep the computer, service and dedicated browser running. You can close the dashboard. Open **任务中心** or **HR 跟进** to see progress. After a service restart, check the original account and choose **继续** to resume. The latest plan and progress are stored under `chats/followup-task/`.
+
+The December 27, 2026 live test read 253 conversations across three pages. One launch sent a single message to each of three selected recruiters on pages 2 and 3 in 34.024 seconds. The dashboard was closed after the first confirmation. Server history matched all three messages. A separate accelerated simulation processed 1,000 mock conversations in one run with zero duplicates.
+
 ### Recruiter follow-ups in v1.1.0
 
 In **HR 跟进**, choose **仅我先发** to exclude conversations started by recruiters. Add **从未回复** to keep only recruiters who have never replied. You can also choose **仅 HR 先发** for conversations started by recruiters. **不限** keeps the original behavior. Click **保存方案** to remember your choice of initiator.
@@ -154,7 +160,7 @@ Leave the count blank to use all eligible jobs in the preview or enter a smaller
 
 ### Follow up with recruiters
 
-Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Sync up to 50 recent conversations. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation with `DEEPSEEK_API_KEY` shares only the role, company and city with DeepSeek.
+Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) with the dedicated BOSS browser signed in. Choose the latest 50 conversations or all available pages. Select recipients, edit a fixed template, choose one template per recruiter, or send an ordered set of two or three. AI drafting is optional. Explicit generation with `DEEPSEEK_API_KEY` shares only the role, company and city with DeepSeek.
 
 The “未回复” tab shows conversations where you sent the most recent message. Choose “从未回复” to check whether the recruiter has ever replied. This refreshes the list, checks the two-way conversation flag and examines history across pages. It excludes unverified conversations and ignores platform-generated job and comparison cards. Each message in this selection requires a fresh check before sending.
 

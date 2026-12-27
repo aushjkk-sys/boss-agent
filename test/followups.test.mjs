@@ -279,6 +279,56 @@ test('AI 仅在主动生成时收到岗位、城市和公司，已回复的会�
   assert.equal(msg, '想了解岗位情况。');
 });
 
+test('跟进仅在比对网页时还原一层间隔号和 &，仍核对消息编号、未读和原始记录', () => {
+  const item = conversation(raw(1, { text:'西安&middot;校招，应届&amp;实习' }));
+  const displayed = '西安·校招，应届&实习';
+  const el = (props = {}) => ({ dataset:{}, isConnected:true, closest:() => null, querySelector:() => null,
+    getBoundingClientRect:() => ({ width:1, height:1 }), ...props });
+  const label = innerText => ({innerText});
+  const names = {children:[item.bossName,item.company,'',item.bossTitle].map(label)};
+  const preview = label(displayed), message = label(displayed), badge = label('');
+  let opened = 0;
+  const friend = el({ parentElement:{__vue__:{source:{encryptBossId:item.bossId,encryptJobId:item.jobId,uid:item.uid}}},
+    querySelector:s => ({'.name-box':names,'.last-msg-text':preview,'.notice-badge':badge})[s], click:() => opened++ });
+  const row = el({dataset:{mid:item.mid},classList:{contains:s => s === 'item-myself'},
+    querySelector:s => s === '.text-content' ? message : null});
+  const editor = el({textContent:''}), send = el({innerText:'发送',click:() => assert.fail('核对时不应点击发送')});
+  const position = {innerText:'Java 开发 电商',textContent:'Java 开发  电商'};
+  const root = el({ querySelector:s => s === '.base-info' ? names : s === '.position-name' ? position : null,
+    querySelectorAll:s => s === '.im-list .message-item' ? [row] : s.includes('#chat-input') ? [editor] :
+      s === '.chat-editor button.btn-send' ? [send] : [] });
+  const document = el({querySelectorAll:s => s.includes('.friend-content') ? [friend] : s === '.chat-conversation' ? [root] : []});
+  const context = {document,location:new URL('https://www.zhipin.com/web/geek/chat'),getComputedStyle:() => ({})};
+  const phase = (action, target = item, parts = ['下一条']) =>
+    runInNewContext(chatExpression(target,action,parts),context).status;
+  assert.equal(phase('open'),'opened');
+  assert.equal(phase('inspect'),'ready');
+  assert.equal(phase('inspect',{...item,title:'Java 开发  电商'}),'ready');
+  assert.equal(phase('inspect',{...item,title:'Java 开发  金融'}),'missing');
+  position.textContent = 'Java 开发 电商';
+  assert.equal(phase('inspect',{...item,title:'Java 开发  电商'}),'missing');
+  position.textContent = 'Java 开发  电商';
+  position.innerText = 'Java 开发';
+  assert.equal(phase('inspect',{...item,title:'Java 开发  电商'}),'missing');
+  assert.equal(phase('inspect',item,[displayed]),'changed');
+  row.dataset.mid = 'different';
+  assert.equal(phase('inspect'),'changed');
+  row.dataset.mid = item.mid;
+  message.innerText = '另一条消息';
+  assert.equal(phase('inspect'),'changed');
+  message.innerText = item.lastMsg;
+  assert.equal(phase('inspect'),'ready');
+  assert.equal(phase('open',{...item,lastMsg:'西安&amp;middot;校招，应届&amp;实习'}),'changed');
+  assert.equal(phase('open',{...item,uid:item.uid+1}),'missing');
+  badge.innerText = '1';
+  assert.equal(phase('open'),'changed');
+  badge.innerText = '';
+  preview.innerText = displayed + '？';
+  assert.equal(phase('open'),'changed');
+  assert.equal(opened,1);
+  assert.throws(() => expectLatest([{...item,lastMsg:displayed}],item), FollowupSkip);
+});
+
 test('实测页面回归：只忽略已知 PK 卡，按钮未启用不点击，启用后只点击一次并核对送达', () => {
   const item = conversation(raw(1)), text = '请问目前还在招聘吗？';
   const element = (props = {}) => ({ dataset:{}, isConnected:true, getBoundingClientRect:() => ({ width:1, height:1 }),

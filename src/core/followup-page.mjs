@@ -219,8 +219,12 @@ function inChat(target, phase, parts, text, picture) {
   }
   if (matches.length !== 1) return { status: matches.length ? 'ambiguous' : 'missing' };
   const friend = matches[0];
+  // The inbox may escape punctuation that the sidebar and bubble render
+  // literally. Compare one display layer only. API snapshots stay byte-exact.
+  const matchesPrevious = displayed => displayed === target.lastMsg ||
+    (!!displayed && displayed === target.lastMsg.replace(/&(?:middot|amp);/g, s => s === '&middot;' ? '·' : '&'));
   if (phase === 'open') {
-    if (value(friend.querySelector('.last-msg-text')) !== target.lastMsg ||
+    if (!matchesPrevious(value(friend.querySelector('.last-msg-text'))) ||
         friend.querySelector('.notice-badge')?.innerText.trim()) return { status: 'changed' };
     friend.click();
     return { status: 'opened' };
@@ -235,12 +239,17 @@ function inChat(target, phase, parts, text, picture) {
     const full = value(header?.[1]) === target.company && value(header?.[3]) === target.bossTitle;
     const compact = header?.length === 2 && header[0].classList?.contains('name-content') &&
       header[1].classList?.contains('base-title') && value(header[1]) === target.bossTitle;
-    const title = value(root.querySelector('.position-name'));
+    const position = root.querySelector('.position-name');
+    const title = value(position);
+    // innerText collapses adjacent spaces. Accept that rendering only if the
+    // original DOM text still matches the complete saved job title.
+    const titleMatches = !target.title || title === target.title ||
+      (position?.textContent?.trim() === target.title && title === target.title.replace(/[ \t\r\n\f]+/g, ' '));
     const bossId = root.querySelector('.chat-record')?.__vue__?.boss?.encryptBossId;
     return onPage() && root.isConnected && one(document, '.chat-conversation') === root &&
       (!bossId || bossId === target.bossId) &&
       one(document, '.user-list .friend-content.selected') === friend && matching()[0] === friend &&
-      value(header?.[0]) === target.bossName && (full || compact) && (!target.title || title === target.title);
+      value(header?.[0]) === target.bossName && (full || compact) && titleMatches;
   };
   // BOSS sometimes appends its own comparison card after a greeting. It is
   // marked item-friend but is not a chat message in the inbox. Keep all other
@@ -256,7 +265,7 @@ function inChat(target, phase, parts, text, picture) {
   const baseline = () => {
     const log = rows();
     const last = log.at(-1);
-    const matchesBody = target.lastIsImage ? own(last) && photo(last) : body(last) === target.lastMsg;
+    const matchesBody = target.lastIsImage ? own(last) && photo(last) : matchesPrevious(body(last));
     return current() && last?.dataset.mid === target.mid && matchesBody &&
       (target.direction === 'outgoing' ? own(last) : last.classList.contains('item-friend')) &&
       !log.some(row => own(row) && parts.some(part => clean(body(row)) === clean(part)));

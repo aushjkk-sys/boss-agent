@@ -31,6 +31,7 @@ const names = {
   'search':'搜索岗位','preview':'筛选岗位','preferences':'保存偏好','detail':'读取岗位描述',
   'connection':'检查登录状态','login':'打开登录窗口','greetings/save':'保存招呼语','greetings/preview':'预览招呼语',
   'greetings/platform':'检查平台招呼','updates/check':'检查版本','updates/install':'安装更新',
+  'updates/notes':'查看版本记录','updates/whats-new':'读取更新说明',
 };
 export function transientError(err) {
   return ['offline','timeout','connection'].includes(err.code) || [502,503,504].includes(err.status);

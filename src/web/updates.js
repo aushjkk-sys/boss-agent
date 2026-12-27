@@ -1,3 +1,5 @@
+import { createReleaseNotes } from './release-notes.js';
+
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const sixHours = 6 * 60 * 60 * 1000;
@@ -31,13 +33,20 @@ export function versionNotice(data, shown) {
   if (data.mode==='auto' && (data.issue || (data.available && data.blocked))) return '已跳过自动更新。' + (data.issue || data.blocked);
   if (data.available) return '发现正式版 ' + data.latest + (data.mode === 'auto' && !data.blocked && !data.issue ?
     '，下次启动管理台时自动安装。' : '，当前使用 ' + shown + '。');
-  if (data.justUpdated) return '已更新到 ' + data.current + '，本地设置和投递记录已保留。';
+  if (data.justUpdated && data.notesPending!==false) return '已更新到 ' + data.current + '，本地设置和投递记录已保留。';
   return '';
 }
 
 export function wireUpdates({api,toast,click,listen,modal}) {
   const call = (action,data) => api('updates/' + action,data);
   let state, shown, busy=false, dismissed='', request=0, waiting=false;
+  const notes=createReleaseNotes({call,modal,click,openHistory:()=>open(true),onTaken:version=>{
+    if (state.current===version) {
+      state.notesPending=false;
+      render();
+    }
+  }});
+  const showNews=()=>notes.showIfReady(state,shown);
   const opened = () => $('dialog').open && !!$('releasePanel');
   const dismissKey = () => 'boss-agent.release.'+(state.available ? state.latest : state.current) +
     (state.available ? '.available' : '.installed');
@@ -55,7 +64,8 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     $('versionMessage').textContent = message;
     $('versionReview').textContent = changed ? '刷新页面' : newer ? '查看更新' : '版本详情';
     $('versionDismiss').hidden = changed || working;
-    if (!opened()) return;
+    if (!opened()) { showNews(); return; }
+    notes.renderPanel(state);
     $('releaseCurrent').textContent = state.current;
     $('releaseLatest').textContent = state.latest || (state.justUpdated ? state.current : '暂未获取');
     $('releaseTime').textContent = state.checkedAt ? '上次检查 ' + new Date(state.checkedAt).toLocaleString('zh-CN',{hour12:false}) :
@@ -66,6 +76,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     $('releaseCheck').disabled = busy || working || state.checking;
     $('releaseCheck').textContent = state.checking ? '检查中…' : '检查更新';
     $('releaseInstall').hidden = !newer && !changed;
+    $('releaseLater').hidden = !newer || !!working;
     $('releaseInstall').disabled = busy || !!working || state.checking || (!changed && !state.token);
     $('releaseInstall').textContent = changed ? '刷新页面' : '更新并重启';
     $('releaseCaution').hidden = !newer || !!working;
@@ -111,21 +122,35 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       if (state) accept({...state,issue:'尚未连接新版管理台，请查看终端并重新运行 npm run web。',installing:false,installed:'',token:''});
     } finally { waiting=false; }
   }
-  async function open() {
+  async function open(history=false) {
     if (!state) accept(await call('status'));
     modal('版本与更新',
       '<section id="releasePanel"><div class="release-versions"><div>当前版本<strong id="releaseCurrent"></strong></div>'+
       '<div>最新正式版<strong id="releaseLatest"></strong></div></div>'+
-      '<div class="release-meta"><span id="releaseTime"></span><a href="https://gitee.com/cccrobin/boss-agent/tags" target="_blank" rel="noopener noreferrer">查看发布记录 ↗</a></div>'+
+      '<div class="release-meta"><span id="releaseTime"></span><button id="releaseHistoryLink" type="button">版本历史</button>'+
+      '<a href="https://gitee.com/cccrobin/boss-agent/tags" target="_blank" rel="noopener noreferrer">Gitee 发布记录 ↗</a></div>'+
       '<p id="releaseStatus" role="status"></p>'+
+      '<section id="releasePreview" hidden><h3>本次更新</h3><div id="releasePreviewList" aria-live="polite"></div></section>'+
       '<label for="releaseMode">更新方式</label><select id="releaseMode">'+
       '<option value="notify">有新版本时提醒我（默认）</option><option value="auto">启动管理台时自动更新</option>'+
       '<option value="manual">仅手动检查</option></select>'+
       '<p class="release-note">只安装本项目在 Gitee 发布的正式版。请使用 master 分支并保留干净的工作区。投递和跟进期间不会更新。</p>'+
-      '<p id="releaseCaution" hidden>请先保存表单。服务重启后请刷新页面，重新核对投递预览。</p></section>',
-      '<button class="btn" id="releaseCheck">检查更新</button><button class="btn primary" id="releaseInstall" hidden>更新并重启</button>');
+      '<details id="releaseHistory"><summary>版本历史<span id="releaseHistoryCount"></span></summary>'+
+      '<div id="releaseHistoryList">正在读取本地版本记录…</div></details></section>',
+      '<button class="btn" id="releaseCheck">检查更新</button>'+
+      '<span id="releaseCaution" hidden>请先保存表单，重启后重新核对投递预览。</span>'+
+      '<button class="btn" id="releaseLater" hidden>稍后更新</button>'+
+      '<button class="btn primary" id="releaseInstall" hidden>更新并重启</button>');
     render();
+    function revealHistory() {
+      $('releaseHistory').open=true;
+      $('releaseHistory').querySelector('summary').focus({preventScroll:true});
+      $('releaseHistory').scrollIntoView({block:'start'});
+    }
+    if (history) revealHistory();
+    click('releaseHistoryLink',revealHistory);
     click('releaseCheck',()=>refresh(true));
+    click('releaseLater',()=>{ dismiss(); $('dialog').close(); });
     listen($('releaseMode'),'change',async e=>{
       request++;
       busy=true;
@@ -156,16 +181,20 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     });
     await refresh();
   }
-  click('versionButton',open);
+  click('versionButton',()=>open());
   click('versionReview',()=>state?.current!==shown ? location.reload() : open());
-  click('versionDismiss',()=>{
+  function dismiss() {
     dismissed=dismissKey();
     try { sessionStorage.setItem(dismissed,'1'); } catch { /* Kept for this page only. */ }
     render();
-  });
+  }
+  click('versionDismiss',dismiss);
+  for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close',showNews);
+  window.addEventListener('focus',showNews);
+  window.addEventListener('pageshow',showNews);
   const quietly = () => refresh().catch(()=>{ /* Failure must not block the dashboard. */ });
   quietly();
   const timer = setInterval(()=>{ if (!document.hidden) quietly(); },sixHours);
   window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) quietly(); });
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) { showNews(); quietly(); } });
 }

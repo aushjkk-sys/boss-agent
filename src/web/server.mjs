@@ -24,6 +24,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript']],
   ['/feedback.js', ['feedback.js', 'text/javascript']],
   ['/updates.js', ['updates.js', 'text/javascript']],
+  ['/release-notes.js', ['release-notes.js', 'text/javascript']],
   ['/updates.css', ['updates.css', 'text/css']],
   ['/ai-config.js', ['ai-config.js', 'text/javascript']],
   ['/ai-config.css', ['ai-config.css', 'text/css']],

@@ -86,6 +86,12 @@ The dedicated Chrome window briefly opens a chat tab. Let the connection settle 
 
 Plans bind to the approved image digest. Replacing or deleting the file invalidates those plans. In one data directory, all three paths share a single attempt per recruiter and image. An uncertain image receipt stops delivery for manual review. A confirmed first contact still counts as successful.
 
+### Excluding jobs
+
+Expand **不投哪些** in **岗位筛选** or **任务中心**. All fields start empty. Enter comma-separated terms to exclude employers, locations, industries, or words in job titles, tags and descriptions. For example, search nationwide and enter 上海 under 工作地点 to skip Shanghai. The general keyword field checks the title, tags and job description. Use the title-only field when a term in the description should have no effect.
+
+Any match vetoes an application before AI review or contact. Matching is literal and case-insensitive, so 外包 also matches 非外包. The dashboard checks available search fields first and checks the live posting again before contact. It cannot infer undisclosed details. Review the matched terms under **已筛除** or in the task log. Save preferences on the job list to reuse them. Changes inside a task apply only to that task.
+
 ### Hiring type filters
 
 Open **类型筛选** in **岗位筛选** or **任务中心**. Choose **宽松** (default) to keep unclassified listings and reject detected conflicts. **严格** also rejects unknown types. **不限制** ignores hiring type, as does leaving the type selection empty. All other filters and duplicate checks still apply. Selecting **校招** includes spring and autumn campus recruiting. Save preferences on the job list or change the setting for one task. Existing paused tasks retain the previous strict behavior.

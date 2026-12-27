@@ -162,11 +162,16 @@ test('中途出现新回复仅跳过该人，登录异常暂停，点击后回�
   const {runId} = a.start(await f.plan(a));
   await f.step(); await f.step();
   assert.equal(a.status({runId}).state,'paused');
+  const pausedTrace = a.status({runId}).issue.trace;
+  assert.match(pausedTrace,/^[a-f0-9-]{36}$/);
   assert.equal(f.timers.size,0);
   a.control({runId,action:'resume',confirm:true});
   await f.step(); await f.step();
   const b = createFollowups(f.options);
   assert.deepEqual(b.status({runId}).entries.map(e=>e.status),['skipped','sent','pending','waiting']);
+  assert.match(b.status({runId}).reason,/文字已确认 0\/1 条.*第 1 条文字发送结果待核实/);
+  assert.equal(a.status({runId}).issue.trace,b.status({runId}).issue.trace);
+  assert.notEqual(b.status({runId}).issue.trace,pausedTrace);
   assert.equal(f.timers.size,0);
   assert.throws(()=>b.control({runId,action:'resume',confirm:true}));
   assert.equal(f.sent.length,1);

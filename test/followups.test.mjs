@@ -59,6 +59,8 @@ test('跟进发送异常保留真实阶段、会话和批次，日志不影响�
   assert.equal(row.jobId,'job-1');
   assert.equal(row.company,'公司1');
   assert.equal(row.status,'pending');
+  assert.equal(result.issue.trace,row.trace);
+  assert.match(result.reason,/已停止且不会补发/);
   assert.equal(row.code,'timeout');
   assert.equal(row.error,'CDP timeout 发送后');
   assert.equal((await f.plan({waitHours:0})).count,0);

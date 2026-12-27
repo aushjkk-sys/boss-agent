@@ -83,11 +83,11 @@ export function publicError(err) {
     const code = err instanceof AiConfigError ? 'ai' : classifyFailure(err.message);
     return {status:400,error:err.message,code:code === 'exception' ? 'input' : code};
   }
-  if (err.code === 'ENOSPC') return {status:500,code:'filesystem',error:'本机磁盘空间不足，请先清理空间，再核对保存结果'};
-  if (['EACCES','EPERM','EROFS','ENOTDIR','EISDIR','EBUSY','ENOENT','EIO'].includes(err.code)) {
+  if (err?.code === 'ENOSPC') return {status:500,code:'filesystem',error:'本机磁盘空间不足，请先清理空间，再核对保存结果'};
+  if (['EACCES','EPERM','EROFS','ENOTDIR','EISDIR','EBUSY','ENOENT','EIO'].includes(err?.code)) {
     return {status:500,code:'filesystem',error:'本地读写失败，请检查数据目录、文件占用和读写权限'};
   }
-  const code = classifyFailure(String(err.message || ''));
+  const code = classifyFailure(String(err?.message || ''));
   if (code === 'connection' || code === 'timeout') return {status:500,code,error:browserError(err)};
   return {status:500,code:'internal',error:'管理台处理请求时出现异常，请查看本次日志，核对操作是否完成'};
 }
@@ -116,6 +116,12 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
     '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
     '/api/followups/start','/api/followups/next']);
+  function syncBlock() {
+    if (tasks.active()) return {view:'tasks',reason:'自动海投正在使用专用浏览器。请等海投结束，或先到任务中心暂停，再同步会话。'};
+    if (applications.status().activeRunId) return {view:'jobs',reason:'一键海投尚未结束。请先在岗位筛选页结束本轮，再同步会话。'};
+    if (busy) return {reason:'专用浏览器正在处理其他操作，结束后即可同步会话。'};
+    return null;
+  }
   async function browser(name, params = {}) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
@@ -201,7 +207,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         try { return await applications.next(data); }
         finally { busy = false; }
       }
-      case '/api/followups/config': return followups.config();
+      case '/api/followups/config': return {...followups.config(),syncBlock:syncBlock()};
+      case '/api/followups/availability': return {syncBlock:syncBlock()};
       case '/api/followups/save': return followups.save(data);
       case '/api/followups/scan': return followups.beginScan(data);
       case '/api/followups/scan-status': return followups.scanStatus(data);
@@ -324,7 +331,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
-      const quiet = ['state','updates/status','tasks/list','applications/status','followups/status','followups/config','followups/scan-status','history',
+      const quiet = ['state','updates/status','tasks/list','applications/status','followups/status','followups/config','followups/availability','followups/scan-status','history',
         'resume','resume/image','greetings','connection','preview','diagnostics','ai/config'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);

@@ -47,8 +47,16 @@ export function deliverySummary(row, rows) {
   // CLI batches can share a trace across jobs. Don't borrow another job's receipt.
   const events = rows.filter(r=>!row.jobId || r.jobId === row.jobId);
   const beforeImage = events.some(r=>r.stage==='image.notStarted') || row.imageStatus === 'not_started';
-  const greeting = events.find(r=>r.stage==='greeting.stopped');
+  const greeting = events.find(r=>r.stage==='greeting.stopped') ||
+    events.find(r=>r.stage==='apply.failed' && (r.attemptedCount != null || r.greetingAttempted !== undefined));
   const parts = [row.error || row.reason || row.result || row.stage];
+  if (row.stage === 'followup.send' && Number.isInteger(row.confirmed) && Number.isInteger(row.total)) {
+    parts.push('本会话已确认 ' + row.confirmed + '/' + row.total + ' 条' +
+      (['pending','not_started'].includes(row.imageStatus) ? '（计划含一张图片）' : ''));
+    parts.push(row.hasImage ? '请核对原会话中的图片，切勿补发' : '第 ' + (row.confirmed + 1) + ' 条文字待核实，切勿补发');
+    if (beforeImage) parts.push('未启动图片发送');
+    return parts.join('。');
+  }
   if (greeting?.attemptedCount != null) {
     parts.push(textProgress({...greeting,attempted:greeting.attemptedCount}));
   } else if (greeting) {

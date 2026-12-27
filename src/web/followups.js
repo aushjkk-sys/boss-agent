@@ -1,6 +1,7 @@
 import { icon } from './icons.js';
 import { followupNotice } from './mode-notices.js';
 import { chosenImage, imageReview } from './resume-image.js';
+import { transientError } from './feedback.js';
 
 const $ = id => document.getElementById(id);
 const formatTime = t => new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
@@ -19,12 +20,45 @@ function originTag(who) {
 }
 const outcomes = { waiting:'待发送', sending:'正在核对', sent:'发送成功', skipped:'已跳过', pending:'待核实', failed:'失败' };
 
-export function createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError }) {
+export function createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, navigate, outcome }) {
   const call = (name, data) => api('followups/' + name, data);
   let config, settings, list = [], filter = 'all', syncedAt = 0, focus = 0;
   let historyChecked = false, initiatorChecked = false, checkingInitiator = false;
   let job, timer, busy = false, controlling = false, visible = false, all = false, scanId, pages = 0, duplicates = 0;
   let generation = 0;
+  let blocked, availabilityTimer, availabilityRevision = 0;
+  function stopChecking() {
+    clearTimeout(availabilityTimer);
+    availabilityRevision++;
+  }
+  function showBlock(value) {
+    blocked = value;
+    $('followBlocked').hidden = !blocked || !!job;
+    $('followBlockedReason').textContent = blocked?.reason || '';
+    $('followBlockedLink').hidden = !blocked?.view;
+    $('followBlockedLink').textContent = blocked?.view === 'tasks' ? '查看任务中心 →' : '查看一键海投 →';
+    buttons();
+  }
+  // Only read availability. Never start a sync or a send on a timer.
+  function checkAvailability() {
+    stopChecking();
+    if (!visible || job || !config) return;
+    const stamp = availabilityRevision;
+    availabilityTimer = setTimeout(async()=>{
+      if (stamp !== availabilityRevision) return;
+      try {
+        const result = await call('availability');
+        if (stamp !== availabilityRevision) return;
+        alertUser(null,'follow-availability');
+        if (result.syncBlock?.reason !== blocked?.reason) showBlock(result.syncBlock);
+      } catch (err) {
+        if (stamp !== availabilityRevision) return;
+        onError(err,'follow-availability');
+        if (!transientError(err)) return;
+      }
+      if (stamp === availabilityRevision) checkAvailability();
+    },blocked ? 3000 : 10000);
+  }
   const chosen = new Set();
   const selected = () => list.filter(e => chosen.has(e.key));
   const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
@@ -63,8 +97,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     });
   }
   function buttons() {
-    $('followSync').disabled = busy || !!job;
-    $('followRecent').disabled = $('followComplete').disabled = busy || !config;
+    $('followSync').disabled = busy || !!job || !!blocked;
+    $('followRecent').disabled = $('followComplete').disabled = busy || !config || !!blocked;
     $('followRecent').setAttribute('aria-pressed',String(!all));
     $('followComplete').setAttribute('aria-pressed',String(all));
     $('followLast').hidden = !!job || !config?.latestRunId || busy;
@@ -72,15 +106,16 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     if (!scanId) $('followScopeHint').textContent = all ?
       (syncedAt ? '共 ' + pages + ' 页 · ' + list.length + ' 位' + (duplicates ? ' · 已去重 ' + duplicates + ' 位' : '') : '自动读取所有可访问的会话') :
       '选择全部会话可自动翻页';
-    for (const b of $('followFilters').children) b.disabled = busy || !config;
+    for (const b of $('followFilters').children) b.disabled = busy || !config ||
+      (!!blocked && b.dataset.fuFilter === 'never' && !historyChecked);
     for (const b of $('followInitiator').querySelectorAll('button')) {
-      b.disabled = busy || !config;
+      b.disabled = busy || !config || (!!blocked && !initiatorChecked && b.dataset.initiator !== 'any');
       if (b.dataset.initiator) b.setAttribute('aria-pressed', String(b.dataset.initiator === settings?.initiator));
     }
     $('followCheckInitiator').hidden = initiatorChecked || checkingInitiator || settings?.initiator !== 'any';
     $('followFields').disabled = busy;
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
-    $('followPreview').disabled = busy || !chosen.size || !config || !valid() || !canAI();
+    $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || !canAI();
     $('followClear').disabled = busy || !chosen.size;
     $('followChosen').textContent = '已选 ' + chosen.size + ' 位';
     if (!config) return;
@@ -180,13 +215,15 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       const result = await call('scan-status',{id:scanId});
       if (result.state === 'done') return result.data;
       if (result.state === 'cancelled') return null;
-      if (result.state !== 'reading') throw new Error(result.reason || '未能完整同步会话');
+      if (result.state !== 'reading') throw Object.assign(new Error(result.reason || '未能完整同步会话'),
+        {trace:result.trace,route:'followups/scan'});
       $('followScopeHint').textContent = '第 ' + result.page + ' 页 · 已读取 ' + result.count + ' 位';
       await new Promise(resolve => setTimeout(resolve,800));
     }
   }
   async function sync({ checkInitiator = initiatorChecked || settings?.initiator !== 'any', existingId } = {}) {
-    if (busy || job) return;
+    if (busy || job || (blocked && !existingId)) return;
+    stopChecking();
     const checkHistory = filter === 'never' || checkInitiator;
     busy = true;
     checkingInitiator = checkInitiator;
@@ -208,11 +245,18 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       initiatorChecked = data.checkInitiator;
       config.quota = data.quota;
       syncedAt = data.now;
+    } catch (err) {
+      if (err.code === 'browser_busy') {
+        const state = await call('availability').catch(()=>null);
+        if (state?.syncBlock) showBlock(state.syncBlock);
+      }
+      if (visible) throw err;
     } finally {
       scanId = null;
       busy = checkingInitiator = false;
       $('followSyncTime').textContent = syncedAt ? '同步于 ' + formatTime(syncedAt) : '同步未完成';
       renderList();
+      checkAvailability();
     }
   }
 
@@ -262,7 +306,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       '下一条约 ' + Math.ceil(delayMs / 1000) + ' 秒后核对' : '正在核对会话和回执…';
   }
   function setJob(data) {
+    stopChecking();
+    $('followBlocked').hidden = true;
     job = data;
+    outcome('follow','HR 跟进',job,visible,'followups');
     config.latestRunId = job.runId;
     try { sessionStorage.setItem(keyName, job.runId); } catch { /* optional */ }
     config.quota = job.quota;
@@ -300,7 +347,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       '</strong><span>' + (e.sourcePage ? '第 ' + e.sourcePage + ' 页 · ' : '') + esc(e.company) + (e.hasImage ? ' · 含图片' : '') +
       '</span><span class="fu-outcome ' + e.status + '">' +
       (job.state === 'stopped' && e.status === 'waiting' ? '未执行' : outcomes[e.status]) +
-      (e.total ? ' · ' + e.confirmed + '/' + e.total : '') + '</span>' +
+      (e.total ? ' · 已确认 ' + e.confirmed + '/' + e.total + ' 条' : '') + '</span>' +
       (e.reason ? '<small>' + esc(e.reason) + '</small>' : '') + '</div>').join('');
   }
 
@@ -310,15 +357,28 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     if (controlling || !job || (job.state !== 'running' && !job.working && !job.external)) return;
     const stamp = ++generation, runId = job.runId;
     timer = setTimeout(async () => {
+      let poll = true;
       try {
         const data = await call('status',{runId,revision:job.revision});
         if (stamp !== generation || controlling || job?.runId !== runId) return;
+        alertUser(null,'follow-sync');
         if (data.entries) setJob(data);
         else countdown(data.delayMs);
       } catch (err) {
-        if (stamp === generation && visible) $('followCountdown').textContent = '暂时无法刷新进度，正在重新连接…';
+        if (stamp !== generation || job?.runId !== runId) return;
+        poll = transientError(err);
+        $('followCountdown').textContent = poll ? '暂时无法刷新进度，正在重新连接…' :
+          '进度刷新已停止，请重新打开 HR 跟进核对状态。';
+        if (visible) onError(err,'follow-sync');
+        if (!poll) {
+          $('followPause').disabled = $('followStop').disabled = true;
+          $('followDone').hidden = false;
+          if (err.code === 'stale_run') {
+            try { sessionStorage.removeItem(keyName); } catch { /* optional */ }
+          }
+        }
       } finally {
-        if (stamp === generation) schedule();
+        if (poll && stamp === generation) schedule();
       }
     }, visible ? 1000 : 5000);
   }
@@ -340,11 +400,14 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   function leave() {
     visible = false;
+    stopChecking();
   }
   async function open(detail) {
     visible = true;
     if (busy) return;
+    stopChecking();
     const fresh = await call('config');
+    if (!visible) return;
     if (!fresh.background) throw new Error('服务版本较旧，请重启本地 Web 服务后使用后台跟进');
     if (!config) {
       config = fresh;
@@ -368,10 +431,12 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followSync').hidden = $('followSyncTime').hidden = false;
     $('followLayout').hidden = false;
     $('followProgress').hidden = true;
+    showBlock(fresh.syncBlock);
     if (fresh.scanId) { all = true; await sync({existingId:fresh.scanId}); }
-    else if (!syncedAt || Date.now() - syncedAt > 5 * 60000) await sync();
-    else renderList();
+    else if (!blocked && (!syncedAt || Date.now() - syncedAt > 5 * 60000)) await sync();
+    else { renderList(); checkAvailability(); }
   }
+  click('followBlockedLink',()=>blocked?.view && navigate(blocked.view));
   click('followLast', async () => {
     setJob(await call('status',{runId:config.latestRunId}));
     schedule();
@@ -495,6 +560,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   click('followStop', () => control('stop'));
   click('followDone', async () => {
     job = null;
+    alertUser(null,'follow-sync');
+    outcome('follow','HR 跟进',null,true);
     generation++;
     clearTimeout(timer);
     all = false;

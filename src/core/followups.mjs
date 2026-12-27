@@ -11,7 +11,7 @@ import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validate
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
 import { imageId, imageAttempted, requireImage, ResumeImageError } from './resume-image.mjs';
 import { sendPicture } from './image-delivery.mjs';
-import { diagnosticScope, failure, identify, identifyJob, record } from './diagnostics.mjs';
+import { currentTrace, diagnosticScope, failure, identify, identifyJob, record } from './diagnostics.mjs';
 
 const defaults = {
   mode: 'fixed', waitHours: 24, intervalSeconds: 10,
@@ -162,6 +162,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     catch (error) {
       failure('followup.checkpoint',error);
       run.state = 'stopped';
+      run.issue = {trace:currentTrace()};
       run.reason = '无法保存跟进进度，请核实本机记录与原会话，禁止补发';
       throw new FollowupError(run.reason);
     }
@@ -251,7 +252,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
 
   function beginScan(options) {
     idle();
-    const current = scan = {id:randomUUID(),state:'reading',page:1,count:0};
+    const current = scan = {id:randomUUID(),state:'reading',page:1,count:0,trace:currentTrace()};
     sync({...options,all:true},current).then(data => {
       current.state = 'done';
       current.data = data;
@@ -325,7 +326,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     expire();
     check(run && run.id === runId, '跟进任务不存在或已过期');
     const stamp = run.background ? [run.rev, run.state, working, !!run.external].join('-') : null;
-    const meta = { runId: run.id, state: run.state, reason: run.reason, working, initiator:run.settings.initiator,
+    const meta = { runId: run.id, state: run.state, reason: run.reason, issue:run.issue, working, initiator:run.settings.initiator,
       ...(run.background ? {background:true, revision:stamp, created:run.created, updated:run.updated,
         processingMs:run.processingMs, pages:run.pages, intervalSeconds:run.settings.intervalSeconds,
         external:!!run.external, ownerPort:run.ownerPort } : {ticket:run.ticket}),
@@ -366,6 +367,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     }
     if (run.background && !lease) acquire(run,false);
     run.state = { pause: 'paused', resume: 'running', stop: 'stopped' }[action];
+    delete run.issue;
     run.reason = {pause:'已暂停，已确认的消息不会重复发送',resume:'',stop:'已手动停止'}[action];
     run.ticket = randomUUID();
     if (run.background) {
@@ -441,7 +443,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         entry.status = entry.confirmed === entry.total ? 'sent' : 'waiting';
       },lease);
     } catch (err) {
-      if (reserved) failure('followup.send',err,{pending:true,confirmed:entry.confirmed});
+      if (reserved) failure('followup.send',err,{pending:true,confirmed:entry.confirmed,
+        imageStatus:imageStep ? 'pending' : run.picture ? 'not_started' : undefined});
       else if (err instanceof FollowupSkip || run.ticket !== current || run.state !== 'running') {
         record('followup.skipped','skip',{reason:err.message});
       } else failure('followup.preflight',err);
@@ -449,7 +452,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         entry.status = 'pending';
         run.state = 'stopped';
         const why = err instanceof FollowupError && /上限|安全验证|操作频繁/.test(err.message) ? err.message + '。' : '';
-        run.reason = entry.reason = why + (imageStep ? '图片简历' : '') + '发送结果待核实，已停止且不会补发';
+        const progress = entry.messages.length ? '文字已确认 ' + entry.confirmed + '/' + entry.messages.length + ' 条。' : '';
+        run.reason = entry.reason = why + progress + (imageStep ? '图片简历' : '第 ' + (entry.confirmed+1) + ' 条文字') +
+          '发送结果待核实，已停止且不会补发。' + (imageStep ? '请只核对原会话中的图片' :
+            '请核对 BOSS 原会话' + (run.picture ? '，图片未启动发送' : ''));
       } else if (run.ticket !== current || run.state !== 'running') {
         entry.status = 'waiting';
       } else if (err instanceof FollowupSkip) {
@@ -463,6 +469,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         entry.status = 'failed';
         run.state = 'stopped';
         run.reason = entry.reason = safeMessage(err);
+      }
+      if (reserved || (run.reason && run.reason === entry.reason && !(err instanceof FollowupSkip))) {
+        run.issue = {trace:currentTrace(),label:[expected.company,expected.bossName].filter(Boolean).join(' · '),
+          delivery:imageStep && reserved ? {image:'pending'} : undefined};
       }
     } finally { working = false; }
     if (reserved) run.nextAt = now() + run.settings.intervalSeconds * 1000;

@@ -18,6 +18,10 @@ test('排查页面展示文字进度、图片未启动，旧版只有选图标�
   assert.match(deliverySummary(row,[row,second]),/第 2 条已尝试发送，未收到确认/);
   assert.match(deliverySummary(row,[row,{...second,attemptedCount:1}]),/第 2 条未开始/);
   assert.doesNotMatch(deliverySummary({...row,jobId:'a'},[{...image,jobId:'b'}]),/图片/);
+  assert.match(deliverySummary({stage:'followup.send',confirmed:1,total:3,imageStatus:'not_started'},[]),
+    /1\/3 条.*第 2 条文字待核实.*未启动图片发送/);
+  assert.match(deliverySummary({stage:'followup.send',confirmed:2,total:3,imageStatus:'pending',hasImage:true},[]),
+    /2\/3 条.*核对原会话中的图片/);
   assert.match(deliverySummary(row,[{stage:'image.afterContact',imageStatus:'pending'},
     {stage:'greeting.receipt',status:'ok',confirmed:2,total:2}]),/2\/2 条.*只需核对原会话中的图片/);
 });

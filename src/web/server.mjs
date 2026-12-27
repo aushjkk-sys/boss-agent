@@ -70,14 +70,15 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   followupOptions, applicationOptions, taskOptions } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
-  const followups = createFollowups({ ...followupOptions, env });
+  const followups = createFollowups({ ...followupOptions, env, port:() => server.address()?.port });
   let busy = false;
   let generating = false;
   let extracting = false;
   const tasks = createTaskCenter({ generate, ...taskOptions, env, port:() => server.address()?.port,
-    available:() => !busy && !applications.status().activeRunId && !followups.config().activeRunId });
+    available:() => !busy && !applications.status().activeRunId && !followups.running() });
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
-    '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/start','/api/followups/next']);
+    '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
+    '/api/followups/start','/api/followups/next']);
   async function browser(name, params = {}) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
@@ -88,6 +89,13 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
 
   async function api(route, data) {
     if (browserActions.has(route) && tasks.active()) throw new InputError('自动海投正在使用专用浏览器，请先到任务中心暂停');
+    if (browserActions.has(route) && route !== '/api/followups/next' && followups.running()) {
+      throw new InputError('HR 跟进正在使用专用浏览器，请先暂停或等待同步完成');
+    }
+    if (['/api/followups/start','/api/followups/scan','/api/followups/sync'].includes(route) ||
+        (route === '/api/followups/control' && data.action === 'resume')) {
+      if (busy || tasks.active() || applications.status().activeRunId) throw new InputError('专用浏览器正忙，请先结束其他操作');
+    }
     switch (route) {
       case '/api/diagnostics': {
         const {trace,runId,limit,errorsOnly} = data;
@@ -95,7 +103,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         check(limit === undefined || (Number.isInteger(limit) && limit > 0 && limit <= 250), '读取条数应为 1 到 250');
         return readDiagnostics(env,{trace,runId,limit,errorsOnly:errorsOnly===true});
       }
-      case '/api/tasks/list': return tasks.list(data);
+      case '/api/tasks/list': return { ...tasks.list(data), followup:followups.summary() };
       case '/api/tasks/extract': {
         const keywords = uniqueTerms(validatePrefs({ keywords:data.keywords }).keywords);
         check(keywords.length, '请先填写搜索关键词');
@@ -115,7 +123,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/tasks/preview': return tasks.preview(data);
       case '/api/tasks/start': return tasks.start(data);
       case '/api/tasks/control': return tasks.control(data);
-      case '/api/state': return { ...workspace.state(), taskActive:tasks.active() };
+      case '/api/state': return { ...workspace.state(), taskActive:tasks.active(), followupActive:followups.summary()?.state === 'running' };
       case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
       case '/api/history': return { jobs: workspace.history() };
       case '/api/applications/preview': return applications.preview(data);
@@ -130,6 +138,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       case '/api/followups/config': return followups.config();
       case '/api/followups/save': return followups.save(data);
+      case '/api/followups/scan': return followups.beginScan(data);
+      case '/api/followups/scan-status': return followups.scanStatus(data);
       case '/api/followups/sync': {
         if (busy) throw new InputError('浏览器正在执行其他操作，请稍后再同步');
         busy = true;
@@ -246,7 +256,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.method !== 'POST' || !route.startsWith('/api/')) return json(404, { error: '未找到资源' });
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
-      const quiet = ['state','tasks/list','applications/status','followups/status','followups/config','history',
+      const quiet = ['state','tasks/list','applications/status','followups/status','followups/config','followups/scan-status','history',
         'resume','resume/image','greetings','connection','preview','diagnostics'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
@@ -274,7 +284,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       return json(500, { error: '本地读写失败，请检查数据目录和文件权限' });
     }
   });
-  server.on('close', () => tasks.close());
+  server.on('close', () => { followups.close(); tasks.close(); });
   return server;
 }
 

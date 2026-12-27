@@ -34,7 +34,8 @@ export function deliveryReason(reason, facts) {
   if (contact === 'clicked' && !facts.confirmed) parts.push('已点「立即沟通」，开聊结果待核实');
   else if (contact === 'unknown') parts.push('是否已发起沟通待核实');
   else if (contact === 'not_started') parts.push('尚未发起沟通');
-  if (image !== 'pending') parts.push(reason);
+  const receipt = facts.attempted > facts.confirmed && reason === '未收到可核实的发送回执，已停止';
+  if (image !== 'pending' && !receipt) parts.push(reason);
   if (contact !== 'not_started') parts.push(textProgress(facts));
   if (image === 'not_started') parts.push('图片未启动发送');
   if (image === 'pending') parts.push('图片已尝试发送，未收到确认。只需核对原会话中的图片，请勿重投或补发');

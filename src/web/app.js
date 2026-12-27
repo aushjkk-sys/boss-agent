@@ -229,8 +229,9 @@ async function search() {
     state.sources = [result.source,...state.sources.filter(s => s.id !== result.source.id)].slice(0,20);
     if (state.view === 'jobs') await selectBatch(result.source.id);
     else if (state.view === 'history') renderHistory();
-    if (result.warning) alertUser(result.warning);
-    toast('本次搜索获取 ' + result.source.count + ' 个岗位');
+    if (result.warning) alertUser({title:'已获取 ' + result.source.count + ' 个岗位，部分结果未返回',
+      detail:result.warning,trace:result.warningTrace});
+    else toast('本次搜索获取 ' + result.source.count + ' 个岗位');
   } finally {
     state.busy = false;
     applicationPanel.update();
@@ -442,6 +443,7 @@ async function saveResume() {
 function menuClose() { document.body.classList.remove('menu-open'); $('shade').hidden = true; }
 async function navigate(view, batchId) {
   menuClose();
+  toast('');
   clearTimeout(timer);
   revision++;
   feedback.reset();
@@ -489,7 +491,7 @@ async function navigate(view, batchId) {
     await initialConnection;
     if (state.view === 'followups') await followupPanel.open(batchId);
   }
-  if (view === 'tasks') await taskPanel.open();
+  if (view === 'tasks') await taskPanel.open(batchId);
   if (view === 'resume') {
     await imagePanel.open();
     if (state.savedResume === null) {
@@ -562,11 +564,11 @@ function wire() {
   imagePanel = createImagePanel({ api, click, listen, modal, closeDialog, toast });
   aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });
   applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,clearDialog:feedback.clearDialog,
-    state, source, prefs, keyOf, navigate, updateUsage, refresh:() => preview(true) });
+    state, source, prefs, keyOf, navigate, updateUsage, outcome:feedback.outcome, refresh:() => preview(true) });
   taskPanel = createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
-    state, prefs, updateUsage, split, fmt });
+    state, prefs, updateUsage, split, fmt, outcome:feedback.outcome });
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog, onError });
-  followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError });
+  followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, navigate, outcome:feedback.outcome });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view,button.dataset.detail));
   click('menu', () => {
     if (matchMedia('(max-width:1000px)').matches) {

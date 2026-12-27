@@ -177,6 +177,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         catch { throw new InputError('浏览器正在使用，请稍后再试'); }
         const latest = store.read(id);
         check(latest.state === 'paused', '任务状态已变化，请刷新');
+        delete latest.issue;
         finish(latest, 'stopped', '已手动停止');
         store.write(latest);
         return publicTask(latest, null, now(), true);
@@ -194,7 +195,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (task.state === 'stopping') finish(task, 'stopped', '已手动停止');
     if (task.state !== 'running') {
       record('task.settled','info',{taskId:task.id,result:task.state,reason:task.reason,counts:task.counts});
-      log(task, now, task.reason, '', task.state === 'done' ? 'ok' : 'info');
+      if (!task.issue || task.log[0]?.note !== task.reason) {
+        log(task, now, task.reason, '', task.state === 'done' ? 'ok' : 'info');
+      }
       try { store.write(task); } finally { release(); }
     } else queueStep(task);
   }

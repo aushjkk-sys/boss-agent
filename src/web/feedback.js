@@ -17,6 +17,7 @@ export async function requestApi(route, data = {}, send = fetch) {
   }
   if (!res.ok) throw Object.assign(new Error(payload?.error || '未能完成请求，请核对操作记录。'),
     {code:payload?.code,status:res.status,trace,route});
+  if (payload?.warning && trace) payload.warningTrace = trace;
   return payload;
 }
 
@@ -36,6 +37,7 @@ export function transientError(err) {
 }
 
 export function describeProblem(err) {
+  if (!err || typeof err !== 'object') err = new Error('页面操作出现异常，请保留当前操作信息并反馈。');
   const {code,route,trace,field} = err;
   const title = Object.hasOwn(names,route) ? names[route] + '未完成' : '操作未完成';
   const message = err instanceof TypeError ? '页面处理数据时出现异常，请保留当前操作信息并反馈。' :
@@ -93,6 +95,20 @@ export function noticeQueue() {
 
 const $ = id=>document.getElementById(id);
 const actionNames = {login:'去登录',tasks:'查看任务',followups:'查看跟进',ai:'AI 配置',resume:'我的简历',greetings:'招呼语设置'};
+export function outcomeNotice(scope,run) {
+  if (!run?.reason || !['stopped','paused','done'].includes(run.state)) return null;
+  const {issue} = run;
+  if (!issue && !/待核实|服务.*中断|过期|无法保存/.test(run.reason)) return null;
+  const facts = issue?.delivery;
+  const status = run.state === 'paused' ? '已暂停' : run.state === 'done' ? '已完成' : '已停止';
+  const subject = facts?.image === 'pending' ? '图片待核实' :
+    facts?.image === 'failed' ? '图片未发出' :
+    facts?.contact === 'clicked' || facts?.contact === 'unknown' ? '沟通待核实' : status;
+  const action = !/待核实|勿补发/.test(run.reason) && /登录失效|登录已失效|请先登录/.test(run.reason) ? 'login' : undefined;
+  return {title:scope + ' · ' + subject,detail:[issue?.label,run.reason].filter(Boolean).join('\n'),
+    action,trace:issue?.trace,eventId:issue?.trace || run.id || run.runId};
+}
+
 export function createFeedback({navigate,login,openTrace}) {
   const queue = noticeQueue();
   const area = $('alert'), dialog = $('dialog'), modalArea = $('dialogAlert');
@@ -144,7 +160,7 @@ export function createFeedback({navigate,login,openTrace}) {
         if (box === modalArea) dialog.close();
         dismiss();
         if (issue.action === 'login') await login();
-        else await navigate(issue.action);
+        else await navigate(issue.action,issue.target);
       }));
     }
     if (issue.trace) {
@@ -184,5 +200,19 @@ export function createFeedback({navigate,login,openTrace}) {
   function resolved(route) {
     if (shown?.source === 'user' && shown.issue.route === route) alertUser();
   }
-  return {alertUser,onError,clearDialog,resolved,reset() {queue.clear();render();clearDialog();}};
+  function outcome(source,scope,run,visible,action) {
+    const notice = outcomeNotice(scope,run);
+    const link = $(source+'Trace');
+    link.hidden = !notice?.trace;
+    if (notice?.trace) {
+      link.textContent = '查看本次日志 · ' + notice.trace.slice(0,8);
+      link.onclick = ()=>openTrace(notice.trace);
+    }
+    if (notice && !visible && ['tasks','followups'].includes(action)) {
+      notice.action = action;
+      notice.target = run.id || 'latest';
+    }
+    alertUser(notice,source+'-outcome');
+  }
+  return {alertUser,onError,clearDialog,resolved,outcome,reset() {queue.clear();render();clearDialog();}};
 }

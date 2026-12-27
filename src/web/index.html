@@ -173,6 +173,7 @@
         </div>
         <progress id="applyBar" max="1" value="0" aria-label="海投完成进度"></progress>
         <div class="apply-bar apply-sub"><span id="applyCurrent" role="status"></span><span id="applyCountdown"></span></div>
+        <button type="button" class="notice-action" id="applyTrace" hidden></button>
         <details id="applyLog"><summary>查看逐岗记录</summary><div id="applyEntries"></div></details>
       </section>
       <section class="panel filters" id="filters" aria-label="筛选条件">
@@ -359,6 +360,7 @@
               </div>
               <div class="tc-stats" id="taskStats"></div>
               <div id="taskProgress"></div>
+              <button type="button" class="notice-action" id="taskTrace" hidden></button>
               <div class="tc-row tc-log-head"><h3>执行记录</h3><small>最近 100 条</small></div>
               <div id="taskLog"></div>
             </section>
@@ -653,6 +655,10 @@
       </section>
       <section class="panel subpage" id="history" hidden></section>
       <section id="followups" aria-label="HR 跟进" hidden>
+        <div id="followBlocked" class="fu-task-link panel" role="status" hidden>
+          <b>暂时无法同步</b><span id="followBlockedReason"></span>
+          <button id="followBlockedLink" type="button" class="notice-action"></button>
+        </div>
         <section class="panel follow-progress" id="followProgress" hidden>
           <div class="fu-between">
             <h2 id="followRunTitle">跟进进度</h2>
@@ -666,6 +672,7 @@
           <div class="fu-between fu-stats"><span id="followTally"></span><span id="followCountdown" role="status"></span></div>
           <div id="followRemaining"></div>
           <p id="followRunReason"></p>
+          <button type="button" class="notice-action" id="followTrace" hidden></button>
           <div id="followResults"></div>
         </section>
         <div class="follow-layout" id="followLayout">

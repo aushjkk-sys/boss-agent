@@ -124,7 +124,8 @@ header { height:64px; justify-content:space-between; border-bottom:1px solid var
 #dialogAlert { flex:none; margin:12px 20px; max-height:26vh }
 .notice-mark { width:21px; margin-top:1px; background:#a85b0e; color:white; border-radius:50%; text-align:center; font-size:15px; font-weight:600; line-height:21px }
 .notice-main strong { font-size:15px; color:#432f1c }
-.notice-main p { font-size:13px; margin-top:4px; color:#594a3a }
+.notice-main p { font-size:13px; margin-top:4px; color:#594a3a; white-space:pre-line }
+#taskTrace,#applyTrace,#followTrace { margin:9px 0 3px }
 .notice-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:9px }
 .notice-action { font-size:13px; font-weight:600; color:var(--teal-deep) }
 .notice-dismiss { position:sticky; top:0; width:28px; height:28px; margin-top:-3px; border-radius:5px; font-size:20px; color:#806951 }

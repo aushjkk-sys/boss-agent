@@ -165,7 +165,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     }
     check(run && runId === run.id, '投递任务不存在，请刷新后重新预览');
     expire();
-    return { runId:run.id, state:run.state, working, reason:run.reason, ticket:run.ticket,
+    return { runId:run.id, state:run.state, working, reason:run.reason, ticket:run.ticket, issue:run.issue,
       delayMs:Math.max(0, nextAt - now()), quota:quota(),
       entries:run.entries.map(({ job, status, reason, confirmed, delivery, trace }) =>
         ({ ...publicCard(job), status, reason, confirmed, delivery, trace })) };
@@ -197,6 +197,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     check(isActive(run) && ['pause','resume','stop'].includes(action), '任务已结束或操作无效');
     if (action === 'resume') check(run.state === 'paused' && !working, '请等待当前岗位处理结束');
     run.state = { pause:'paused', resume:'running', stop:'stopped' }[action];
+    if (action !== 'pause') delete run.issue;
     if (action === 'resume') run.reason = '';
     run.ticket = randomUUID();
     if (action === 'stop') run.reason = '已手动停止，未处理的岗位不会继续投递';
@@ -288,15 +289,19 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         failure('applications.next',err,{pending:reserved});
         entry.status = reserved ? 'pending' : 'failed';
         const why = safeReason(err.message);
-        entry.reason = deliveryReason(why,entry.delivery || {contact:reserved ? 'unknown' : 'not_started',
-          image:run.picture ? 'not_started' : undefined});
+        entry.delivery ??= {contact:reserved ? 'unknown' : 'not_started',image:run.picture ? 'not_started' : undefined};
+        entry.reason = deliveryReason(why,entry.delivery);
         const pause = why === PAUSE_REASON && run.state === 'running';
         if (pause && !reserved) entry.status = 'waiting';
         run.state = pause && run.entries.some(e => e.status === 'waiting') ? 'paused' : 'stopped';
         run.reason = entry.reason;
       }
     } finally {
-      if (entry.reason && !['running','done'].includes(run.state)) entry.trace = currentTrace();
+      if ((entry.reason && !['running','done'].includes(run.state) && run.reason === entry.reason) ||
+          ['failed','pending'].includes(entry.delivery?.image)) {
+        entry.trace = currentTrace();
+        run.issue = {trace:entry.trace,label:entry.job.title + ' · ' + entry.job.company,delivery:entry.delivery};
+      }
       record('applications.result','info',{result:entry.status,reason:entry.reason,confirmed:entry.confirmed});
       try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
       working = false;

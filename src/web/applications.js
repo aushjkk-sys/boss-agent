@@ -9,7 +9,7 @@ const labels = { waiting:'待投递', sending:'正在核对', sent:'已沟通', 
 const active = job => job && ['running','paused'].includes(job.state);
 
 export function createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, clearDialog,
-  state, source, prefs, keyOf, navigate, updateUsage, refresh }) {
+  state, source, prefs, keyOf, navigate, updateUsage, refresh, outcome }) {
   const call = (action, data) => api('applications/' + action, data);
   let job, timer, nextAt, inFlight = false, controlling = false, visible = false, opening = false;
   let dialogId = 0;
@@ -146,7 +146,9 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
           confirm.textContent = '请重新预览';
           hint.textContent = '本次确认已失效';
         }
-        await open();
+        // The start request may have reached the local service. Preserve its
+        // trace and recovery advice even if the read-only status check fails.
+        await open().catch(()=>{});
         throw err;
       } finally { opening = false; update(); }
     });
@@ -164,7 +166,12 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     const skipped = completed.filter(e => e.status === 'skipped').length;
     const current = entries.find(e => e.status === 'sending') || entries.find(e => e.status === 'waiting');
     $('applyRunTitle').textContent = { running:'正在海投', paused:'海投已暂停', stopped:'海投已停止', done:'海投完成' }[job.state];
-    $('applyCounts').textContent = '已处理 ' + completed.length + ' / ' + entries.length + ' · 已沟通 ' + sent + ' · 跳过 ' + skipped;
+    const pending = completed.filter(e=>e.status === 'pending').length;
+    const failed = completed.filter(e=>e.status === 'failed').length;
+    const picturePending = completed.filter(e=>e.delivery?.image === 'pending').length;
+    $('applyCounts').textContent = '已处理 ' + completed.length + ' / ' + entries.length + ' · 已沟通 ' + sent + ' · 跳过 ' + skipped +
+      (pending ? ' · 沟通待核实 ' + pending : '') + (failed ? ' · 未投递 ' + failed : '') +
+      (picturePending ? ' · 图片待核实 ' + picturePending : '');
     $('applyPause').hidden = $('applyStop').hidden = !live;
     $('applyPause').innerHTML = icon(paused ? 'play' : 'pause',15) + (paused ? '继续投递' : '暂停');
     $('applyPause').disabled = controlling || (paused && (working || inFlight));
@@ -178,7 +185,9 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       '<div class="apply-entry"><span class="apply-index">' + String(i + 1).padStart(2,'0') + '</span><div>' +
       esc(e.title) + '<span class="apply-meta"> · ' + esc(e.company) + '</span>' +
       (e.reason ? '<small>' + esc(e.reason) + '</small>' : '') + '</div><span class="apply-badge ' + esc(e.status) + '">' +
-      (e.status === 'waiting' && !live ? '未处理' : labels[e.status]) + (e.confirmed ? ' ' + e.confirmed + ' 条' : '') + '</span></div>').join('');
+      (e.status === 'waiting' && !live ? '未处理' : labels[e.status]) +
+      (e.delivery?.total && e.delivery.confirmed != null ? ' · 文字已确认 ' + e.delivery.confirmed + '/' + e.delivery.total : '') +
+      '</span></div>').join('');
     $('applyCountdown').textContent = '';
     updateUsage(job.quota);
   }
@@ -188,6 +197,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     job = data;
     nextAt = Date.now() + (data?.delayMs || 0);
     render();
+    if (visible || data?.issue) outcome('apply','一键海投',data,visible,'jobs');
     if (ended && visible) {
       state.selected.clear();
       refresh().catch(onError);
@@ -226,9 +236,9 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       // An ambiguous HTTP response never triggers another application.
       clearTimeout(timer);
       job.state = 'paused';
-      const actual = await call('status',{ runId });
-      if (actual.state === 'running') await control('pause');
-      else setJob(actual);
+      const actual = await call('status',{ runId }).catch(()=>null);
+      if (actual?.state === 'running') await control('pause').catch(()=>{});
+      else if (actual) setJob(actual);
       throw err;
     } finally {
       inFlight = false;
@@ -246,8 +256,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       setJob(result);
     } catch (err) {
       if (job) job.state = 'paused';
-      const actual = await call('status',{ runId:job.runId });
-      if (actual.state !== 'running') setJob(actual);
+      const actual = await call('status',{ runId:job.runId }).catch(()=>null);
+      if (actual && actual.state !== 'running') setJob(actual);
       throw err;
     } finally {
       controlling = false;

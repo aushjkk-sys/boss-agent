@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {describeProblem,noticeQueue,requestApi,transientError} from '../src/web/feedback.js';
+import {describeProblem,noticeQueue,outcomeNotice,requestApi,transientError} from '../src/web/feedback.js';
 import {deliveryFacts,deliveryReason} from '../src/web/delivery.js';
 
 test('响应包含完整编号和操作；登录失败提供入口，传输失败不自动重试',async()=>{
@@ -68,4 +68,20 @@ test('保留不确定性，已预约不等于已点击，未收到文字回执�
   assert.doesNotMatch(reason,/已点「立即沟通」|图片上传失败|第 1 条未开始/);
   const picture = deliveryFacts({status:'greeted_custom',greetingTotal:2,attachment:{status:'pending'}});
   assert.match(deliveryReason('',picture),/首次沟通已确认.*2\/2.*只需核对原会话中的图片/);
+});
+
+test('成功响应中包含的业务中断也提示，正常结束和用户手动暂停不报错',()=>{
+  const issue = {trace:'run-step',label:'示例科技',delivery:{image:'pending',contact:'confirmed'}};
+  const stopped = {runId:'run-1',state:'stopped',reason:'只需核对原会话中的图片',issue};
+  const notice = outcomeNotice('自动海投',stopped);
+  assert.match(notice.title,/图片待核实/);
+  assert.match(notice.detail,/示例科技.*\n.*图片/);
+  assert.equal(notice.trace,'run-step');
+  for (const [state,reason] of [['paused','已暂停，进度已保存在本机'],['stopped','已手动停止'],['done','已达到本次指定投递数量']]) {
+    assert.equal(outcomeNotice('HR 跟进',{state,reason}),null);
+  }
+  assert.ok(outcomeNotice('HR 跟进',{state:'paused',reason:'服务曾中断，请检查任务'}));
+  assert.equal(transientError({status:400,code:'stale_run'}),false);
+  assert.equal(transientError({status:500,code:'internal'}),false);
+  assert.equal(transientError({code:'offline'}),true);
 });

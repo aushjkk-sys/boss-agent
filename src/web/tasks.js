@@ -4,6 +4,7 @@ import { greetingNotice, taskNotice } from './mode-notices.js';
 import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary } from './job-types.js';
 import { activityPicker, activityLabel } from './activity.js';
 import { chosenImage, imageReview } from './resume-image.js';
+import { transientError } from './feedback.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成' };
@@ -38,7 +39,7 @@ export function taskProgress(task) {
 }
 
 export function createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
-  state, prefs, updateUsage, split, fmt }) {
+  state, prefs, updateUsage, split, fmt, outcome }) {
   const call = (action, data) => api('tasks/' + action, data);
   const activity = activityPicker('taskActivity','taskDays');
   setupTypePicker($('taskTypeMode'));
@@ -376,13 +377,17 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '<div class="tc-empty">' + icon('history',22) + '<p>还没有任务记录</p><small>启动后可在这里查看进度、复用条件</small></div>');
     alertUser(data.damaged ? '有 ' + data.damaged + ' 份任务记录无法读取，请核实本机任务文件。' : null,'task-files');
     alertUser(data.defaults.settingsError,'task-settings');
+    outcome('task','自动海投',editing ? null : data.task,true);
   }
   async function refresh() {
     clearTimeout(timer);
     const stamp = ++generation;
+    let poll = true;
     try {
       const next = await call('list',{ id:selected });
       if (stamp !== generation) return;
+      alertUser(null,'task-sync');
+      const previous = data?.activeId;
       data = next;
       $('taskActive').hidden = !data.activeId;
       $('followActive').hidden = data.followup?.state !== 'running';
@@ -397,9 +402,17 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
         }
         if (!editing && data.task) selected = data.task.id;
         draw();
+      } else if (previous && !next.activeId) {
+        const ended = next.items.find(item=>item.id === previous);
+        if (ended) outcome('task','自动海投',ended,false,'tasks');
       }
+    } catch (err) {
+      if (stamp !== generation) return;
+      poll = transientError(err);
+      if (!poll) err.message += '。已停止刷新进度，请在任务中心手动刷新。';
+      onError(err,'task-sync');
     } finally {
-      if (stamp === generation && (viewing || data?.activeId)) {
+      if (poll && stamp === generation && (viewing || data?.activeId)) {
         timer = setTimeout(() => refresh().catch(onError), data?.activeId && viewing ? 1000 : 5000);
       }
     }
@@ -532,7 +545,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   click('taskNew',() => {
     editing = true; selected = ''; fromPreferences(); draw(); alertUser(); $('taskName').focus();
   });
-  click('tasksRefresh',refresh);
+  click('tasksRefresh',()=>{alertUser(null,'task-sync');return refresh();});
   click('taskHistory',async e => {
     const id = e.target.closest('button[data-id]')?.dataset.id;
     if (!id || busy) return;
@@ -556,7 +569,11 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     else await operation(run);
   });
   return {
-    async open() { viewing = true; await refresh(); },
+    async open(id) {
+      viewing = true;
+      if (id) { selected = id; editing = false; }
+      await refresh();
+    },
     leave() {
       viewing = false;
       revision++;

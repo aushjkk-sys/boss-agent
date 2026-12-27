@@ -390,3 +390,51 @@ test('管理台按需核对从未回复，后端拒绝混入曾回复、历史�
   assert.equal(done.state, 'done');
   assert.deepEqual(calls, [false,true,true]);
 });
+
+test('跟进发起人来自后端历史，可保存并叠加从未回复，勾选与执行均不能混入其他发起人', async t => {
+  const checks = [], delivered = [];
+  const { api } = await setup(t, {}, { followupOptions:{
+    inbox:async (_, {checkInitiator}) => {
+      checks.push(checkInitiator);
+      return { identity:'test', items:['me','hr','unknown','me','hr'].map((who,i) => ({
+        bossId:'id'+i,jobId:'job'+i,uid:i+120,bossName:'测试'+i,company:'公司'+i,
+        direction:i >= 3 ? 'incoming' : 'outgoing',mid:String(500+i),time:Date.now()-2*86400000,
+        lastMsg:'您好',reason:'',initiator:checkInitiator ? who : undefined,
+        replyHistory:i === 0 ? 'never' : 'replied',
+      })) };
+    },
+    deliver:async ({expected,initiator,neverRepliedOnly,text,reserve}) => {
+      delivered.push([expected.bossName,initiator,neverRepliedOnly]);
+      reserve();
+      return {...expected,direction:'outgoing',mid:'sent',lastMsg:text};
+    },
+  } });
+  const config = await api('followups/config');
+  assert.equal(config.settings.initiator,'any');
+  const settings = {...config.settings,initiator:'me'};
+  await api('followups/save',{version:config.version,settings:{...settings,initiator:'other'}},400);
+  await api('followups/save',{version:config.version,settings});
+  assert.equal((await api('followups/config')).settings.initiator,'me');
+  const unchecked = await api('followups/sync');
+  const args = {settings,includeReplies:true};
+  await api('followups/preview',{...args,keys:[unchecked.items[0].key],initiator:'me'},400);
+  const {items} = await api('followups/sync',{checkInitiator:true,checkHistory:true});
+  assert.deepEqual(checks,[false,true]);
+  assert.deepEqual(items.map(e=>e.initiator),['me','hr','unknown','me','hr']);
+  const keys = items.map(e=>e.key);
+  for (const i of [1,2,4]) {
+    await api('followups/preview',{...args,keys:[keys[0],keys[i]],initiator:'me'},400);
+  }
+  await api('followups/preview',{...args,keys:[keys[3]],neverRepliedOnly:true},400);
+  const incoming = await api('followups/preview',{...args,keys:[keys[3]]});
+  assert.equal(incoming.count,1);
+  const fromHR = await api('followups/preview',{settings:{...settings,initiator:'hr'},keys:[keys[1]]});
+  assert.equal(fromHR.entries[0].initiator,'hr');
+  const plan = await api('followups/preview',{...args,keys:[keys[0]],neverRepliedOnly:true});
+  assert.equal(plan.initiator,'me');
+  assert.equal(plan.count,1);
+  const run = await api('followups/start',{token:plan.token,confirm:true,initiator:'any'});
+  const result = await api('followups/next',{...run,initiator:'hr',neverRepliedOnly:false});
+  assert.equal(result.state,'done');
+  assert.deepEqual(delivered,[['测试0','me',true]]);
+});

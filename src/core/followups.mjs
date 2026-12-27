@@ -29,12 +29,13 @@ const minute = 60000;
 
 export function followupSettings(input) {
   check(modes.includes(input?.mode), '请选择跟进方式');
-  const { mode, intervalSeconds, waitHours } = input;
+  const { mode, intervalSeconds, waitHours, initiator = 'any' } = input;
+  check(['any','me','hr'].includes(initiator), '请选择有效的会话发起人');
   check(between(waitHours, 0, 720), '等待时长应为 0～720 小时的整数');
   check(between(intervalSeconds, 3, 60), '消息间隔应为 3～60 秒的整数');
   const { templates } = validateGreetingSettings({ mode: 'template', templates: input.templates });
   check(templates.length <= 3 && (mode !== 'sequence' || templates.length >= 2), '请保留 1～3 条模板，组合模式至少需要两条');
-  return { mode, waitHours, intervalSeconds, templates };
+  return { mode, waitHours, intervalSeconds, templates, initiator };
 }
 
 function read(file, fallback) {
@@ -87,7 +88,7 @@ function counts(env, now) {
 function publicItem(item) {
   const { key, bossName, company, bossTitle, title, city, time, direction, reason, followed } = item;
   return { key, bossName, company, bossTitle, title, city, time, direction, reason, followed,
-    replyHistory: item.replyHistory, lastMsg: item.lastMsg.slice(0, 300) };
+    replyHistory: item.replyHistory, initiator:item.initiator, lastMsg: item.lastMsg.slice(0, 300) };
 }
 function dueReason(item, settings, now, includeReplies) {
   if (item.reason) return item.reason;
@@ -142,12 +143,12 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     plan = null;
     return config();
   }
-  async function sync({ checkHistory = false } = {}) {
+  async function sync({ checkHistory = false, checkInitiator = false } = {}) {
     idle();
     working = true;
     plan = snapshot = null;
     try {
-      const { identity, items } = await inbox(env, { checkHistory:checkHistory === true });
+      const { identity, items } = await inbox(env, { checkHistory:checkHistory === true, checkInitiator:checkInitiator === true });
       check(identity && Array.isArray(items), '请先登录 BOSS');
       const tracker = loadTracker(env, { warn: fail });
       const list = items.slice(0, 50).map(e => {
@@ -162,7 +163,9 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!(log?.hashes.length || log?.picture) };
       });
       snapshot = { identity, list, until: now() + 30 * minute };
-      record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true});
+      record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true,
+        counts:checkInitiator === true ? Object.fromEntries(['me','hr','unknown'].map(who =>
+          [who,list.filter(e => (e.initiator || 'unknown') === who).length])) : undefined});
       return { items: list.map(publicItem), now: now(), quota: counts(env, now()) };
     } catch (err) {
       failure('inbox.sync',err);
@@ -183,6 +186,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     check(Array.isArray(keys) && between(keys.length, 1, 50) && keys.length === new Set(keys).size, '请选择 1～50 个不同的会话');
     const selected = keys.map(key => snapshot.list.find(i => i.key === key));
     check(selected.every(Boolean), '会话选择已失效，请重新同步');
+    if (settings.initiator !== 'any') check(selected.every(e => e.initiator === settings.initiator),
+      '名单包含发起人不符或无法核实的会话，请重新核对谁先打招呼');
     check(typeof neverRepliedOnly === 'boolean', '跟进筛选无效，请重新同步');
     if (neverRepliedOnly) check(selected.every(e => e.direction === 'outgoing' && e.replyHistory === 'never'),
       '名单包含曾回复或历史未核实的 HR，请重新筛选「从未回复」');
@@ -202,7 +207,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           reason = duplicate(item, messages, history(env, item), previous);
         }
         const total = reason ? 0 : messages.length + Number(!!picture);
-        record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture});
+        record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture,initiator:settings.initiator});
         count += total;
         entries.push({ item, total, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
@@ -210,7 +215,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const token = count ? randomUUID() : null;
       plan = { token, entries, settings, picture, identity: snapshot.identity, day: dateKey(now()), version: settingsVersion(load()),
         until: Math.min(snapshot.until, now() + 10 * minute) };
-      return { token, count, quota: q, intervalSeconds: settings.intervalSeconds, imageId:picture,
+      return { token, count, quota: q, intervalSeconds: settings.intervalSeconds, imageId:picture, initiator:settings.initiator,
         entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, hasImage:!!picture && !e.reason, reason: e.reason })) };
     } finally { working = false; }
   }
@@ -218,7 +223,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
   function status({ runId }) {
     check(run && run.id === runId, '跟进任务不存在或已过期');
     expire();
-    return { runId: run.id, state: run.state, reason: run.reason, ticket: run.ticket, working,
+    return { runId: run.id, state: run.state, reason: run.reason, ticket: run.ticket, working, initiator:run.settings.initiator,
       delayMs: Math.max(0, run.nextAt - now()), quota: counts(env, now()),
       entries: run.entries.map(e => ({ key: e.item.key, bossName: e.item.bossName, company: e.item.company,
         confirmed: e.confirmed, total:e.total, hasImage:!!run.picture && !!e.total, status: e.status, reason: e.reason })) };
@@ -253,7 +258,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     const expected = entry.item, text = entry.messages[entry.confirmed];
     const imageStep = !!run.picture && entry.confirmed === entry.messages.length;
     identify({runId:run.id,mode:run.settings.mode,index:run.entries.indexOf(entry)+1,step:entry.confirmed+1,
-      total:entry.total,hasImage:imageStep,history:entry.neverRepliedOnly,previousMid:expected.mid});
+      total:entry.total,hasImage:imageStep,history:entry.neverRepliedOnly,initiator:run.settings.initiator,previousMid:expected.mid});
     identifyJob(expected);
     record('followup.preflight','start');
     let reserved = false;
@@ -277,7 +282,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     try {
       await withApplyLock(env, async () => {
         verify();
-        const common = {env, identity:run.identity, expected, neverRepliedOnly:entry.neverRepliedOnly};
+        const common = {env, identity:run.identity, expected, neverRepliedOnly:entry.neverRepliedOnly, initiator:run.settings.initiator};
         const latest = imageStep ? await sendPicture({...common, id:run.picture, verify, now, deliver,
           onReserve() {
             reserved = true;

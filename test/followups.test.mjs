@@ -65,6 +65,32 @@ test('跟进发送异常保留真实阶段、会话和批次，日志不影响�
 });
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('按发起人筛选时，组合文字及图片逐条复核，异常时不会占用下一条或发送给其他人',async t=>{
+  for (const imageOnly of [true,false]) {
+    const item = { ...conversation(raw(1)), initiator:'me' };
+    const steps = [];
+    const { service, env, plan, advance } = setup(t,[item],{
+      deliver:async ({initiator,expected,image,text,reserve})=>{
+        steps.push([initiator,!!image]);
+        const current = { ...expected, initiator:image ? 'hr' : 'me' };
+        expectLatest([current],expected,{initiator});
+        reserve();
+        return {...expected,mid:'new'+steps.length,lastMsg:text};
+      },
+    });
+    const imageId = picture(env);
+    const p = await plan({initiator:'me',mode:'sequence'},{imageId,imageOnly});
+    let r = service.start({token:p.token,confirm:true,imageId});
+    for (let i=0;i<p.count;i++) {
+      r = await service.next({...r,initiator:'any'});
+      advance(10000);
+    }
+    assert.deepEqual(steps,imageOnly ? [['me',true]] : [['me',false],['me',false],['me',true]]);
+    assert.equal(r.entries[0].status,'skipped');
+    assert.match(r.entries[0].reason,/发起人/);
+    assert.equal(r.quota.used,imageOnly ? 0 : 2);
+  }
+});
 test('跟进可只发图片，不生成 AI 文案，确认绑定预览版本，全流程禁止重复',async t=>{
   const {service,env,sent,plan} = setup(t);
   const imageId = picture(env);

@@ -60,14 +60,23 @@ export async function inspectFirstHistory(target, request = fetch) {
         (m.type === 4 && m.bizType === 317 && m.body?.type === 16 &&
           JSON.stringify(m.body.articles || []).includes('你与该职位竞争者PK情况')))) continue;
       const known = previous.find(p => p.mid === String(m?.mid));
-      if (!known || !pending.delete(known.mid) || m.to?.uid !== uid || m.from?.uid !== known.self ||
-          m.time !== known.time || m.uncount !== 0) return 'changed';
+      if (!known || !pending.delete(known.mid) || m.to?.uid !== uid || m.uncount !== 0) return 'changed';
+      if (known.unlisted) {
+        // No inbox proof. Even a matching DOM bubble and server record can
+        // only qualify for a pending reservation, never a successful send.
+        if (known !== previous.at(-1) || !Number.isSafeInteger(m.from?.uid) || m.from.uid <= 0 ||
+            m.from.uid === uid || (known.self !== undefined && m.from.uid !== known.self) ||
+            !Number.isSafeInteger(m.time) || m.time <= 0) return 'changed';
+        result = 'unlisted';
+      } else if (m.from?.uid !== known.self || m.time !== known.time) return 'changed';
       if (known.expectedText !== undefined) {
-        if (m.type !== 1 || m.body?.type !== 1 || ![1,2].includes(m.status) ||
-            typeof m.body.text !== 'string') {
+        if ((m.type != null && m.type !== 1) || (m.body?.type != null && m.body.type !== 1) ||
+            (m.status != null && ![1,2].includes(m.status))) return 'changed';
+        if (typeof m.body?.text === 'string' && m.body.text !== known.expectedText) return 'text_mismatch';
+        if (m.type !== 1 || m.body?.type !== 1 || m.status == null || typeof m.body.text !== 'string') {
           if (known !== previous.at(-1)) return 'unknown';
           result = 'unverified';
-        } else if (m.body.text !== known.expectedText) return 'text_mismatch';
+        }
       }
     }
     const last = previous.at(-1);

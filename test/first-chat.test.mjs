@@ -167,6 +167,7 @@ test('补查期间身份、消息、草稿或服务器记录有冲突时中止�
   for (const afterSend of [
     ({history})=>{history[0].body.text='其他消息';return {messages:history};},
     ({history})=>{history[0].from.uid=8;return {messages:history};},
+    ({history})=>{history[0].status=4;return {messages:history};},
     ({history})=>{history[0].time++;return {messages:history};},
     ({history})=>({messages:[...history,...history]}),
     ({history})=>({messages:[...history,{mid:999,from:{uid:17},uncount:0}]}),
@@ -193,6 +194,48 @@ test('补查确认后若最新消息已替换，即使摘要相同也不能追�
     const result=await f.run();
     assert.equal(result.results[0].attachment.status,'skipped');
     assert.equal(f.actions.includes('image'),false);
+  }
+});
+
+test('仅回执暂缺可隔离为单岗待核实，保留防重且不启动图片或下一条',async t=>{
+  for (const opts of [
+    {noReceipt:true},
+    {summary:()=> '摘要',afterSend:()=>({messages:[]})},
+    {mode:'template',summary:()=> '摘要',afterSend:({history})=>{delete history[0].body.text;return {messages:history};}},
+    {summary:(text,n)=>n===2?'摘要':text,afterSend:({history})=>({messages:history.slice(0,1)}),confirmed:1},
+  ]) {
+    const f=setup(t,{picture:true,...opts});
+    const result=await f.run();
+    const entry=result.results[0];
+    assert.equal(result.aborted,true);
+    assert.equal(entry.isolatedReceipt,true,result.abortReason);
+    assert.equal(entry.confirmedCount,opts.confirmed || 0);
+    assert.equal(entry.attemptedCount,(opts.confirmed || 0)+1);
+    assert.equal(entry.imageStatus,'not_started');
+    assert.equal(entry.status,'pending');
+    assert.equal(loadTracker(f.env).jobs[job.id].status,'pending');
+    assert.equal((await f.run()).greetedCount,0);
+    assert.equal(f.messages.length,entry.attemptedCount);
+    assert.ok(!f.actions.includes('image'));
+    assert.equal(f.diagnostics().filter(r=>r.stage==='greeting.pending').length,1);
+  }
+});
+
+test('回执补查失败后若切换聊天、平台开关变化、存在新草稿或其他消息，不签发继续凭据',async t=>{
+  for (const opts of [
+    {probe:n=>n?'on':'off'},
+    {afterSend:({view})=>{view.boss.uid=88;return {messages:[]};}},
+    {afterSend:({editor})=>{editor.textContent='草稿';return {messages:[]};}},
+    {afterSend:({source})=>{source.unreadMsgCount=1;return {messages:[]};}},
+    {afterSend:()=>({messages:[{mid:122,from:{uid:17},uncount:0}]})},
+    {noReceipt:true,between:({view})=>{view.boss.encryptJobId='other';}},
+    {noReceipt:true,afterSend:({history})=>{history[0].from.uid=17;return {messages:history};}},
+  ]) {
+    const f=setup(t,{summary:()=> '摘要',afterSend:()=>({messages:[]}),...opts});
+    const result=await f.run();
+    assert.equal(result.aborted,true);
+    assert.equal(result.results[0].isolatedReceipt,undefined,result.abortReason);
+    assert.equal(f.messages.length,1);
   }
 });
 

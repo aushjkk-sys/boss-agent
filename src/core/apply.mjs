@@ -19,6 +19,7 @@ import { loadPrefs } from './prefs.mjs';
 import { exclusionReasons } from './exclusions.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
+import { IsolatedReceiptError } from './first-chat.mjs';
 import { buildDetailUrl } from './contact-page.mjs';
 import { chooseGreeting, loadGreetingSettings, settingsVersion, usesModelApi } from './greetings.mjs';
 import { aiStatus } from './ai-config.mjs';
@@ -277,7 +278,11 @@ async function executeApproved({
         greetingAttempted:err.greetingAttempted,imageStatus:picture && !imageStarted ? 'not_started' : undefined});
       abortReason = err.message;
       warnings.push(abortReason);
+      const isolated = reserved && err.contactClicked === true && err.greetingAttempted === true &&
+        err.attemptedCount === err.confirmedCount + 1 && err.attemptedCount > 0 && err.attemptedCount <= total &&
+        (err instanceof IsolatedReceiptError || err.cause instanceof IsolatedReceiptError);
       results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason, greetingTotal:total,
+        ...(isolated ? {isolatedReceipt:true} : {}),
         ...(err.contactClicked === true ? {contactClicked:true} : {}),
         ...(err.greetingAttempted !== undefined ? {greetingAttempted:err.greetingAttempted} : {}),
         ...(err.attemptedCount != null ? {attemptedCount:err.attemptedCount} : {}),

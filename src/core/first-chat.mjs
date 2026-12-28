@@ -12,6 +12,10 @@ const stop = message => { throw new GreetingError(message); };
 const changed = (reason = '已有消息或身份已变化') => stop('首聊会话' + reason + '，未继续发送');
 const unavailable = () => stop('未确认当前岗位的空白首聊会话，未追加招呼，请核实');
 
+// The Web schedulers may isolate this one reservation. All other errors,
+// including ambiguous recipients and platform failures, stop the batch.
+export class IsolatedReceiptError extends GreetingError {}
+
 export function greetingSurface(page, url) {
   if (sameJob(page?.href, CHAT_URL)) return 'chat';
   if (!sameJob(page?.href, url)) return 'other';
@@ -49,7 +53,8 @@ const ACTIVE = `(() => {
 
 function historyExpression(target, previous) {
   const { bossId, jobId, uid } = target;
-  const expected = { bossId, jobId, uid, previous:previous.map(({mid,time,self,expectedText}) => ({mid,time,self,expectedText})) };
+  const expected = { bossId, jobId, uid, previous:previous.map(({mid,time,self,expectedText,unlisted}) =>
+    ({mid,time,self,expectedText,unlisted})) };
   if (target.companyFromHeader) expected.expectedCompany = target.company;
   return '(async () => { const b = document.querySelector(".chat-conversation .chat-record")?.__vue__?.boss;' +
     'const expected = ' + JSON.stringify(expected) + ';' +
@@ -188,6 +193,24 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
     if (history !== 'matched') stop('无法核实首聊历史或对方已回复，未继续发送');
   };
 
+  const checkBubble = async (text,receipt) => {
+    const latest = await run('receipt',text);
+    if (latest.status !== receipt.status || latest.mid !== receipt.mid) changed('核对回执期间当前聊天已变化');
+  };
+  const pending = async (text,receipt,message,reason) => {
+    // No other errors are converted to this signal. Recheck the platform,
+    // current account, empty editor, selected chat and latest visible bubble.
+    await requireManualGreeting(env,probe);
+    await check();
+    if (message) {
+      if (!sameMessage(await inbox(),message)) changed('补查期间最新消息已变化');
+    } else await verifyThread();
+    await check();
+    await checkBubble(text,receipt);
+    if (cdp.closed) stop('原 BOSS 标签页已关闭');
+    record('greeting.pending','pending',{reason,step:first.previous.length+1,mid:receipt.mid,result:'isolated'});
+    throw new IsolatedReceiptError(reason);
+  };
   // A matching ID alone is insufficient. Read the complete thread again,
   // then bind the proof to the current DOM and the exact same inbox entry.
   const reconcile = async (message,step) => {
@@ -200,7 +223,14 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
         {step,mid:message.mid,history,count:index+1});
       if (history !== 'missing') break;
     }
-    if (history !== 'matched') changed('服务器历史未能核实本条招呼语（' + history + '）');
+    if (history === 'missing' || history === 'unverified') {
+      return pending(message.text,{status:'confirmed',mid:message.mid},message,
+        history === 'missing' ? '服务器历史暂缺这条消息，发送结果待核实' : '服务器未提供完整文字回执，发送结果待核实');
+    }
+    if (history !== 'matched') changed({
+      changed:'服务器记录与当前会话不符', text_mismatch:'服务器文字与发送内容不符',
+      blocked:'服务器历史读取失败',
+    }[history] || '服务器历史不完整');
     await check();
     if (!sameMessage(await inbox(),message)) changed('补查期间最新消息已变化');
   };
@@ -232,12 +262,17 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
       const clickedAt = Date.now();
       if ((await run('send',text)).status !== 'clicked') changed();
       record('greeting.clicked','ok',{sourceType:'chat',step});
+      let receipt;
       for (const delay of [500,700,1200,2000,3000,5000]) {
         await wait(delay);
         await check();
-        const receipt = await run('receipt',text);
+        const latest = await run('receipt',text);
+        if (receipt?.status === 'confirmed' && (latest.status !== 'confirmed' || receipt.mid !== latest.mid)) {
+          changed('等待回执期间当前聊天已变化');
+        }
+        receipt = latest;
         if (receipt.status === 'waiting') continue;
-        if (receipt.status !== 'confirmed') changed();
+        if (receipt.status !== 'confirmed') changed('发送后当前聊天已变化或有草稿');
         const row = await inbox();
         const previous = first.previous.at(-1);
         if (!row) continue;
@@ -260,15 +295,24 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
           await reconcile(message,step);
         }
         await verify();
-        const latest = await run('receipt',text);
-        if (latest.status !== 'confirmed' || latest.mid !== row.mid) changed('核对回执期间当前聊天已变化');
+        await checkBubble(text,receipt);
         first.previous.push(message);
         onVerifiedGreeting?.({bossId:target.bossId,jobId:target.jobId,uid:target.uid,mid:row.mid,
           time:row.time,summary:row.lastMsg,text});
         record('greeting.inbox','ok',{step,mid:row.mid,direction:row.direction});
         return;
       }
-      stop('无法确认招呼语发送结果，已停止，请勿重复发送');
+      // The inbox never advanced. A history read can establish that it is
+      // safe to leave this thread, but cannot promote this attempt to sent.
+      const expected = [...first.previous];
+      if (receipt.status === 'confirmed') {
+        if (!/^[1-9]\d*$/.test(receipt.mid)) changed('回执编号异常');
+        expected.push({mid:receipt.mid,expectedText:text,self:first.previous.at(-1)?.self,unlisted:true});
+      }
+      const history = await read(historyExpression(target,expected));
+      record('greeting.reconcile','info',{step,mid:receipt.mid,history,result:'timeout'});
+      if (!['matched','missing','unlisted'].includes(history)) changed('超时后无法核实服务器会话状态');
+      await pending(text,receipt,null,'未等到一致的聊天页和消息列表回执，发送结果待核实');
     } finally {
       if (!attempted) await run('clear',text).catch(()=>{});
     }

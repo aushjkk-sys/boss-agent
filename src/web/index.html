@@ -516,6 +516,13 @@
           </section>
         </article>
         <article id="guide-results" hidden>
+          <section class="panel guide-card" id="guide-followup-selection">
+            <div class="guide-heading"><h2>HR 跟进筛选和防重测试</h2><time datetime="2026-12-28">2026 年 12 月 28 日</time></div>
+            <p><strong>新版只读预览</strong>　测试账号同步 4 页 336 段会话，含冷启动等待 30.4 秒及历史核对，共约 76 秒。13 张附件简历请求均识别为 HR 已回复并转人工，另有 1 段消息方向不明，继续拦截。</p>
+            <p>选择「仅我先发」「从未回复」、等待 24 小时并排除已跟进后，剩 65 位，分属 62 家公司。通过管理台接口和网页选人逻辑，预览前 30 位，覆盖 30 家公司，未启动发送。</p>
+            <p><strong>新版网页模拟</strong>　用 3 页共 126 段模拟会话，打开两个筛选开关，选前 30 位，确认 1 次。30 家公司各完成 1 位，没有跳过、失败或待核实。回执和计时由测试环境模拟。</p>
+            <p><strong>改版前实发</strong>　两轮各跟进 30 位。首轮通过接口执行，另做名单核对，发送用时 8 分 02 秒。第二轮手动在网页勾选，发送用时 7 分 42 秒。两轮均未重启，事后核对 60 位不同 HR 的历史，未发现跟进前已回复的收件人。</p>
+          </section>
           <section class="panel guide-card" id="guide-exclusions-20">
             <div class="guide-heading"><h2>「不投哪些」能在开聊前拦住吗？</h2><time datetime="2026-12-28">2026 年 12 月 28 日</time></div>
             <p>通过 Web 任务中心接口实投，全国搜索、严格匹配实习，使用本地规则和单条随机模板。4 组各启动 1 次，联系 20 位不同招聘者，20 条文字有回执，无待核实、无重启。任务用时合计 7 分 51 秒，含组间核对共 8 分 46 秒。</p>

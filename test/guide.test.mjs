@@ -40,6 +40,9 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
+  const selection = results.split('id="guide-followup-selection"')[1].split('</section>')[0];
+  for (const word of ['新版只读预览','336 段会话','13 张附件简历请求','未启动发送','新版网页模拟',
+    '126 段模拟会话','改版前实发','8 分 02 秒','7 分 42 秒']) assert.ok(selection.includes(word),word);
   const exclusions = results.split('id="guide-exclusions-20"')[1].split('</section>')[0];
   const rows = [...exclusions.matchAll(/<th scope="row">[^<]+<\/th><td>(\d+)<\/td><td>(\d+)<\/td><td>(\d+)<\/td>/g)];
   assert.equal(rows.length,4);

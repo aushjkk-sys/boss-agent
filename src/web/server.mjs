@@ -6,6 +6,7 @@ import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, test
 import { withApplyLock } from '../core/apply-lock.mjs';
 import { StorageError, storageStatus } from '../core/database.mjs';
 import { createUpdater, UpdateError } from '../core/updates.mjs';
+import { dashboardId } from './launcher.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
@@ -369,6 +370,10 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         return json(403, { error: '仅限本机同源访问' });
       }
       const route = req.url.split('?')[0];
+      if (req.method === 'HEAD' && route === '/' && req.headers['x-boss-local'] === '1') {
+        res.setHeader('X-Boss-Instance',dashboardId(env));
+        return res.end();
+      }
       if (req.method === 'GET' && assets.has(route)) {
         const [file, mime] = assets.get(route);
         const bytes = readFileSync(new URL(file, import.meta.url));

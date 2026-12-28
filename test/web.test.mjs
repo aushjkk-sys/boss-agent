@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { publicError, startWeb } from '../src/web/server.mjs';
+import { storageSummary } from '../src/web/diagnostics.js';
 import { main } from '../src/cli.mjs';
 import { handleMessage } from '../src/mcp.mjs';
 import { applyFilters } from '../src/core/filter.mjs';
@@ -72,6 +73,31 @@ test('本机诊断关联原始异常和响应编号，不记录轮询，不允�
   }
   for (const args of [{trace:'../outside'},{runId:'../'},{limit:251}]) await api('diagnostics',args,400);
   assert.deepEqual((await api('diagnostics')).records,records);
+});
+
+test('排查日志只读显示存储状态和导入数量，不暴露简历、岗位和联系人，数据库损坏仍可打开', async t=>{
+  const {api,home} = await setup(t);
+  const native = process.getBuiltinModule?.('node:sqlite');
+  const file = join(home,'boss-agent.sqlite');
+  write(home,'tracker.json',{version:1,jobs:{a:{id:'a',status:'applied',title:'private-job',note:'private-note'}}});
+  const first = (await api('diagnostics')).storage;
+  assert.equal(first.mode,native ? 'pending':'json');
+  assert.match(storageSummary(first),native ? /自动/ : /兼容/);
+  assert.equal(existsSync(file),false);
+  assert.equal((await api('workbench')).rows.length,1);
+  const {storage} = await api('diagnostics');
+  assert.doesNotMatch(JSON.stringify(storage),/private/);
+  if (native) {
+    assert.equal(storage.mode,'sqlite');
+    assert.match(storageSummary(storage),/1 个岗位/);
+  } else assert.equal(storage.mode,'json');
+  writeFileSync(file,'broken');
+  const problem = await api('workbench',{},500);
+  assert.equal(problem.code,'filesystem');
+  const diagnostic = await api('diagnostics');
+  assert.equal(diagnostic.storage.mode,'error');
+  assert.match(storageSummary(diagnostic.storage),/数据库|SQLite/);
+  assert.equal(readFileSync(file,'utf8'),'broken');
 });
 
 test('管理台仅监听回环地址，静态资源白名单，不暴露通用投递或发信接口', async t => {

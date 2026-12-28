@@ -12,6 +12,18 @@ const names = {
 const statuses = {pending:'待核实',error:'失败',warn:'提醒',ok:'完成',skip:'已跳过',start:'已开始',info:'记录'};
 const isIssue = row => ['error','pending','warn'].includes(row.status);
 const statusName = row => Object.hasOwn(statuses,row.status) ? statuses[row.status] : row.status;
+
+export function storageSummary(storage) {
+  if (storage?.mode === 'error') return storage.message;
+  if (storage?.mode === 'json') return '本机正在使用 JSON 兼容模式。使用带内置 SQLite 的 Node.js 24 启动后，旧记录会自动迁移。';
+  if (storage?.mode === 'pending') return '首次读取旧记录或保存新记录时，程序会自动准备本机 SQLite 数据库。';
+  if (storage?.mode !== 'sqlite') return '';
+  const labels = {jobs:'个岗位',workbench:'条工作台记录',events:'条进度历史',tasks:'个海投任务',
+    followups:'份 HR 跟进记录',contacts:'条沟通防重记录',images:'条图片防重记录',queue:'个跟进任务',steps:'条跟进进度'};
+  const rows = Object.entries(labels).filter(([key])=>storage.imported?.[key]>0)
+    .map(([key,label])=>storage.imported[key]+' '+label);
+  return '本机存储使用 SQLite（boss-agent.sqlite）。'+(rows.length ? '升级时已导入 '+rows.join('、')+'，原文件已保留。' : '');
+}
 const label = row => (['task','worker'].includes(row.source) ? '后台 · ' : '') + (Object.hasOwn(names,row.operation) ? names[row.operation] : row.operation);
 const time = row => new Date(row.at).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 
@@ -193,6 +205,8 @@ export function createDiagnostics({ api, toast, click, listen }) {
       data = result;
       $('diagDir').textContent = data.dir;
       $('diagPath').disabled = false;
+      $('diagStorage').textContent = storageSummary(data.storage);
+      $('diagStorage').classList.toggle('diag-warning',data.storage?.mode==='error');
       $('diagMeta').textContent = '按本机日期写入 JSONL，每天一个文件，保留 '+data.retentionDays+' 天。操作编号可关联同一次请求的所有步骤。';
       const notes = [data.writeError && '写入异常 '+data.writeError,data.readError && '读取异常 '+data.readError,
         data.skipped && '已略过 '+data.skipped+' 条不完整记录',data.truncated && '仅显示最近的匹配记录，其余请查看本机文件'];

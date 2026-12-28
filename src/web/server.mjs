@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
 import { withApplyLock } from '../core/apply-lock.mjs';
-import { StorageError } from '../core/database.mjs';
+import { StorageError, storageStatus } from '../core/database.mjs';
 import { createUpdater, UpdateError } from '../core/updates.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
@@ -214,7 +214,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const {trace,runId,limit,errorsOnly} = data;
         for (const id of [trace,runId]) check(id === undefined || (typeof id === 'string' && /^[a-f0-9-]{1,64}$/.test(id)), '诊断编号无效');
         check(limit === undefined || (Number.isInteger(limit) && limit > 0 && limit <= 250), '读取条数应为 1 到 250');
-        return readDiagnostics(env,{trace,runId,limit,errorsOnly:errorsOnly===true});
+        return {...readDiagnostics(env,{trace,runId,limit,errorsOnly:errorsOnly===true}),storage:storageStatus(env)};
       }
       case '/api/tasks/list': return { ...tasks.list(data), followup:followups.summary() };
       case '/api/tasks/extract': {

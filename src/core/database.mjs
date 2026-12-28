@@ -10,6 +10,37 @@ const applicationId = 0x424a4f42; // BJOB
 const sessions = new Map();
 const unavailable = '本机已有 SQLite 数据，请使用支持 node:sqlite 的 Node.js（建议 24）启动。为避免读取过期记录，已停止操作';
 const missing = '已迁移的本地数据库缺失或不完整，请停止服务并从备份恢复整个数据目录，勿删除防重记录';
+const newer = '本地数据库由更新版本创建，请先升级程序，已停止操作';
+
+// Diagnostics must remain available even when normal reads are blocked. Never
+// initialize a profile, attempt to upgrade it or expose business data here.
+export function storageStatus(env) {
+  const file = databaseFile(env);
+  const ready = existsSync(file+'.ready');
+  const {DatabaseSync} = process.getBuiltinModule?.('node:sqlite') || {};
+  if (!existsSync(file)) {
+    if (ready) return {mode:'error',message:missing};
+    return {mode:DatabaseSync ? 'pending' : 'json'};
+  }
+  if (!DatabaseSync) return {mode:'error',message:unavailable};
+  let db;
+  try {
+    db = new DatabaseSync(file,{readOnly:true});
+    const version = db.prepare('PRAGMA user_version').get().user_version;
+    if (!version && !ready) return {mode:'error',message:'本机数据迁移尚未完成，请查看本次报错，修复后重新打开投递工作台'};
+    if (version > migrations.length) return {mode:'error',message:newer};
+    if (!version || db.prepare('PRAGMA application_id').get().application_id !== applicationId) throw Error();
+    if (version < migrations.length || !ready) return {mode:'pending'};
+    const imported = {};
+    const keys = ['jobs','workbench','events','tasks','followups','contacts','images','queue','steps'];
+    for (const row of db.prepare('SELECT counts FROM migrations ORDER BY version').all()) {
+      const counts = JSON.parse(row.counts);
+      for (const key of keys) if (Number.isSafeInteger(counts[key]) && counts[key] >= 0) imported[key] = counts[key];
+    }
+    return {mode:'sqlite',imported};
+  } catch { return {mode:'error',message:'无法核实本机数据库，请检查文件、权限和备份，勿手动清除防重记录'}; }
+  finally { db?.close(); }
+}
 
 function transaction(session, fn) {
   if (session.writing) return fn(session.db);
@@ -31,7 +62,7 @@ function prepare(session, env, stamp) {
   db.exec('PRAGMA busy_timeout = 10000; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL');
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
   const check = n => {
-    if (n > migrations.length) throw new StorageError('本地数据库由更新版本创建，请先升级程序，已停止操作');
+    if (n > migrations.length) throw new StorageError(newer);
     if (n && db.prepare('PRAGMA application_id').get().application_id !== applicationId) throw new StorageError(missing);
   };
   const initial = version();

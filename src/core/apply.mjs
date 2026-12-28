@@ -10,6 +10,7 @@
 import { sleep } from './cdp.mjs';
 import { identify, identifyJob, record, failure } from './diagnostics.mjs';
 import { attachAfterContact } from './application-image.mjs';
+import { ItemError } from './task-exceptions.mjs';
 import { requireImage } from './resume-image.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 export { withApplyLock } from './apply-lock.mjs';
@@ -283,6 +284,7 @@ async function executeApproved({
         err.attemptedCount === err.confirmedCount + 1 && err.attemptedCount > 0 && err.attemptedCount <= total &&
         (err instanceof IsolatedReceiptError || err.cause instanceof IsolatedReceiptError);
       results.push({ id, title, company, status: reserved ? 'pending' : 'stopped', reason: abortReason, greetingTotal:total,
+        ...(!reserved && err instanceof ItemError ? {itemFailure:true} : {}),
         ...(isolated ? {isolatedReceipt:true} : {}),
         ...(err.contactClicked === true ? {contactClicked:true} : {}),
         ...(err.greetingAttempted !== undefined ? {greetingAttempted:err.greetingAttempted} : {}),

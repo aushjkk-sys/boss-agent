@@ -20,6 +20,7 @@ import { contactRecruiterKey } from '../core/tracker.mjs';
 import { InputError } from './workspace.mjs';
 import { judgeMissingType } from './task-rules.mjs';
 import { typeMode } from './job-types.js';
+import { ItemError, exceptionStatus, newExceptions, noteException } from '../core/task-exceptions.mjs';
 
 const check = (ok, reason) => { if (!ok) throw new InputError(reason); };
 const minute = 60000;
@@ -57,14 +58,30 @@ export const safeReason = reason => {
 // Bind the live JD to the exact posting and recruiter before using its fields
 // for the existing atomic check-and-click guard or the optional AI provider.
 export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs, onSkip) {
-  const raw = await evaluate(cdp, DETAIL_EXPR, { timeoutMs: 8000 });
-  const { job } = parseDetail(raw);
   const expectedUrl = buildDetailUrl(card.id);
-  check(job?.jd && job.id === card.id && sameJob(job.url, expectedUrl) &&
-    !!normalize(job.title) &&
-    (!card.bossName || job.bossName === card.bossName) &&
-    (!card.city || normalize(job.city) === normalize(card.city)) &&
-    (!card.salary || normalize(job.salary) === normalize(card.salary)), '岗位信息或招聘者已变化');
+  const verifyPage = async () => {
+    const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
+    const risk = detectRiskState(page);
+    check(!risk.risk, risk.reason);
+    check(sameJob(page?.href, expectedUrl), '当前页面与授权岗位不符');
+    check(!page.live?.some(n=>n.modal), '岗位页面有未处理的弹窗，请核实');
+  };
+  let raw;
+  try { raw = await evaluate(cdp, DETAIL_EXPR, { timeoutMs: 8000 }); }
+  catch (err) {
+    if (!onSkip || err.message !== 'CDP timeout: Runtime.evaluate') throw err;
+    await verifyPage();
+    throw new ItemError('岗位详情读取超时',{cause:err});
+  }
+  const { job } = parseDetail(raw);
+  check(job && job.id === card.id && sameJob(job.url, expectedUrl) &&
+    (!card.bossName || job.bossName === card.bossName), '岗位信息或招聘者已变化');
+  if (!job.jd || !normalize(job.title) || (card.city && normalize(job.city) !== normalize(card.city)) ||
+      (card.salary && normalize(job.salary) !== normalize(card.salary))) {
+    check(onSkip,'岗位信息或招聘者已变化');
+    await verifyPage();
+    throw new ItemError('岗位信息缺失或城市、薪资已变化');
+  }
   const brand = normalize(card.company);
   const brands = Array.isArray(raw.brands) ? raw.brands : [];
   // A masked brand can appear verbatim on the agency's page. That is not proof of the employer.
@@ -73,10 +90,7 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   // Only a verified job page can be skipped. Other identity changes and
   // ambiguous page states must still stop the batch before any click.
   const skip = async reason => {
-    const page = await evaluate(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
-    const risk = detectRiskState(page);
-    check(!risk.risk, risk.reason);
-    check(sameJob(page?.href, expectedUrl), '当前页面与授权岗位不符');
+    await verifyPage();
     onSkip?.(reason);
     return null;
   };
@@ -168,9 +182,10 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       const model = usesModelApi(settings) || typeChecks ? aiStatus(env) : null;
       if (typeChecks && !demo) check(model.available, model.error || '智能补判需要先在「AI 配置」设置模型服务');
       const token = account ? randomUUID() : null;
+      const policy = exceptionStatus(env);
       if (token) plan = { token, entries, picture, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
-        day:usage.day, typeChecks, version:version(settings, typeChecks), until:now() + 10 * minute };
-      return { token, demo, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
+        exceptions:newExceptions(policy), day:usage.day, typeChecks, version:version(settings, typeChecks), until:now() + 10 * minute };
+      return { token, demo, policy, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
         typeChecks, jobTypes:batch.prefs.jobTypes, jobTypeMode:typeMode(batch.prefs),
         modelLabel:model?.available ? model.label : undefined,
         selected:entries.map(({ job, item }) => ({ ...publicCard(job), greetingSource:item.greetingSource,
@@ -189,6 +204,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     check(run && runId === run.id, '投递任务不存在，请刷新后重新预览');
     expire();
     return { runId:run.id, state:run.state, working, reason:run.reason, ticket:run.ticket, issue:run.issue,
+      exceptions:{...run.exceptions},
       delayMs:Math.max(0, nextAt - now()), quota:quota(),
       entries:run.entries.map(({ job, status, reason, confirmed, delivery, trace }) =>
         ({ ...publicCard(job), status, reason, confirmed, delivery, trace })) };
@@ -287,14 +303,22 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (!['skipped','already_greeted'].includes(outcome.status)) entry.delivery = deliveryFacts(outcome);
       if (outcome.status === 'pending') reserved = true;
       if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
-      if (result.aborted && reserved && outcome.isolatedReceipt) {
+      const abandon = async () => {
         check(await identity(session.port) === run.identity, '账号已变化');
         verifyScope();
         bindRunPage(session,run.pageId);
-        entry.status = 'pending';
         entry.trace = currentTrace();
-        entry.reason = deliveryReason('本岗回执待核实，已跳过剩余发送',entry.delivery);
-        record('applications.receiptPending','pending',{reason:entry.reason,result:'isolated'});
+        const stop = noteException(env,run,entry.reason);
+        if (stop) {
+          run.state = 'stopped';
+          run.reason = stop;
+        }
+      };
+      if (result.aborted && ((reserved && outcome.isolatedReceipt) || (!reserved && outcome.itemFailure))) {
+        entry.reason = deliveryReason(reserved ? '本岗回执待核实，已跳过剩余发送' : outcome.reason,entry.delivery);
+        await abandon();
+        entry.status = reserved ? 'pending' : 'failed';
+        if (reserved) record('applications.receiptPending','pending',{reason:entry.reason,result:'isolated'});
       } else if (result.aborted && !outcome.attachment && !outcome.stopReason) {
         throw new InputError(result.abortReason);
       } else if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
@@ -310,9 +334,12 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         }
         if (outcome.attachment) {
           entry.reason = [entry.reason,outcome.attachment.reason].filter(Boolean).join('。');
-          if (result.aborted) {
+          if (result.aborted && outcome.attachment.isolated) {
+            await abandon();
+          } else if (result.aborted) {
             run.state = 'stopped';
             run.reason = deliveryReason(outcome.attachment.reason,entry.delivery);
+            noteException(env,run,run.reason,{critical:true});
           }
         }
       }
@@ -320,8 +347,9 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (interrupted && !reserved) entry.status = 'waiting';
       else {
         failure('applications.next',err,{pending:reserved});
-        entry.status = reserved ? 'pending' : 'failed';
+        if (entry.status !== 'sent') entry.status = reserved ? 'pending' : 'failed';
         const why = safeReason(err.message);
+        if (!interrupted && !/沟通.*上限|最后一次沟通/.test(why)) noteException(env,run,why,{critical:true});
         entry.delivery ??= {contact:reserved ? 'unknown' : 'not_started',image:run.picture ? 'not_started' : undefined};
         entry.reason = deliveryReason(why,entry.delivery);
         const pause = why === PAUSE_REASON && run.state === 'running';
@@ -330,8 +358,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         run.reason = entry.reason;
       }
     } finally {
-      if ((entry.reason && !['running','done'].includes(run.state) && run.reason === entry.reason) ||
-          ['failed','pending'].includes(entry.delivery?.image)) {
+      if (entry.reason && !['running','done'].includes(run.state) &&
+          (run.reason === entry.reason || run.reason?.endsWith(entry.reason) || ['failed','pending'].includes(entry.delivery?.image))) {
         entry.trace = currentTrace();
         run.issue = {trace:entry.trace,label:entry.job.title + ' · ' + entry.job.company,delivery:entry.delivery};
       }

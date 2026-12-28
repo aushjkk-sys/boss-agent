@@ -2,6 +2,7 @@ import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
 import { classifyJobType, loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { failure, record } from '../core/diagnostics.mjs';
+import { ItemError } from '../core/task-exceptions.mjs';
 import { loadResume } from '../core/resume.mjs';
 import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
@@ -144,6 +145,6 @@ export async function judgeMissingType(live, prefs, env, judgeType = classifyJob
     return reason;
   } catch (err) {
     failure('ai.jobType', err);
-    throw new Error('AI 判断失败');
+    throw new ItemError('AI 判断失败，未投递该岗位');
   }
 }

@@ -11,6 +11,7 @@ import { contactGuard, checkLateNotice } from './contact-guard.mjs';
 import { logGreetingSurface, prepareFirstChat } from './first-chat.mjs';
 import { openSession, sessionIdentity } from './session.mjs';
 import { record } from './diagnostics.mjs';
+import { ItemError } from './task-exceptions.mjs';
 export { sessionIdentity };
 
 // Re-read the original detail fields and click in the same page task. The tab
@@ -110,7 +111,11 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       onSkip('仅支持立即网申，无法在 BOSS 发起沟通');
       return 'filtered';
     }
-    if (!state?.found || state.ready === false || !state.hasJd || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
+    if (!state || !sameJob(state.href, url)) throw new Error('当前页面与授权岗位不符或未加载完成');
+    if (!state.found || state.ready === false || !state.hasJd) {
+      if (state.hasDialog || state.hasComposer) throw new Error('岗位页面有未处理的弹窗，请核实');
+      throw new ItemError('岗位详情或沟通按钮未加载完成');
+    }
     if (isContacted(state)) return 'already_greeted';
     if (state.label !== '立即沟通') throw new Error('沟通按钮状态异常');
     if (prepareJob) {

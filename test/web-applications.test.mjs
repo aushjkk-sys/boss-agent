@@ -12,6 +12,7 @@ import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
 import { LAST_REASON } from '../src/core/contact-guard.mjs';
 import { IsolatedReceiptError } from '../src/core/first-chat.mjs';
+import { ItemError, exceptionStatus, saveExceptionSettings } from '../src/core/task-exceptions.mjs';
 import { diagnosticScope } from '../src/core/diagnostics.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
@@ -192,10 +193,54 @@ test('补判服务变化使一键海投预览失效，补判出错不会发起�
   f.env.BOSS_JOB_AI_MODEL='another-model';
   await assert.rejects(f.app.start({token:plan.token,confirm:true}),/设置已变化/);
   const stopped=await f.app.next(await f.start(criteria));
-  assert.equal(stopped.state,'stopped');
-  assert.match(stopped.reason,/AI 判断失败/);
+  assert.equal(stopped.state,'running');
+  assert.equal(stopped.exceptions.count,1);
+  assert.match(stopped.entries[0].reason,/AI 判断失败/);
   assert.equal(stopped.entries[0].status,'failed');
   assert.equal(getDailyUsage(f.env,f.deps.now()).greets,0);
+});
+
+test('一键海投按核对过的名单累计异常，暂停与重复查询不清零，不从名单外补位',async t=>{
+  const calls=[];
+  const f=fixture(t,{options:{contact:async(job,o)=>{
+    calls.push(job.id);
+    if (job.id!=='b') throw new ItemError('岗位详情未加载完成');
+    o.reserve();return 'contacted';
+  }}});
+  saveExceptionSettings(f.env,{stopAfter:2,remindAfter:2});
+  let run=await f.app.next(await f.start({limit:4}));
+  assert.equal(run.state,'running');
+  assert.equal(run.exceptions.count,1);
+  assert.equal(f.app.status(run).exceptions.count,1);
+  f.app.control({...run,action:'pause'});
+  run=f.app.control({...run,action:'resume'});
+  for (let i=0;i<2;i++) { f.tick(run.delayMs);run=await f.app.next(run); }
+  assert.equal(run.state,'stopped');
+  assert.match(run.reason,/2 次异常/);
+  assert.deepEqual(run.entries.map(e=>e.status),['failed','sent','failed','waiting']);
+  assert.deepEqual(calls,['a','b','c']);
+  assert.equal(exceptionStatus(f.env).unread,2);
+  assert.equal(run.quota.greets,1);
+  assert.equal((await f.preview()).policy.due,true);
+});
+
+test('详情读取超时仅在原岗且无风控时可跳过，单纯错误文字不能放行',async t=>{
+  for (const mode of ['ok','risk','wrong','generic']) {
+    const f=fixture(t,{options:{contact:async(job,o)=>{
+      if (mode==='generic') throw Error('岗位详情读取超时');
+      await o.prepareJob({send:async(_,args)=>{
+        if (args.expression===DETAIL_EXPR) throw Error('CDP timeout: Runtime.evaluate');
+        return {result:{value:{href:'https://www.zhipin.com/job_detail/'+(mode==='wrong'?'b':'a')+'.html',
+          body:mode==='risk'?'请完成验证':''}}};
+      }},job);
+      assert.fail('不允许点击');
+    }}});
+    const run=await f.app.next(await f.start());
+    assert.equal(run.state,mode==='ok'?'running':'stopped');
+    assert.equal(run.exceptions.count,Number(mode==='ok'));
+    assert.equal(run.exceptions.critical,Number(mode!=='ok'));
+    assert.equal(run.quota.greets,0);
+  }
 });
 
 test('一键海投最后一次已确认也要停止，后续岗位和图片不再发送',async t=>{

@@ -16,7 +16,7 @@ import { classifyTaskJob, classifyJobType, saveGreetingSettings, loadGreetingSet
 import { searchTaskPage } from '../src/core/search.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
 import { IsolatedReceiptError } from '../src/core/first-chat.mjs';
-import { ItemError, exceptionStatus, saveExceptionSettings } from '../src/core/task-exceptions.mjs';
+import { ItemError, ItemReceiptError, exceptionStatus, saveExceptionSettings } from '../src/core/task-exceptions.mjs';
 import { LAST_REASON, PAUSE_REASON } from '../src/core/contact-guard.mjs';
 import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
@@ -366,6 +366,31 @@ test('后台图片随预览确认、恢复时再核对，文件不写入任务�
   await assert.rejects(f.center.control({id,action:'resume',confirm:true,imageId}),/更换或删除/);
   assert.equal(f.sent.length,0);
 });
+test('已确认开聊后图片回执单独待核实，沟通只占一份，图片不会重发',async t=>{
+  let images=0;
+  const f=fixture(t,{imageOptions:{
+    inbox:async()=>({identity:f.actor.id,items:['a','b'].map(id=>({...raw(id),jobId:id,uid:5,mid:'new',time:f.now(),
+      lastMsg:'您好',direction:'outgoing'}))}),
+    deliver:async({reserve,expected})=>{
+      reserve();
+      if (++images===1) throw new ItemReceiptError('原会话回执未到');
+      return {...expected,mid:'sent',lastMsg:'[图片]',imageSaved:true};
+    }
+  }});
+  const imageId=picture(f.env);
+  const {token}=await f.center.preview({...params,imageId,limit:2});
+  await f.center.start({token,confirm:true,imageId});
+  const result=await f.drain();
+  assert.equal(result.state,'done');
+  assert.equal(result.exceptions.count,1);
+  assert.equal(result.counts.sent,2);
+  assert.equal(result.counts.pending,0);
+  assert.equal(result.counts.pictures.pending,1);
+  assert.equal(result.counts.pictures.sent,1);
+  assert.equal(images,2);
+  assert.deepEqual(f.sent.map(v=>v.id),['a','b']);
+});
+
 test('后台图片核对原账号、收件人和最后消息，分开统计已沟通与图片回执，图片不明即停',async t=>{
   for (const mode of ['sent','skipped','pending','failed']) {
     const f = fixture(t,{imageOptions:{

@@ -4,6 +4,7 @@ import { contactRecruiterKey, recruiterKey } from './tracker.mjs';
 import { sendPicture } from './image-delivery.mjs';
 import { ResumeImageError } from './resume-image.mjs';
 import { failure, record } from './diagnostics.mjs';
+import { ItemError, ItemReceiptError } from './task-exceptions.mjs';
 
 // The first contact has already been confirmed and recorded. A failed picture
 // must never turn it into a retryable application or an unconfirmed greeting.
@@ -65,7 +66,9 @@ export async function attachAfterContact({ env, job, draft, startedAt, now, iden
   } catch (err) {
     if (err instanceof FollowupSkip && !reserved) record('image.skipped','skip',{reason:err.message,imageStatus:'skipped',attempted:false});
     else failure('image.afterContact',err,{pending:reserved,attempted:reserved,imageStatus:reserved ? 'pending' : 'failed'});
-    if (reserved) return {status:'pending',reason:'图片发送结果待核实，请检查原会话，切勿补发'};
+    if (reserved) return {status:'pending',reason:'图片发送结果待核实，请检查原会话，切勿补发',
+      ...(err instanceof ItemReceiptError ? {isolated:true} : {})};
+    if (err instanceof ItemError) return {status:'failed',reason:err.message,isolated:true};
     if (err instanceof FollowupSkip) return {status:'skipped',reason:err.message};
     return {status:'failed',reason:err instanceof FollowupError || err instanceof ResumeImageError
       ? err.message : '无法核实图片发送条件，任务已停止'};

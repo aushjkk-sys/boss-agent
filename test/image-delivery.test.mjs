@@ -126,7 +126,12 @@ test('图片只交给当前会话的图片控件，禁用、草稿和重复触�
     editor.textContent='';
     connected=true;
   }
+  assert.equal(run('receipt-baseline').status,'unchanged');
+  editor.textContent='新草稿';
+  assert.equal(run('receipt-baseline').status,'changed');
+  editor.textContent='';
   log.push(row('13','[图片]',true));
+  assert.equal(run('receipt-baseline').status,'changed');
   assert.equal(run('image-receipt').status,'waiting');
   const nextText = () => runInNewContext(chatExpression(ack,'inspect',['下一条跟进']),ctx).status;
   delete root.dataset.bossFollowup;

@@ -40,10 +40,9 @@
 .guide-link,.guide-paths button { color:var(--teal-deep); font-weight:600 }
 .guide-link:hover,.guide-paths button:hover { text-decoration:underline }
 .guide-card>.guide-link { margin-top:16px }
-.guide-paths { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:16px }
+.guide-paths { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px 0; margin-top:16px }
 .guide-paths>div { padding-right:24px }
-.guide-paths>div+div { border-left:1px solid var(--line); padding-left:24px }
-.guide-paths>div:last-child { padding-right:0 }
+.guide-paths>div:nth-child(even) { border-left:1px solid var(--line); padding:0 0 0 24px }
 .guide-compare { margin:18px 0 }
 .guide-compare>div { display:grid; grid-template-columns:155px minmax(0,1fr); gap:8px; border-top:1px solid var(--line); padding:13px 0 }
 .guide-compare p,.guide-sample p { margin:0 }
@@ -100,7 +99,7 @@
 @media(max-width:850px) {
   .guide-pair,.guide-paths { grid-template-columns:minmax(0,1fr) }
   .guide-paths>div { padding:0 }
-  .guide-paths>div+div { padding:14px 0 0; border-left:0; margin-top:14px; border-top:1px solid var(--line) }
+  .guide-paths>div:nth-child(n+2) { padding:14px 0 0; border-left:0; border-top:1px solid var(--line) }
 }
 @media(max-width:620px) {
   #guide article,.guide-pair { gap:14px }

@@ -1,0 +1,164 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { dataDir } from './paths.mjs';
+import { canFollow, isClosed, isDeliveryOnly, isOffer, localDay, stageName } from './workbench-model.mjs';
+
+export class WorkbenchError extends Error {}
+const check = (ok, message) => { if (!ok) throw new WorkbenchError(message); };
+const directory = env => join(dataDir(env),'workbench');
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const manualKey = key => typeof key === 'string' && key.startsWith('manual-') && uuid.test(key.slice(7));
+const bossKey = id => 'boss-' + createHash('sha256').update(id).digest('hex');
+const file = (env,key) => join(directory(env),key + '.json');
+
+function text(value, label, max, required=false) {
+  if (value == null) value = '';
+  check(typeof value === 'string' && !value.includes('\0') && value.trim().length <= max, label + '请填写 ' + max + ' 字以内的文字');
+  check(!required || value.trim(), '请填写' + label);
+  return value.trim();
+}
+function validDate(day) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(day)) return false;
+  const time = Date.parse(day + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0,10) === day;
+}
+
+function manualFields(data) {
+  const url = text(data.url,'岗位链接',2048);
+  if (url) {
+    let parsed;
+    try { parsed = new URL(url); } catch { /* invalid */ }
+    check(parsed && /^https?:\/\//i.test(url) && !parsed.username && !parsed.password,
+      '请填写完整的 http 或 https 岗位链接，也可以留空');
+  }
+  return { company:text(data.company,'公司名称',120,true), title:text(data.title,'岗位名称',160,true),
+    channel:text(data.channel,'投递渠道',60,true), city:text(data.city,'工作地点',100),
+    salary:text(data.salary,'薪资',100), url };
+}
+
+function progress(data) {
+  const stage = text(data.stage,'进度',20,true);
+  check(stageName(stage) && !isDeliveryOnly(stage),'请选择有效的求职进度');
+  const failedAt = stage === 'failed' ? text(data.failedAt,'未通过环节',20) : '';
+  check(!failedAt || (stageName(failedAt) && !isDeliveryOnly(failedAt) && !isClosed(failedAt) && !isOffer(failedAt)),
+    '请选择有效的未通过环节');
+  const appliedOn = text(data.appliedOn,'投递日期',10,true);
+  check(validDate(appliedOn),'请填写有效的投递日期');
+  const nextAt = isClosed(stage) ? '' : text(data.nextAt,'下次安排时间',16);
+  check(!nextAt || (validDate(nextAt.slice(0,10)) && /^T([01]\d|2[0-3]):[0-5]\d$/.test(nextAt.slice(10))),
+    '请填写有效的下次安排时间');
+  check(data.archived === undefined || typeof data.archived === 'boolean','归档状态无效');
+  return { appliedOn, stage, failedAt, reason:stage === 'failed' ? text(data.reason,'未通过原因',300) || '原因未知' : '',
+    nextAt, nextAction:isClosed(stage) ? '' : text(data.nextAction,'下次安排',200),
+    note:text(data.note,'备注与复盘',5000), jobType:text(data.jobType,'岗位性质',40), archived:!!data.archived };
+}
+
+function read(env,key) {
+  try {
+    const value = JSON.parse(readFileSync(file(env,key),'utf8'));
+    check(value?.version === 1 && value.key === key && uuid.test(value.revision) && Array.isArray(value.events) &&
+      value.events.length && Number.isFinite(Date.parse(value.updatedAt)), '记录格式错误');
+    const events = value.events.map(e => {
+      check(typeof e.at === 'string' && Number.isFinite(Date.parse(e.at)),'进度历史格式错误');
+      return eventFor(e.at,progress({...e,appliedOn:value.appliedOn}));
+    });
+    const fields = { ...(manualKey(key) && manualFields(value)), ...progress(value) };
+    check(events.at(-1).stage === fields.stage && events.at(-1).archived === fields.archived,'进度历史不一致');
+    return { key, revision:value.revision, updatedAt:value.updatedAt, ...fields, events };
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw new WorkbenchError('无法读取投递工作台记录，请检查本机 workbench/' + key + '.json，原文件已保留');
+  }
+}
+
+// Read only the given job, including when verifying an in-flight follow-up.
+// No manual record, even one named “BOSS 直聘”, can affect a real conversation.
+export function workbenchBlock(env,jobId) {
+  if (!jobId) return '';
+  try {
+    const row = read(env,bossKey(jobId));
+    if (row && !canFollow(row)) return '投递工作台已标记「' + (row.archived ? '已归档' : stageName(row.stage)) + '」，已排除跟进';
+    return '';
+  } catch { return '无法核实投递工作台进度，已排除跟进'; }
+}
+
+function fromBoss(job) {
+  const key = bossKey(job.id);
+  const stage = job.status;
+  return { key, manual:false, revision:'', channel:'BOSS 直聘', jobId:job.id, company:job.company, title:job.title,
+    city:job.area || job.city, salary:job.salary, url:'https://www.zhipin.com/job_detail/' + encodeURIComponent(job.id) + '.html',
+    status:job.status, greetingProgress:job.greetingProgress, stage, updatedAt:job.updatedAt,
+    appliedOn:localDay(new Date(job.updatedAt)), archived:false, events:[] };
+}
+
+export function listWorkbench(env,jobs,onDamaged) {
+  let names;
+  try { names = readdirSync(directory(env)); }
+  catch (err) { if (err.code !== 'ENOENT') throw err; names = []; }
+  const rows = new Map(jobs.filter(job => job.id && stageName(job.status)).map(job => {
+    const row = fromBoss(job);
+    return [row.key,row];
+  }));
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const key = name.slice(0,-5);
+    const original = rows.get(key);
+    if (!original && !manualKey(key)) continue;
+    let saved;
+    try { saved = read(env,key); }
+    catch (err) {
+      if (!(err instanceof WorkbenchError) || !onDamaged) throw err;
+      onDamaged(err.message);
+      rows.delete(key);
+      continue;
+    }
+    if (!saved) continue;
+    // If an external import marks a contact uncertain, always surface that
+    // warning. Its saved career history remains intact.
+    rows.set(key, original ? { ...original, ...saved,
+      ...(isDeliveryOnly(original.status) && {stage:original.status}) } : { ...saved, manual:true });
+  }
+  return [...rows.values()].sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+}
+
+function eventFor(at,{stage,failedAt,reason,note,nextAt,nextAction,archived}) {
+  return {at,stage,failedAt,reason,note,nextAt,nextAction,archived};
+}
+
+// Each row has its own version and atomic file replacement. Saving a pipeline
+// update never writes tracker.json, first-contact markers or recruiter data.
+export function saveWorkbench(env,data,history) {
+  const { key, revision } = data;
+  const manual = manualKey(key);
+  check(manual || (typeof key === 'string' && /^boss-[a-f0-9]{64}$/.test(key)), '投递记录编号无效');
+  if (!manual) {
+    const job = history().find(j => j.id && bossKey(j.id) === key);
+    check(job && ['applied','interview'].includes(job.status), '该 BOSS 记录尚未确认投递或已变化，请刷新后核实');
+  }
+  const fields = { ...(manual && manualFields(data)), ...progress(data) };
+  const path = file(env,key);
+  const temp = path + '.writing';
+  mkdirSync(directory(env),{recursive:true});
+  try { writeFileSync(temp,'',{flag:'wx',mode:0o600}); }
+  catch (err) {
+    if (err.code === 'EEXIST') throw new WorkbenchError('这条记录正在保存，请刷新后重试。若问题持续，请检查 workbench 目录中的 .writing 文件');
+    throw err;
+  }
+  let replaced = false;
+  try {
+    const old = read(env,key);
+    check(revision === (old?.revision || ''), '这条记录已在其他窗口更新，请刷新工作台后再编辑');
+    if (old && Object.keys(fields).every(field => old[field] === fields[field])) return { key, revision };
+    const updatedAt = new Date().toISOString();
+    const event = eventFor(updatedAt,fields);
+    const row = { version:1, key, revision:randomUUID(), updatedAt, ...fields, events:[...(old?.events || []), event] };
+    writeFileSync(temp, JSON.stringify(row,null,2) + '\n');
+    renameSync(temp,path);
+    replaced = true;
+    return { key, revision:row.revision };
+  } finally {
+    // After rename a different process may already own the same temp path.
+    if (!replaced) rmSync(temp,{force:true});
+  }
+}

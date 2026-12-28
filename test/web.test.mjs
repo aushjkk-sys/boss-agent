@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { publicError, startWeb } from '../src/web/server.mjs';
 import { main } from '../src/cli.mjs';
 import { handleMessage } from '../src/mcp.mjs';
@@ -264,6 +265,87 @@ test('保存偏好允许清空数组，保留城市编码和隐藏字段，拒�
   assert.equal((await api('state')).damaged,true);
   await api('preferences',{ prefs:{} },400);
   assert.equal(readFileSync(file,'utf8'),'broken');
+});
+
+test('投递工作台独立维护自定义渠道，同公司同岗位不同来源互不覆盖，也不进入 BOSS 历史',async t=>{
+  const {api,home}=await setup(t);
+  const form={key:'manual-'+randomUUID(),revision:'',company:'银河',title:'Java',channel:'校友推荐',city:'上海',
+    jobType:'社招',salary:'20K',appliedOn:'2026-02-28',stage:'r1',nextAt:'2026-03-02T13:00',nextAction:'电话面试',
+    url:'https://example.org/jobs?x=3',note:'准备项目复盘',status:'pending',bossId:'private',jobId:'job-1'};
+  const first=await api('workbench/save',form);
+  assert.deepEqual(await api('workbench/save',{...form,...first}),first);
+  assert.equal(existsSync(join(home,'workbench',form.key+'.json.writing')),false);
+  const second=await api('workbench/save',{...form,key:'manual-'+randomUUID(),channel:'企业官网',stage:'offer'});
+  await api('workbench/save',{...form,...first,stage:'r2',note:'一面通过'});
+  const rows=(await api('workbench')).rows;
+  assert.equal(rows.length,2);
+  const a=rows.find(r=>r.key===first.key);
+  assert.equal(a.stage,'r2');
+  assert.deepEqual(a.events.map(e=>e.stage),['r1','r2']);
+  assert.equal(a.events[0].note,form.note);
+  assert.equal(a.nextAt,form.nextAt);
+  assert.equal(a.url,form.url);
+  assert.equal(a.channel,'校友推荐');
+  assert.equal(rows.find(r=>r.key===second.key).stage,'offer');
+  assert.doesNotMatch(JSON.stringify(rows),/private|job-1|zhipin/);
+  assert.match((await api('workbench/save',{...form,...first},400)).error,/刷新/);
+  await api('workbench/save',{...a,stage:'failed',failedAt:'r2',reason:'项目经验不足'});
+  const failed=(await api('workbench')).rows.find(r=>r.key===a.key);
+  assert.equal(failed.nextAt,'');
+  assert.equal(failed.nextAction,'');
+  assert.equal(failed.failedAt,'r2');
+  assert.equal(failed.reason,'项目经验不足');
+  await api('workbench/save',{...failed,stage:'offer',archived:true});
+  const offer=(await api('workbench')).rows.find(r=>r.key===a.key);
+  assert.equal(offer.archived,true);
+  assert.equal(offer.reason,'');
+  assert.equal(offer.events.at(-2).reason,'项目经验不足');
+  assert.deepEqual((await api('history')).jobs,[]);
+  assert.equal(existsSync(join(home,'tracker.json')),false);
+});
+
+test('投递工作台只关联已存在的 BOSS 岗位，保留真实回执和防重信息',async t=>{
+  const {api,home}=await setup(t);
+  const file=write(home,'tracker.json',{jobs:{
+    a:{id:'a',company:'星辰',title:'开发',status:'applied',updatedAt:'2026-02-10T10:00:00Z',note:'private-note',
+      recruiterKey:'private-key',greetingProgress:{confirmed:2,total:2}},
+    b:{id:'b',status:'pending'},c:{id:'c',status:'seen'},d:{id:'d',status:'ignored'}
+  }});
+  const before=readFileSync(file,'utf8');
+  const {rows}=await api('workbench');
+  assert.equal(rows.length,3);
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+  const original=rows.find(r=>r.jobId==='a');
+  assert.equal(original.greetingProgress.confirmed,2);
+  assert.equal(original.appliedOn,'2026-02-10');
+  await api('workbench/save',{...original,stage:'r3',channel:'伪造',title:'篡改',url:'javascript:1',note:'沟通复盘'});
+  const updated=(await api('workbench')).rows.find(r=>r.jobId==='a');
+  assert.equal(updated.stage,'r3');
+  assert.equal(updated.title,'开发');
+  assert.equal(updated.channel,'BOSS 直聘');
+  assert.equal(updated.note,'沟通复盘');
+  assert.match(updated.url,/zhipin/);
+  for(const row of rows.filter(r=>r.jobId!=='a')) {
+    await api('workbench/save',{...row,stage:'applied',appliedOn:'2026-02-01'},400);
+  }
+  assert.equal(readFileSync(file,'utf8'),before);
+  assert.doesNotMatch(JSON.stringify(await api('history')),/沟通复盘|private/);
+});
+
+test('工作台拒绝伪造编号、无效日期和链接，损坏的文件不会被重写',async t=>{
+  const {home,api}=await setup(t);
+  const form={key:'manual-'+randomUUID(),revision:'',company:'远方',title:'产品',channel:'内推',stage:'applied',appliedOn:'2026-01-01'};
+  for (const invalid of [{key:'../tracker'},{key:'boss-'+'a'.repeat(64)},{stage:'pending'},{stage:'r0'},{company:' '},{channel:''},
+    {url:'javascript:alert(1)'},{url:'file:///secret'},{appliedOn:'2026-02-29'},{nextAt:'2026-02-28T24:01'},{archived:'true'},
+    {stage:'failed',failedAt:'declined'},{note:'a'.repeat(5001)}]) await api('workbench/save',{...form,...invalid},400);
+  assert.equal((await api('workbench')).rows.length,0);
+  const bad=write(home,'workbench/'+form.key+'.json','{');
+  assert.match((await api('workbench/save',form,400)).error,/原文件已保留/);
+  assert.equal(readFileSync(bad,'utf8'),'{');
+  await api('workbench/save',{...form,key:'manual-'+randomUUID()});
+  const result=await api('workbench');
+  assert.match(result.warning,/1 条记录未显示/);
+  assert.equal(result.rows.length,1);
 });
 
 test('组合投递记录仅展示已确认和计划条数，不带出备注或非法字段', async t => {

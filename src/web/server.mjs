@@ -13,6 +13,7 @@ import { check, keywordSuggestions } from './task-rules.mjs';
 import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
+import { listWorkbench, saveWorkbench, WorkbenchError } from '../core/workbench.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
@@ -82,7 +83,7 @@ function browserError(error) {
 }
 
 export function publicError(err) {
-  if (err instanceof InputError || err instanceof UpdateError || err instanceof AiConfigError ||
+  if (err instanceof InputError || err instanceof WorkbenchError || err instanceof UpdateError || err instanceof AiConfigError ||
       err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
     const code = err instanceof AiConfigError ? 'ai' : classifyFailure(err.message);
     return {status:400,error:err.message,code:code === 'exception' ? 'input' : code};
@@ -234,6 +235,12 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/state': return { ...workspace.state(), taskActive:tasks.active(), followupActive:followups.summary()?.state === 'running' };
       case '/api/preview': return { jobs: workspace.preview(data.source, data.prefs) };
       case '/api/history': return { jobs: workspace.history() };
+      case '/api/workbench': {
+        const errors=[];
+        const rows=listWorkbench(env,workspace.history(),message=>errors.push(message));
+        return {rows,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
+      }
+      case '/api/workbench/save': return saveWorkbench(env,data,workspace.history);
       case '/api/applications/preview': return applications.preview(data);
       case '/api/applications/start': return applications.start(data);
       case '/api/applications/control': return applications.control(data);
@@ -366,7 +373,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
       const quiet = ['state','updates/status','updates/notes','updates/whats-new','tasks/list','applications/status','followups/status','followups/config','followups/availability','followups/scan-status','history',
-        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config'].includes(operation);
+        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config','workbench'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
         const body = await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined);

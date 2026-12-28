@@ -310,7 +310,7 @@ export function createWorkspace(env) {
         types: JOB_TYPES, usage: getDailyUsage(env) };
     },
     history() {
-      const t = loadTracker(env);
+      const t = loadTracker(env,{warn:() => { throw new InputError('无法读取本机 tracker.json，请检查文件格式和读写权限'); }});
       return listTrackedJobs(t, { limit: Object.keys(t.jobs).length }).filter(j => j.status !== 'seen').map(j =>
         ({ ...publicJob(j), ...publicProgress(j), status: j.status, updatedAt: j.updatedAt }));
     },

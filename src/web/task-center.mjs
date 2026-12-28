@@ -245,7 +245,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       task.signatures = [];
       if (task.group >= totalGroups(task.config)) {
         const unit = task.config.onePerCompany ? ' 家' : ' 个';
-        finish(task, 'done', limit ? '所有搜索组已完成，符合条件的新岗位不足，已确认 ' + sent + ' / ' + limit + unit : '所有搜索组已完成');
+        const summary = limit ? '所有搜索组已完成，符合条件的新岗位不足，已确认 ' + sent + ' / ' + limit + unit : '所有搜索组已完成';
+        finish(task, 'done', summary + (pending ? '，另有 ' + pending + ' 个岗位待核实，请查看原会话' : ''));
         return;
       }
       task.page = 1;
@@ -415,6 +416,24 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (entry?.imageStatus === 'not_started') {
         task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
         task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
+      }
+      if (entry?.isolatedReceipt && task.pending) {
+        try {
+          await verifyIdentity(task,session.port);
+          bindRunPage(session,pageId);
+        } catch (err) {
+          throw Object.assign(new Error(err.message,{cause:err}),{delivery:error.delivery});
+        }
+        // Keep the attempt in both the job ledger and the task's limit.
+        // Checkpoint only after dropping this job, never queue it for retry.
+        task.priorPending = task.counts.pending;
+        task.pending = false;
+        task.queue.shift();
+        task.nextAt = now() + randomApplyDelayMs(random);
+        const note = deliveryReason('本岗回执待核实，已跳过剩余发送',error.delivery);
+        log(task,now,label(card),note,'warn');
+        record('task.receiptPending','pending',{reason:note,counts:task.counts,result:'isolated'});
+        return;
       }
       throw error;
     }

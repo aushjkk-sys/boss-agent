@@ -15,6 +15,7 @@ import { recordGreetUsage, getDailyUsage, PAGE_RISK_EXPR } from '../src/core/saf
 import { classifyTaskJob, classifyJobType, saveGreetingSettings, loadGreetingSettings } from '../src/core/greetings.mjs';
 import { searchTaskPage } from '../src/core/search.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
+import { IsolatedReceiptError } from '../src/core/first-chat.mjs';
 import { LAST_REASON, PAUSE_REASON } from '../src/core/contact-guard.mjs';
 import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
@@ -143,6 +144,81 @@ test('后台任务按平台最后一次提示结束，确认当岗后不再投�
   assert.deepEqual(calls,['a']);
   assert.equal(loadTracker(f.env).jobs.a.status,'applied');
   assert.equal(getDailyUsage(f.env,f.now()).greets,4);
+});
+
+const pendingGreeting = (confirmedCount=0) => Object.assign(new IsolatedReceiptError('服务器历史暂缺这条消息，发送结果待核实'),
+  {greetingAttempted:true,confirmedCount,attemptedCount:confirmedCount+1,contactClicked:true});
+
+test('任务中心单岗回执待核实仍按原间隔继续，暂停恢复不重复联系、也不超出授权数量',async t=>{
+  const ids=[];
+  const f=fixture(t,{contact:async(job,o)=>{
+    o.reserve(); ids.push(job.id);
+    if (job.id==='a') throw pendingGreeting(1);
+    return 'contacted';
+  }});
+  saveGreetingSettings({mode:'sequence',templates:['你好','请问在招吗？'],sequence:[0,1],intervalSeconds:5},f.env);
+  const {id}=await f.start({mode:'sequence',limit:2});
+  await f.step();
+  await f.step();
+  const first=f.center.list().task;
+  assert.equal(first.state,'running');
+  assert.equal(first.counts.pending,1);
+  assert.equal(first.counts.sent,0);
+  assert.match(first.log[0].note,/待核实.*已确认 1\/2.*第 2 条已尝试/);
+  assert.ok(first.delayMs>=8000);
+  await f.center.control({id,action:'pause'});
+  await f.center.control({id,action:'resume',confirm:true});
+  const done=await f.drain();
+  assert.deepEqual(ids,['a','b']);
+  assert.equal(done.state,'stopped');
+  assert.match(done.reason,/待核实/);
+  assert.equal(done.counts.pending,1);
+  assert.equal(done.counts.sent,1);
+  assert.equal(done.counts.attempted,2);
+  assert.equal(loadTracker(f.env).jobs.a.status,'pending');
+  assert.equal(loadTracker(f.env).jobs.b.status,'applied');
+  assert.equal(readDiagnostics(f.env,{runId:id,limit:100}).records.filter(r=>r.stage==='task.receiptPending').length,1);
+});
+
+test('多个岗位回执未齐时逐一保留名额及未启动的图片，按公司去重，跨页不中断',async t=>{
+  const ids=[];
+  const f=fixture(t,{
+    search:async({page:n})=>n===1?page([raw('a'),raw('b')],true):page([raw('c',{company:'乙方科技'})]),
+    contact:async(job,o)=>{o.reserve();ids.push(job.id);throw pendingGreeting();},
+    imageOptions:{inbox:async()=>assert.fail('未确认首聊不能启动图片')},
+  });
+  saveGreetingSettings({mode:'template',templates:['您好，我对{岗位}感兴趣。']},f.env);
+  const imageId=picture(f.env);
+  const {token}=await f.center.preview({...params,mode:'template',onePerCompany:true,imageId,limit:5});
+  await f.center.start({token,confirm:true,imageId});
+  const done=await f.drain();
+  assert.deepEqual(ids,['a','c']);
+  assert.equal(done.state,'done');
+  assert.match(done.reason,/2 个岗位待核实/);
+  assert.equal(done.counts.pending,2);
+  assert.equal(done.counts.pictures.notStarted,2);
+  assert.equal(done.counts.sent,0);
+  assert.equal(done.counts.duplicates,1);
+});
+
+test('复核时换账号或断开标签页，及仅有相同报错文字时，任务中心不继续',async t=>{
+  for (const reason of ['account','closed','untyped']) {
+    let attempts=0;
+    const f=fixture(t,{contact:async(_,o)=>{
+      o.reserve();attempts++;
+      if (reason==='account') f.actor.id='another';
+      if (reason==='closed') o.session.cdp.closed=true;
+      const err=pendingGreeting();
+      throw reason==='untyped' ? Object.assign(new Error(err.message),err) : err;
+    }});
+    saveGreetingSettings({mode:'template',templates:['你好']},f.env);
+    await f.start({mode:'template',limit:3});
+    const done=await f.drain();
+    assert.equal(done.state,'stopped');
+    assert.equal(done.counts.pending,1);
+    assert.equal(attempts,1);
+    if (reason!=='untyped') assert.match(done.reason,reason==='account' ? /账号/ : /标签页/);
+  }
 });
 
 test('未知弹窗发生在点击后会暂停，人工恢复仍跳过已预留的岗位',async t=>{

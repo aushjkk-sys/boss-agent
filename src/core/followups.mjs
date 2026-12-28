@@ -224,7 +224,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     plan = snapshot = null;
     try {
       const { identity, items, pages, duplicates = 0 } = await inbox(env, {
-        checkHistory:checkHistory === true, checkInitiator:checkInitiator === true,
+        checkHistory:checkHistory === true, checkInitiator:checkInitiator === true, resolveCards:true,
         ...(all === true ? { all:true } : {}),
         ...(progress ? {onProgress:data => Object.assign(progress,data),cancelled:() => progress.cancelled} : {}) });
       check(!progress?.cancelled, '已取消同步，未发送消息');

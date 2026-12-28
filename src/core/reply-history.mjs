@@ -69,9 +69,11 @@ export async function inspectFirstHistory(target, request = fetch) {
 // A reply check can finish early. Identifying the opener requires every page.
 export async function inspectConversationHistory(target, request = fetch) {
   const { bossId, jobId, uid, self, mid, time, source, securityId, checkInitiator = false,
-    direction = 'outgoing' } = target;
+    direction = 'outgoing', checkCard = false } = target;
   const positive = n => Number.isSafeInteger(n) && n > 0;
-  const result = (replyHistory, initiator = 'unknown') => ({ replyHistory, initiator });
+  let card;
+  const result = (replyHistory, initiator = 'unknown') => ({ replyHistory, initiator,
+    ...(card && replyHistory === 'replied' ? { card } : {}) });
   if (!bossId || !jobId || !securityId || !Number.isInteger(source) || !positive(uid) ||
       !positive(self) || self === uid || !mid || !positive(time) ||
       !['incoming','outgoing'].includes(direction)) return result('unknown');
@@ -91,7 +93,7 @@ export async function inspectConversationHistory(target, request = fetch) {
     const boss = details.data;
     if (boss?.bossId !== uid || boss.encryptBossId !== bossId || boss.encryptJobId !== jobId ||
         typeof boss.bothTalked !== 'boolean') return result('unknown');
-    if (!checkInitiator && boss.bothTalked) return result('replied');
+    if (!checkInitiator && !checkCard && boss.bothTalked) return result('replied');
 
     let cursor = 0, firstTime = Infinity, first = 'unknown';
     const senders = new Set(), seen = new Set();
@@ -101,8 +103,22 @@ export async function inspectConversationHistory(target, request = fetch) {
       if (!history) return result('blocked');
       const { messages, hasMore, minMsgId } = history;
       if (!Array.isArray(messages) || !messages.length || typeof hasMore !== 'boolean') return result('unknown');
-      if (page === 1 && !messages.some(m => String(m?.mid) === mid && m.time === time &&
-          m.from?.uid === (incoming ? uid : self) && m.to?.uid === (incoming ? self : uid))) return result('unknown');
+      if (page === 1) {
+        const hits = messages.filter(m => String(m?.mid) === mid);
+        const latest = hits[0];
+        if (hits.length !== 1 || latest.time !== time || latest.from?.uid !== (incoming ? uid : self) ||
+            latest.to?.uid !== (incoming ? self : uid)) return result('unknown');
+        if (checkCard) {
+          if (!incoming || !positive(latest.mid) || latest.type !== 1 || latest.uncount !== 0 ||
+              latest.body?.type !== 7 || !latest.body.dialog || messages.some(m => m?.time > time)) return result('unknown');
+          const dialog = JSON.stringify(latest.body.dialog);
+          const resume = latest.bizType === 13 && /附件简历/.test(dialog);
+          const contact = /(?:交换|获取|索要|互换|请求添加).{0,8}(?:微信|电话|手机号|联系方式)/.test(dialog);
+          if (resume === contact) return result('unknown');
+          card = resume ? 'resume' : 'contact';
+          if (!checkInitiator) return result('replied');
+        }
+      }
       for (const m of messages) {
         if (!positive(m?.mid) || seen.has(m.mid) || (cursor && m.mid >= cursor)) return result('unknown');
         seen.add(m.mid);

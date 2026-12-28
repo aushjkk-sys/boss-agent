@@ -11,6 +11,30 @@ const job = { ...hr, mid:5, type:3, bizType:21050003, uncount:1, body:{ type:8, 
 const pk = { ...hr, mid:9, type:4, bizType:317, uncount:1, body:{ type:16, articles:[{ title:'你与该职位竞争者PK情况' }] } };
 const page = { messages:[job, pk, own], minMsgId:5, hasMore:false };
 
+test('空摘要按首屏唯一、同人同时间的对话卡识别索要简历和交换联系方式，卡片算回复',async () => {
+  const latest = {...target,mid:'31',time:5000,direction:'incoming',checkCard:true};
+  const resume = {...hr,mid:31,time:5000,bizType:13,body:{type:7,dialog:{title:'方便发送附件简历吗？'}}};
+  const contact = {...resume,bizType:8,body:{type:7,dialog:{title:'请求交换微信'}}};
+  const inspect = (messages,overrides={}) => read({opener:true,details:{...boss,bothTalked:true},latest,
+    pages:[{messages,hasMore:false}],...overrides});
+  for (const [card,kind] of [[resume,'resume'],[contact,'contact']]) {
+    assert.deepEqual(await inspect([card,own,job]),{replyHistory:'replied',initiator:'me',card:kind});
+    assert.deepEqual(await inspect([card,own,hr,pk,job]),{replyHistory:'replied',initiator:'hr',card:kind});
+    assert.deepEqual(await inspect([card,own],{opener:false}),
+      {replyHistory:'replied',initiator:'unknown',card:kind});
+  }
+  for (const patch of [{time:5001},{mid:32},{from:{uid:7}},{to:{uid:42}},{type:3},{uncount:1},
+    {bizType:4},{body:{type:1,text:'附件简历'}},{body:{type:7,dialog:{title:'未知类型'}}},
+    {body:{type:7,dialog:{title:'附件简历，交换电话'}}}]) {
+    assert.equal((await inspect([{...resume,...patch},own])).card,undefined);
+  }
+  for (const messages of [[resume,resume,own],[resume,{...own,time:5010}],[own]]) {
+    assert.equal((await inspect(messages)).card,undefined);
+  }
+  assert.equal((await inspect([resume,own],{details:{...boss,encryptJobId:'other'}})).card,undefined);
+  assert.equal((await inspect([resume,own],{latest:{...latest,direction:'outgoing'}})).card,undefined);
+});
+
 test('图片回执必须在服务器记录中匹配本人、接收人、消息编号、时间、类型和成功状态', async () => {
   const picture={...own,body:{type:3,image:{originImage:{width:480,height:600}}},status:1};
   const check = messages => inspectSavedImage(target,async (url,options)=>{
@@ -33,7 +57,7 @@ test('图片回执必须在服务器记录中匹配本人、接收人、消息�
 });
 
 function read({ details = boss, pages = [page], calls = [], opener = false, latest = target } = {}) {
-  const inspect = opener ? inspectConversationHistory : inspectReplyHistory;
+  const inspect = opener || latest.checkCard ? inspectConversationHistory : inspectReplyHistory;
   return inspect({ ...latest, checkInitiator:opener }, async (url, options) => {
     const { pathname, searchParams } = new URL(url);
     calls.push({ pathname, query:Object.fromEntries(searchParams), credentials:options.credentials });

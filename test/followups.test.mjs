@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInNewContext } from 'node:vm';
 import { createFollowups, followupSettings } from '../src/core/followups.mjs';
+import { withVerifiedCard } from '../src/core/chat.mjs';
 import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
 import { generateFollowup, settingsVersion } from '../src/core/greetings.mjs';
@@ -200,6 +201,30 @@ test('组合文字完成后按跟进间隔追加一张图片，删除图片后�
     assert.equal(job.state,removed ? 'stopped' : 'done');
     assert.deepEqual(sent.map(x=>x[1]),removed ? ['第一条','第二条'] : ['第一条','第二条','[图片]']);
   }
+});
+
+test('已核实的 HR 卡片在已回复和需人工中可见，即便允许普通回复也不会入选',async t => {
+  const incoming = raw(1,{incoming:true,text:''});
+  const item = conversation(incoming);
+  assert.equal(item.direction,'unknown');
+  assert.equal(item.checkCard,true);
+  const verified = {card:'resume',replyHistory:'replied'};
+  for (const other of [raw(2,{text:''}),{...incoming,lastTS:start},{...incoming,filtered:true},
+    {...incoming,lastMessageInfo:{}},{...incoming,lastMsg:'与摘要不一致'}]) {
+    assert.equal(withVerifiedCard(conversation(other),verified).direction,'unknown');
+  }
+  assert.equal(withVerifiedCard(item,{card:'resume',replyHistory:'unknown'}).direction,'unknown');
+  const items = [withVerifiedCard(item,verified),
+    withVerifiedCard(conversation(raw(2,{incoming:true,text:''})),{...verified,card:'contact'}),
+    conversation(raw(3,{incoming:true,text:'方便交换一下电话吗？'}))];
+  const {service,plan,sent} = setup(t,items);
+  const sync = await service.sync();
+  assert.ok(sync.items.every(e=>e.direction==='incoming' && e.reason));
+  assert.match(sync.items[0].reason,/索要附件简历/);
+  assert.match(sync.items[1].reason,/交换联系方式/);
+  assert.equal((await plan({}, {includeReplies:true})).count,0);
+  await assert.rejects(plan({}, {neverRepliedOnly:true}),/曾回复/);
+  assert.equal(sent.length,0);
 });
 
 test('方向只能由匹配的消息标识确定，未读、敏感、未知或存在歧义的会话不可发送', async t => {

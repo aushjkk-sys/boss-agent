@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AsyncResource } from 'node:async_hooks';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
-import { CHAT_URL, inboxPageExpression, conversation } from './chat.mjs';
+import { CHAT_URL, inboxPageExpression, conversation, withVerifiedCard } from './chat.mjs';
 import { sessionIdentity } from './session.mjs';
 import { readRuntime } from './runtime.mjs';
 import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
@@ -73,7 +73,7 @@ export async function waitForInboxReady(probe, { cancelled = () => false, wait =
   }
 }
 
-async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null,
+async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null, resolveCards = false,
   page = 1, recent = false, progress = () => {}, cancelled = () => false } = {}) {
   await checkPage(cdp);
   if (cancelled()) stop('已取消同步，未发送消息');
@@ -83,7 +83,7 @@ async function readList(cdp, { historyFor = false, initiatorFor = false, imageRe
   const items = [];
   for (const raw of recent ? result.list.slice(0, 50) : result.list) {
     if (cancelled()) stop('已取消同步，未发送消息');
-    const item = conversation(raw);
+    let item = conversation(raw);
     if (!item) continue;
     item.sourcePage = page;
     if (imageReceipt && item.bossId === imageReceipt.bossId && item.mid === imageReceipt.mid &&
@@ -97,18 +97,24 @@ async function readList(cdp, { historyFor = false, initiatorFor = false, imageRe
       item.imageSaved = saved === 'saved';
     }
     const checkInitiator = initiatorFor === true || initiatorFor === item.bossId;
+    const checkCard = resolveCards && item.checkCard === true;
     const checkReplies = (historyFor === true || historyFor === item.bossId) && item.direction === 'outgoing' && !item.reason;
     if (item.direction === 'incoming') item.replyHistory = 'replied';
     if (checkInitiator) item.initiator = 'unknown';
-    if (checkReplies || (checkInitiator && item.direction !== 'unknown' && raw.encryptBossId &&
+    if (checkCard || checkReplies || (checkInitiator && item.direction !== 'unknown' && raw.encryptBossId &&
         raw.encryptJobId && !raw.filtered && !raw.isFiltered && raw.itemType === 0 && raw.chatStatus === 0)) {
-      const { bossId, jobId, uid, mid, time, direction } = item;
-      const target = { bossId, jobId, uid, mid, time, direction, checkInitiator,
+      const { bossId, jobId, uid, mid, time } = item;
+      const direction = checkCard ? 'incoming' : item.direction;
+      const target = { bossId, jobId, uid, mid, time, direction, checkInitiator, checkCard,
         self:direction === 'incoming' ? raw.lastMessageInfo.toId : raw.lastMessageInfo.fromId,
         source:raw.friendSource, securityId:raw.securityId };
       const query = '(' + inspectConversationHistory.toString() + ')(' + JSON.stringify(target) + ')';
       const history = await evalJs(cdp, query, { timeoutMs:10000 });
       if (history?.replyHistory === 'blocked') stop('BOSS 暂时无法读取聊天历史，已停止核对，请检查登录状态或页面提示');
+      if (checkCard) {
+        item = withVerifiedCard(item,history);
+        record('inbox.card','info',{mid,result:history?.card || 'unknown',direction:item.direction});
+      }
       if (direction === 'outgoing') item.replyHistory = history?.replyHistory || 'unknown';
       if (checkInitiator) item.initiator = history?.initiator || 'unknown';
     }
@@ -210,13 +216,13 @@ async function usingProfile(env, task, syncOptions) {
   } finally { cdp.close(); }
 }
 
-export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false, all = false,
+export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false, all = false, resolveCards = false,
   onProgress, cancelled = () => false } = {}) {
   return usingProfile(env, async ({ cdp, identity, verify }) => {
     const result = await collectInboxPages(async (page,progress) => {
       if (cancelled()) stop('已取消同步，未发送消息');
       if (page > 1) { await verify(); await sleep(250); }
-      const batch = await readList(cdp, { page, progress, cancelled, recent:!all,
+      const batch = await readList(cdp, { page, progress, cancelled, recent:!all, resolveCards,
         historyFor:checkHistory === true, initiatorFor:checkInitiator === true });
       record('inbox.page','ok',{page,count:batch.items.length});
       return batch;

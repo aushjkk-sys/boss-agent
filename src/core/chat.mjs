@@ -47,10 +47,15 @@ export function conversation(raw) {
   if (!item) return null;
   const info = raw.lastMessageInfo || {};
   const from = info.fromId, to = info.toId;
-  const exact = validId(raw.uid) && validId(from) && validId(to) && from !== to &&
+  const identified = validId(raw.uid) && validId(from) && validId(to) && from !== to &&
     validId(info.msgId) && validId(info.msgTime) && info.msgTime === raw.lastTS &&
-    item.lastMsg && item.lastMsg === info.showText?.trim?.() &&
     Number.isInteger(raw.unreadMsgCount) && raw.unreadMsgCount >= 0;
+  const exact = identified && item.lastMsg && item.lastMsg === info.showText?.trim?.();
+  // Empty summaries are not proof of a reply. Only an incoming message with
+  // complete metadata may be checked against a structured history card.
+  const checkCard = identified && from === raw.uid && !item.lastMsg && !String(info.showText ?? '').trim() &&
+    !!raw.encryptBossId && !!raw.encryptJobId && !!item.bossName && !!item.company &&
+    !raw.filtered && !raw.isFiltered && raw.itemType === 0 && raw.chatStatus === 0;
   const direction = exact && to === raw.uid ? 'outgoing' : exact && from === raw.uid ? 'incoming' : 'unknown';
   let reason = '';
   if (!raw.encryptBossId || !raw.encryptJobId || !item.bossName || !item.company || direction === 'unknown') {
@@ -60,7 +65,18 @@ export function conversation(raw) {
   } else if (direction === 'incoming' && item.triage.category !== 'routine') {
     reason = item.triage.category === 'resume_request' ? '对方索要简历，需人工处理' : item.triage.reason;
   } else if (item.unreadCount) reason = '有未读消息，请先在 BOSS 查看';
-  return { ...item, direction, reason, mid: String(info.msgId || ''), time: raw.lastTS, uid: raw.uid };
+  return { ...item, direction, reason, mid: String(info.msgId || ''), time: raw.lastTS, uid: raw.uid,
+    ...(checkCard ? { checkCard:true } : {}) };
+}
+
+export function withVerifiedCard(item, history) {
+  if (!item.checkCard || history?.replyHistory !== 'replied') return item;
+  const title = history.card === 'resume' ? '索要附件简历' : history.card === 'contact' ? '请求交换联系方式' : '';
+  if (!title) return item;
+  const reason = 'HR ' + title + '，需人工处理';
+  return { ...item, direction:'incoming', replyHistory:'replied', lastMsg:'[' + title + ']', reason,
+    triage:{ category:history.card === 'resume' ? 'resume_request' : 'contact_or_privacy',
+      needsHuman:true, matchedTriggers:[title], reason } };
 }
 
 export function inboxPageExpression(page = 1) {

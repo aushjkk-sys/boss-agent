@@ -58,7 +58,8 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
   for (const value of ['3 页共 253 段会话','34.024 秒','离线模拟','启动 1 次，完成 1000 位，重复 0 次']) {
     assert.ok(results.includes(value),value);
   }
-  for (const id of ['followComplete','followRecent','followCancelScan','followLast','followTaskLink']) {
+  for (const id of ['followComplete','followRecent','followCancelScan','followLast','followTaskLink',
+    'followPickCount','followPickFirst','followOnePerCompany','followExcludeFollowed','followAvailable']) {
     assert.ok(html.includes('id="'+id+'"'),id);
   }
   assert.ok(!html.includes('确认发送后留在跟进页'));

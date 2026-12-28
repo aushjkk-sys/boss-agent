@@ -12,6 +12,7 @@ import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src
 import { generateFollowup, settingsVersion } from '../src/core/greetings.mjs';
 import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
 import { replyLogFile } from '../src/core/paths.mjs';
+import { ItemError, exceptionStatus } from '../src/core/task-exceptions.mjs';
 import { markJobStatus, recruiterKey } from '../src/core/tracker.mjs';
 import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
@@ -51,6 +52,20 @@ function setup(t, items = [conversation(raw(1))], inject = {}) {
   const begin = async changes => service.start({ token:(await plan(changes)).token, confirm:true });
   return { service, plan, begin, home, env, sent, items, options, advance:ms => { time += ms; } };
 }
+
+test('前台跟进使用同一个异常策略，仅在达到第三次时停止',async t=>{
+  const f=setup(t,[1,2,3,4].map(i=>conversation(raw(i))),{deliver:async()=>{throw new ItemError('按钮未启用');}});
+  let run=await f.begin();
+  for (let i=1;i<=3;i++) {
+    run=await f.service.next(run);
+    assert.equal(run.state,i===3?'stopped':'running');
+    assert.equal(run.exceptions.count,i);
+    f.advance(run.delayMs);
+  }
+  assert.equal(exceptionStatus(f.env).total,3);
+  assert.equal(run.entries[3].status,'waiting');
+  assert.equal(f.sent.length,0);
+});
 
 test('跟进发送异常保留真实阶段、会话和批次，日志不影响原防重记录',async t=>{
   const f = setup(t,undefined,{deliver:async({reserve})=>{reserve();throw new Error('CDP timeout 发送后');}});
@@ -629,6 +644,14 @@ test('实测页面回归：只忽略已知 PK 卡，按钮未启用不点击，�
   assert.notEqual(phase('send').status, 'clicked');
   assert.equal(clicks, 1);
   assert.equal(phase('receipt').status, 'waiting');
+  ctx.window={ChatWebsocket:{client:{isConnected:()=>true}}};
+  assert.equal(phase('receipt-baseline').status,'changed');
+  editor.textContent='';
+  assert.equal(phase('receipt-baseline').status,'unchanged');
+  ctx.window.ChatWebsocket.client.isConnected=()=>false;
+  assert.equal(phase('receipt-baseline').status,'changed');
+  ctx.window.ChatWebsocket.client.isConnected=()=>true;
   log.push(row('new', text));
+  assert.equal(phase('receipt-baseline').status,'changed');
   assert.equal(phase('receipt').mid, 'new');
 });

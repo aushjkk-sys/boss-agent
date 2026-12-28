@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWeb } from '../src/web/server.mjs';
-import { createFollowups } from '../src/core/followups.mjs';
+import { createFollowups, followupHistory } from '../src/core/followups.mjs';
+import { ItemError, ItemReceiptError, saveExceptionSettings, exceptionStatus } from '../src/core/task-exceptions.mjs';
 import { createFollowupStore } from '../src/core/followup-store.mjs';
 import { withDatabase } from '../src/core/database.mjs';
 import { pickContacts } from '../src/web/followups.js';
@@ -214,6 +215,98 @@ test('中途出现新回复仅跳过该人，登录异常暂停，点击后回�
   assert.equal(f.sent.length,1);
 });
 
+test('跟进异常按人累计，正常跳过和成功不计，换进程恢复仍在原阈值停下',async t=>{
+  const f=setup(t,5), calls=[];
+  const options={...f.options,deliver:async args=>{
+    const index=f.list.findIndex(e=>e.bossId===args.expected.bossId);
+    calls.push(index);
+    if (index===0 || index===3) throw new ItemError('本会话按钮未启用');
+    if (index===1) throw new FollowupSkip('对方已回复');
+    return f.options.deliver(args);
+  }};
+  saveExceptionSettings(f.env,{stopAfter:2,remindAfter:2});
+  const a=createFollowups(options);
+  const {runId}=a.start(await f.plan(a));
+  await f.step();
+  const first=a.status({runId});
+  assert.equal(first.state,'running');
+  assert.equal(first.delayMs,10000);
+  assert.equal(first.exceptions.count,1);
+  a.control({runId,action:'pause'});
+  a.close();
+  saveExceptionSettings(f.env,{stopAfter:0,remindAfter:2});
+  const b=createFollowups(options);
+  t.after(()=>b.close());
+  assert.equal(b.status({runId}).exceptions.count,1);
+  b.control({runId,action:'resume',confirm:true});
+  await f.step();await f.step();await f.step();
+  const end=b.status({runId});
+  assert.equal(end.state,'stopped');
+  assert.match(end.reason,/2 次异常/);
+  assert.ok(end.issue.trace);
+  assert.equal(end.exceptions.count,2);
+  assert.equal(f.timers.size,0);
+  assert.deepEqual(calls,[0,1,2,3]);
+  assert.deepEqual(end.entries.map(e=>e.status),['failed','skipped','sent','failed','waiting']);
+  assert.equal(exceptionStatus(f.env).unread,2);
+  assert.equal(exceptionStatus(f.env).due,true);
+  assert.equal(createFollowupStore(f.env).read().exceptions.count,2);
+});
+
+test('组合跟进第二条回执暂缺，原人后续片段不补发，下一位仍按间隔完成一整轮',async t=>{
+  const f=setup(t,2);
+  let clicks=0;
+  const service=createFollowups({...f.options,deliver:async args=>{
+    if (++clicks===2) {args.reserve();throw new ItemReceiptError('原会话仍未显示新消息');}
+    return f.options.deliver(args);
+  }});
+  t.after(()=>service.close());
+  const {runId}=service.start(await f.plan(service,{mode:'sequence',templates:['您好，想跟进一下','想了解一下岗位','还在招吗？']}));
+  await f.step();await f.step();
+  const middle=service.status({runId});
+  assert.equal(middle.state,'running');
+  assert.equal(middle.exceptions.count,1);
+  assert.equal(middle.entries[0].status,'pending');
+  assert.equal(middle.entries[0].confirmed,1);
+  assert.equal(middle.delayMs,10000);
+  assert.equal(middle.issue,undefined);
+  for(let i=0;i<3;i++) await f.step();
+  const result=service.status({runId});
+  assert.equal(result.state,'done');
+  assert.equal(result.exceptions.count,1);
+  assert.deepEqual(result.entries.map(e=>e.confirmed),[1,3]);
+  assert.equal(clicks,5);
+  assert.equal(f.sent[1].time-f.sent[0].time,20000);
+  assert.equal(followupHistory(f.env,f.list[0]).pending,true);
+  assert.equal(followupHistory(f.env,f.list[0]).rounds,0);
+  assert.equal(followupHistory(f.env,f.list[1]).rounds,1);
+  assert.equal(f.timers.size,0);
+  assert.equal(exceptionStatus(f.env).total,1);
+  const again=await service.sync(opts);
+  assert.equal(again.items.find(i=>i.company===f.list[0].company).roundState,'pending');
+});
+
+test('关闭普通异常停机也不会绕过身份保护或点击后不明异常',async t=>{
+  for (const clicked of [true,false]) {
+    const f=setup(t,2);
+    saveExceptionSettings(f.env,{stopAfter:0,remindAfter:0});
+    const service=createFollowups({...f.options,deliver:async({reserve})=>{
+      if (clicked) {reserve();throw new ItemError('点击后不能再按未发送处理');}
+      throw new FollowupError('登录已变化');
+    }});
+    t.after(()=>service.close());
+    const {runId}=service.start(await f.plan(service));
+    await f.step();
+    const result=service.status({runId});
+    assert.equal(result.state,clicked?'stopped':'paused');
+    assert.equal(result.exceptions.count,0);
+    assert.equal(result.exceptions.critical,1);
+    assert.equal(result.entries[1].status,'waiting');
+    assert.equal(f.timers.size,0);
+    assert.equal(exceptionStatus(f.env).due,false);
+  }
+});
+
 test('会话翻页接受短页和重叠页，身份冲突不自动选择，返回相同页时终止',async()=>{
   const pages = [[item(1),item(2)],[item(2),item(3)],[{...item(3),mid:'other'},item(4)],[]];
   const result = await collectInboxPages(async n=>({items:pages[n-1]}));
@@ -231,7 +324,7 @@ test('会话翻页接受短页和重叠页，身份冲突不自动选择，返�
   await locateChatRow(async()=>checks===4?{status:'ready'}:{status:'scrolling',count:100*checks},
     async()=>{checks++},async()=>{});
   assert.equal(checks,4);
-  await assert.rejects(locateChatRow(async()=>({status:'scrolling',count:100}),async()=>{},async()=>{}),FollowupSkip);
+  await assert.rejects(locateChatRow(async()=>({status:'scrolling',count:100}),async()=>{},async()=>{}),ItemError);
 });
 
 test('取消同步会废弃局部名单，不会创建跟进任务',async t=>{

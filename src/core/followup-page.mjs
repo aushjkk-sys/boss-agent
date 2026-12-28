@@ -8,6 +8,7 @@ import { detectRiskState, classifyMessage, PAGE_RISK_EXPR } from './safety.mjs';
 import { inspectConversationHistory, inspectSavedImage } from './reply-history.mjs';
 import { stageResumeFile } from './resume-image.mjs';
 import { failure, record } from './diagnostics.mjs';
+import { ItemError, ItemReceiptError } from './task-exceptions.mjs';
 
 export class FollowupError extends Error {}
 export class FollowupSkip extends FollowupError {}
@@ -385,6 +386,13 @@ function inChat(target, phase, parts, text, picture, first) {
   const editor = one(root, '.chat-editor #chat-input[contenteditable="true"]');
   const send = () => one(root, '.chat-editor button.btn-send');
   if (!editor || editor.querySelector('img,video,a') || !send() || value(send()) !== '发送') return { status: 'draft' };
+  if (phase === 'receipt-baseline') {
+    // The original message is still last in this exact chat. An empty
+    // composer and our own attempt marker rule out a switched chat or draft.
+    const attempted = picture ? ['image-attempted','image-confirmed'] : ['attempted'];
+    return {status:!first && !editor.textContent && connected() &&
+      attempted.includes(root.dataset.bossFollowup) ? 'unchanged' : 'changed'};
+  }
   if (phase === 'image-check' || phase === 'image-choose' || phase === 'image-arm') {
     if (editor.textContent || root.dataset.bossFollowup) return { status:'draft' };
     // Never touch the online-resume, PDF or avatar upload controls.
@@ -591,7 +599,7 @@ export async function locateChatRow(run, check, wait = sleep) {
       await check();
     } else if (++stalled >= 18) {
       await check();
-      skip('聊天侧栏未能加载目标会话，未发送');
+      throw new ItemError('聊天侧栏未能加载目标会话，未发送');
     }
     await wait(result.found ? 120 : 350);
   }
@@ -645,7 +653,18 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
       await tab.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
       if (image) stopObserving = await observeImageTransport(tab);
       record('chat.verify','start',{previousMid:expected.mid});
-      await verifyChat(tab, expected, parts);
+      try { await verifyChat(tab, expected, parts); }
+      catch (err) {
+        if (err instanceof ItemError || err.message === 'CDP timeout: Runtime.evaluate') {
+          await checkPage(tab);
+          await verify();
+          if (err instanceof ItemError) throw err;
+          if ((await evalJs(tab,chatExpression(expected,'locate'),{timeoutMs:3500}))?.status === 'ready') {
+            throw new ItemError('读取目标会话超时，未点击发送',{cause:err});
+          }
+        }
+        throw err;
+      }
       record('chat.verify');
       expectLatest(await currentList(tab,expected), expected);
       await verify();
@@ -670,7 +689,14 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
           if (state === 'enabled') { enabled = true; break; }
           if (state !== 'disabled') break;
         }
-        if (!enabled) skip('会话变化或按钮不可用，未点击发送');
+        if (!enabled) {
+          await checkPage(tab);
+          await verify();
+          const state = (await run('check'))?.status;
+          if (state === 'blocked') stop('聊天页面有弹窗或需要验证，已停止');
+          if (state === 'disabled') throw new ItemError('本会话发送按钮未启用，未点击发送');
+          skip('会话变化或按钮不可用，未点击发送');
+        }
       }
       await verifyHistory();
       await verify();
@@ -688,11 +714,12 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if ((await run('send'))?.status !== 'clicked') stop('未能核实发送动作，请检查原会话');
         record('followup.clicked');
       }
-      let confirmedDialog = false, historyReads = 0, lastStatus;
+      let confirmedDialog = false, historyReads = 0, lastStatus, onlyWaiting = true;
       for (let i = 0; i < (image ? 60 : 9); i++) {
         await sleep(500);
         await checkPage(tab);
         const receipt = await run(image ? 'image-receipt' : 'receipt');
+        if (receipt?.status !== 'waiting') onlyWaiting = false;
         // Sending moves a deep conversation to the top of the virtual list.
         // Reposition for the read-only receipt check. Never reopen or resend.
         if (receipt?.status === 'missing') await run('locate');
@@ -731,6 +758,20 @@ export function deliverFollowup({ env, identity, expected, parts, text, image, r
         if (image) await sleep(1000);
       }
       record(image ? 'image.receipt' : 'chat.receipt','warn',{receipt:lastStatus,count:historyReads,reason:'未收到一致的消息回执'});
+      if (onlyWaiting && lastStatus === 'waiting') {
+        // Read only. No second click, upload or change of recipient. If the
+        // browser and fresh server list disagree, keep the original hard stop.
+        await checkPage(tab);
+        const state = await run('receipt-baseline',image ? {type:image.type} : undefined);
+        if (state?.status === 'unchanged') {
+          await verifyHistory();
+          await verify();
+          await checkPage(tab);
+          if ((await run('receipt-baseline',image ? {type:image.type} : undefined))?.status === 'unchanged') {
+            throw new ItemReceiptError('原会话仍未显示新消息，结果待核实，禁止补发');
+          }
+        }
+      }
       stop('未收到一致的消息回执，请在 BOSS 核实，禁止补发');
     } finally {
       stopObserving?.();

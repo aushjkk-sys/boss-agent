@@ -40,7 +40,7 @@ export function createFollowupStore(env) {
       }
       for (const line of lines) {
         if (!line) continue;
-        const {rev,state,reason,issue,nextAt,updated,index,entry,processingMs = 0} = JSON.parse(line);
+        const {rev,state,reason,issue,nextAt,updated,index,entry,exceptions,processingMs = 0} = JSON.parse(line);
         if (rev !== task.rev + 1 || !['running','paused','done','stopped'].includes(state)) invalid();
         if (entry) {
           const original = task.entries[index];
@@ -52,6 +52,7 @@ export function createFollowupStore(env) {
           if (entry.latest) Object.assign(original.item,entry.latest);
         }
         Object.assign(task,{rev,state,reason,issue,nextAt,updated,processingMs});
+        if (exceptions) task.exceptions = exceptions;
       }
       if (stored.rev !== undefined && task.rev !== stored.rev) invalid();
       const owner = locked ? null : applyOwner(env);
@@ -97,7 +98,7 @@ export function createFollowupStore(env) {
   }
   function save(task, entry) {
     const {state,reason,nextAt,updated,processingMs} = task;
-    const event = {rev:task.rev+1,state,reason,issue:task.issue,nextAt,updated,processingMs};
+    const event = {rev:task.rev+1,state,reason,issue:task.issue,nextAt,updated,processingMs,exceptions:task.exceptions};
     if (entry) {
       const {key,mid,lastMsg,time,direction,sourcePage} = entry.item;
       event.index = task.entries.indexOf(entry);

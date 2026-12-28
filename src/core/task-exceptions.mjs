@@ -7,6 +7,9 @@ import { currentTrace, failure, record } from './diagnostics.mjs';
 // Only the component which checked the live page can declare an item safe
 // to abandon. A timeout message or an arbitrary error is never sufficient.
 export class ItemError extends Error {}
+// This distinct type is issued *after* a reservation, only after an
+// independent read of the original conversation and account.
+export class ItemReceiptError extends Error {}
 export class ExceptionSettingsError extends Error {}
 
 const defaults = {stopAfter:3,remindAfter:5};

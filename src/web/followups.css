@@ -32,7 +32,14 @@
 .fu-origin button[aria-pressed=true] { background:var(--mint); color:var(--teal-deep); font-weight:600 }
 .fu-origin button:hover:not(:disabled) { color:var(--teal-deep); background:#effbf7 }
 #followCheckInitiator { margin-left:auto; font-size:12px; color:var(--teal-deep); padding-inline:2px }
-#followOriginHint { font-size:12px; line-height:1.6; margin:-3px 0 12px; color:var(--muted) }
+#followOriginHint,#followRoundHint { font-size:12px; line-height:1.6; margin:-3px 0 12px; color:var(--muted) }
+.fu-rounds { gap:4px; padding-block:10px }
+.fu-rounds button { padding-inline:7px }
+.fu-rounds small { font-size:11px; font-variant-numeric:tabular-nums; margin-left:4px }
+.fu-rounds [data-round=review] { color:#a65224 }
+.fu-rounds [data-round=review][aria-pressed=true] { color:#a65224; background:#fff3e8 }
+.fu-round-tag { font-size:12px; font-weight:500; color:var(--teal-deep); margin-right:7px }
+.fu-name em.review,.fu-round-tag.review { color:#a65224; background:#fff3e8 }
 .fu-origin-tag { display:inline-block; font-size:11px; font-weight:500; color:#53718a; background:#edf2f7; border-radius:4px; padding:1px 5px; margin-right:6px; vertical-align:1px }
 .fu-origin-tag.hr { color:#365da8; background:#edf3ff }
 .fu-origin-tag.me { color:var(--teal-deep); background:var(--mint) }

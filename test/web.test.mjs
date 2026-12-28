@@ -76,7 +76,7 @@ test('本机诊断关联原始异常和响应编号，不记录轮询，不允�
 test('管理台仅监听回环地址，静态资源白名单，不暴露通用投递或发信接口', async t => {
   const { api, url, server, home } = await setup(t);
   assert.equal(server.address().address, '127.0.0.1');
-  for (const path of ['/','/app.js','/feedback.js','/delivery.js','/style.css','/mark.svg','/icons.js','/applications.js','/applications.css','/greetings.js','/greetings.css','/followups.js','/followups.css']) {
+  for (const path of ['/','/app.js','/feedback.js','/delivery.js','/style.css','/mark.svg','/icons.js','/applications.js','/applications.css','/greetings.js','/greetings.css','/followups.js','/followups.css','/core/followup-plan.mjs']) {
     const res = await fetch(url + path);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);

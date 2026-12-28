@@ -764,6 +764,16 @@
                 <button id="followCheckInitiator" title="只读核对最近会话的第一条有效消息">核对发起人</button>
               </div>
               <p id="followOriginHint" role="status" hidden></p>
+              <div class="fu-origin fu-rounds" id="followRounds" role="group" aria-label="本次跟进轮次">
+                <span>本次轮次</span>
+                <button data-round="all" aria-pressed="true">全部</button>
+                <button data-round="1" title="尚未跟进">第一轮</button>
+                <button data-round="2" title="已完成 1 轮">第二轮</button>
+                <button data-round="3" title="已完成 2 轮">第三轮</button>
+                <button data-round="4+" title="已完成至少 3 轮">第四轮及以上</button>
+                <button data-round="review" title="部分发送、回执待核实或旧记录不完整，只能查看">待核实</button>
+              </div>
+              <p id="followRoundHint" role="status"></p>
               <div class="fu-options">
                 <label title="按本机 HR 跟进记录排除，换文案或只发图片也有效"><input type="checkbox" id="followExcludeFollowed">排除已跟进<span id="followExcludedCount"></span></label>
                 <label title="按公司显示名去重。本轮同一家公司只联系一位 HR，手动勾选可替换"><input type="checkbox" id="followOnePerCompany">本轮每家公司限 1 位</label>

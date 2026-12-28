@@ -2,6 +2,7 @@ import { icon } from './icons.js';
 import { followupNotice } from './mode-notices.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
+import { matchesRound, roundGroup } from '../core/followup-plan.mjs';
 
 const $ = id => document.getElementById(id);
 const formatTime = t => new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
@@ -19,6 +20,19 @@ function originTag(who) {
   return '<span class="fu-origin-tag ' + kind + '">' + origins[kind] + '</span>';
 }
 const outcomes = { waiting:'待发送', sending:'正在核对', sent:'发送成功', skipped:'已跳过', pending:'待核实', failed:'失败' };
+const roundNames = { all:'全部', '1':'第一轮', '2':'第二轮', '3':'第三轮', '4+':'第四轮及以上', review:'待核实' };
+const roundHints = {
+  all:'轮次指下一次跟进。首次招呼不计入，多条文字和图片全部确认后合计一轮。',
+  '1':'第一轮仅显示本机没有跟进记录的 HR。首次打招呼不计入跟进。',
+  '2':'第二轮仅显示已完整跟进 1 次的 HR。请使用与上次不同的文案。',
+  '3':'第三轮仅显示已完整跟进 2 次的 HR。请使用与以往不同的文案。',
+  '4+':'显示已完整跟进至少 3 次的 HR，每位的实际轮次见名单。',
+  review:'上轮部分发送、回执待核实或旧记录不完整的会话仅供核对，不能批量发送。',
+};
+export function roundLabel(item) {
+  return {pending:'回执待核实',partial:'部分发送',unknown:'轮次未知'}[item.roundState] ||
+    (item.nextRound ? roundNames[item.nextRound] || '第 ' + item.nextRound + ' 轮' : '轮次未知');
+}
 
 // Input is already ordered and filtered for eligibility. Keys are issued by
 // the server so list selection and the final preview use the same company rule.
@@ -104,15 +118,28 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   function filtered() {
     const q = $('followSearch').value.trim().toLowerCase();
-    return list.filter(e => {
+    const rows = list.filter(e => {
       const { group, hint } = eligibility(e);
       const show = {
         all:true, due:!hint, waiting:e.direction === 'outgoing' && !e.reason, never:neverReplied(e),
         incoming:e.direction === 'incoming', manual:group === 'manual',
       }[filter];
-      return show && matchesOrigin(e) && !(settings.excludeFollowed && e.followed) &&
+      return show && matchesOrigin(e) &&
         [e.bossName, e.company, e.title, e.bossTitle].join(' ').toLowerCase().includes(q);
     });
+    const counts = {all:rows.length};
+    for (const e of rows) {
+      const group = roundGroup(e);
+      counts[group] = (counts[group] || 0) + 1;
+    }
+    const current = settings.round || 'all';
+    for (const button of $('followRounds').querySelectorAll('button')) {
+      const key = button.dataset.round;
+      button.setAttribute('aria-pressed',String(key === current));
+      button.innerHTML = roundNames[key] + (syncedAt ? '<small>' + (counts[key] || 0) + '</small>' : '');
+    }
+    $('followRoundHint').textContent = roundHints[current];
+    return rows.filter(e=>matchesRound(e,current) && !(settings.excludeFollowed && e.followed));
   }
   function buttons() {
     $('followSync').disabled = busy || !!job || !!blocked;
@@ -133,7 +160,9 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followCheckInitiator').hidden = initiatorChecked || checkingInitiator || settings?.initiator !== 'any';
     $('followFields').disabled = busy;
     $('followSearch').disabled = busy || !config;
-    $('followExcludeFollowed').disabled = $('followOnePerCompany').disabled = busy || !config;
+    for (const button of $('followRounds').querySelectorAll('button')) button.disabled = busy || !config;
+    $('followOnePerCompany').disabled = busy || !config;
+    $('followExcludeFollowed').disabled = busy || !config || (!!settings?.round && settings.round !== '1');
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
     $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || !canAI();
     $('followClear').disabled = busy || !chosen.size;
@@ -178,7 +207,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         '<input type="checkbox" data-contact="' + esc(e.key) + '" aria-label="选择' + esc(name + ' ' + title) + '" ' +
         (chosen.has(e.key) ? 'checked ' : '') + (hint || busy ? 'disabled' : '') + '>' +
         '<span class="fu-initial" aria-hidden="true">' + esc([...name][0]) + '</span><span class="fu-contact">' +
-        '<span class="fu-name"><strong>' + esc(name) + (e.followed ? '<em>已跟进</em>' : '') +
+        '<span class="fu-name"><strong>' + esc(name) + '<em class="' + (e.nextRound ? '' : 'review') + '" title="' +
+        (e.nextRound ? '已完成 ' + e.completedRounds + ' 轮跟进' : esc(e.reason)) + '">' + esc(roundLabel(e)) + '</em>' +
         '</strong><span>' + esc(title) + '</span></span>' +
         '<span class="fu-last" title="' + esc(preview) + '">' + pageTag + originTag(e.initiator) + esc(preview || '暂无消息') + '</span>' +
         (group === 'manual' ? '<small>' + esc(hint) + '</small>' : '') + '</span>' +
@@ -307,13 +337,15 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
       const body = '<div class="fu-review"><strong>' + originLabel(data.initiator) + ' · ' + (filter === 'never' ? '从未回复 · ' : '') +
+        (data.round === 'all' ? '全部轮次' : roundNames[data.round]) + ' · ' +
         (data.excludeFollowed ? '排除已跟进 · ' : '') +
         (data.onePerCompany ? '每家公司 1 位 · ' : '') +
         (imageOnly ? '仅图片' : modes[settings.mode]) + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认一次后，后台会向以下真实会话发送消息。关闭管理台仍会继续。' : '本次没有可发送的消息。') + '</p></div>' +
         imageReview(eligible ? image : null,'每位可发送的招聘者将收到一张图片，请核对隐私信息。') +
-        data.entries.map(e => '<section class="fu-review-row">' + (e.sourcePage ? '<span class="fu-page">第 ' + e.sourcePage + ' 页</span>' : '') + originTag(e.initiator) + '<strong>' + esc(e.bossName) + '</strong> · ' +
+        data.entries.map(e => '<section class="fu-review-row"><span class="fu-round-tag">' + esc(roundLabel(e)) + '</span>' +
+          (e.sourcePage ? '<span class="fu-page">第 ' + e.sourcePage + ' 页</span>' : '') + originTag(e.initiator) + '<strong>' + esc(e.bossName) + '</strong> · ' +
           esc([e.company,e.title].filter(Boolean).join(' · ')) + '<p>' + (e.direction === 'incoming' ? 'HR：' : '我：') + esc(e.lastMsg) + '</p>' +
           (e.reason ? '<div class="fu-skip">跳过 · ' + esc(e.reason) + '</div>' :
             e.messages.map(msg => '<div class="fu-bubble">' + esc(msg) + '</div>').join('') +
@@ -380,9 +412,11 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followRunReason').textContent = job.external ? '任务由本机端口 ' + job.ownerPort + ' 的服务执行，请在该管理台操作。' : job.reason || '';
     countdown(job.delayMs);
     $('followResults').innerHTML = job.entries.map(e => '<div class="fu-result"><strong>' + esc(e.bossName) +
-      '</strong><span>' + (e.sourcePage ? '第 ' + e.sourcePage + ' 页 · ' : '') + esc(e.company) + (e.hasImage ? ' · 含图片' : '') +
+      '</strong><span>' + (e.round ? esc(roundLabel({nextRound:e.round})) + ' · ' : '') +
+      (e.sourcePage ? '第 ' + e.sourcePage + ' 页 · ' : '') + esc(e.company) + (e.hasImage ? ' · 含图片' : '') +
       '</span><span class="fu-outcome ' + e.status + '">' +
-      (job.state === 'stopped' && e.status === 'waiting' ? '未执行' : outcomes[e.status]) +
+      (e.confirmed && e.confirmed < e.total && (e.status === 'skipped' || e.status === 'failed' || job.state === 'stopped' && e.status === 'waiting')
+        ? '部分发送' : job.state === 'stopped' && e.status === 'waiting' ? '未执行' : outcomes[e.status]) +
       (e.total ? ' · 已确认 ' + e.confirmed + '/' + e.total + ' 条' : '') + '</span>' +
       (e.reason ? '<small>' + esc(e.reason) + '</small>' : '') + '</div>').join('');
   }
@@ -503,6 +537,17 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     } finally { busy = false; renderList(); }
   });
   listen($('followSearch'), 'input', renderList);
+  click('followRounds',e => {
+    const round = e.target.closest('[data-round]')?.dataset.round;
+    if (!round || busy || !settings || job || round === (settings.round || 'all')) return;
+    if (round === 'all') delete settings.round;
+    else settings.round = round;
+    if (settings.excludeFollowed && !['1','all'].includes(round)) {
+      settings.excludeFollowed = false;
+      toast('已取消「排除已跟进」，以便查看' + roundNames[round]);
+    }
+    renderForm();
+  });
   listen($('followExcludeFollowed'),'change', e => {
     settings.excludeFollowed = e.target.checked;
     renderList();

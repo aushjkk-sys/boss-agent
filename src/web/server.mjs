@@ -46,6 +46,7 @@ const assets = new Map([
   ['/greetings.js', ['greetings.js', 'text/javascript']],
   ['/greetings.css', ['greetings.css', 'text/css']],
   ['/followups.js', ['followups.js', 'text/javascript']],
+  ['/core/followup-plan.mjs', ['../core/followup-plan.mjs', 'text/javascript']],
   ['/followups.css', ['followups.css', 'text/css']],
   ['/icons.js', ['icons.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],

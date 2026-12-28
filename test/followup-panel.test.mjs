@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickContacts } from '../src/web/followups.js';
+import { pickContacts, roundLabel } from '../src/web/followups.js';
+import { matchesRound, roundGroup } from '../src/core/followup-plan.mjs';
+
+test('跟进标签表示本次轮次，四轮以上显示确切数字，不确定的记录全部归入核实区',()=>{
+  const items = [1,2,3,4,12].map(nextRound=>({nextRound,roundState:'ready'}))
+    .concat(['partial','pending','unknown'].map(roundState=>({roundState,nextRound:null})));
+  assert.deepEqual(items.map(roundGroup),['1','2','3','4+','4+','review','review','review']);
+  assert.deepEqual(items.map(roundLabel),['第一轮','第二轮','第三轮','第 4 轮','第 12 轮','部分发送','回执待核实','轮次未知']);
+  assert.ok(items.every(e=>matchesRound(e)));
+  assert.deepEqual(items.filter(e=>matchesRound(e,'2')),items.slice(1,2));
+  assert.deepEqual(items.filter(e=>matchesRound(e,'4+')),items.slice(3,5));
+});
 
 const rows = ['甲','甲','乙','丙','乙',''].map((companyKey,key) => ({key,companyKey}));
 const keys = rows => rows.map(e => e.key);

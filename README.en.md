@@ -8,7 +8,11 @@
 
 ## Run this fork
 
-We recommend Node.js 24 and Chrome or Edge. Node.js 20 can still use an existing JSON profile. Run the following commands to start the local dashboard. If you already cloned the source, run the last command from the repository root.
+We recommend Node.js 24 and Chrome or Edge. Node.js 20 can still use an existing JSON profile.
+
+**Windows**　Double-click `一键启动.bat` in the cloned or extracted project folder. The default browser opens when the dashboard is ready. Keep the terminal open while using the dashboard. Double-click again to reopen the same running dashboard. For desktop access, create a shortcut and leave the script in the project folder.
+
+**Command line**　If you already cloned the source, run the last command from the repository root. Use `node src/cli.mjs web --open` to open the browser automatically.
 
 ```sh
 git clone https://gitee.com/cccrobin/boss-agent.git

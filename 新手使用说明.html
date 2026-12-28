@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Boss Agent 新手使用说明 · v1.3.1</title><link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+CiAgPHBhdGggZmlsbD0iIzMzZGRjMyIgZD0iTTMuNSAxNC4zIDM1LjEgMy42YzEuNi0uNiAyLjUuNSAyLjEgMi4xTDI3LjcgMzZjLS40IDEuNS0yLjIgMS44LTMuMS42bC02LjktMTAuNSAxMi41LTE2LTE2LjEgMTIuNC0xMC45LTUuMWMtMS42LS43LTEuNC0yLjYuMy0zLjFaIi8+CiAgPHBhdGggZmlsbD0iIzBlYWE5ZCIgZD0ibTE0LjEgMjIuNSAxNi4xLTEyLjQtMTIuNSAxNi0yLjIgNy4yYy0uMyAxLTEuNy45LTEuNy0uMloiLz4KICA8cGF0aCBmaWxsPSIjYjdmZmYwIiBkPSJtMy41IDE0LjMgMzEuNi0xMC43TDE0LjEgMjIuNWwtMTAuOS01LjFjLTEuNi0uNy0xLjQtMi42LjMtMy4xWiIvPgo8L3N2Zz4K"><style>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Boss Agent 新手使用说明</title><link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+CiAgPHBhdGggZmlsbD0iIzMzZGRjMyIgZD0iTTMuNSAxNC4zIDM1LjEgMy42YzEuNi0uNiAyLjUuNSAyLjEgMi4xTDI3LjcgMzZjLS40IDEuNS0yLjIgMS44LTMuMS42bC02LjktMTAuNSAxMi41LTE2LTE2LjEgMTIuNC0xMC45LTUuMWMtMS42LS43LTEuNC0yLjYuMy0zLjFaIi8+CiAgPHBhdGggZmlsbD0iIzBlYWE5ZCIgZD0ibTE0LjEgMjIuNSAxNi4xLTEyLjQtMTIuNSAxNi0yLjIgNy4yYy0uMyAxLTEuNy45LTEuNy0uMloiLz4KICA8cGF0aCBmaWxsPSIjYjdmZmYwIiBkPSJtMy41IDE0LjMgMzEuNi0xMC43TDE0LjEgMjIuNWwtMTAuOS01LjFjLTEuNi0uNy0xLjQtMi42LjMtMy4xWiIvPgo8L3N2Zz4K"><style>
 :root{color-scheme:light;--ink:#192f40;--line:#dbe6e9;--a:#007969;--pale:#e8f6f2;--soft:#53697a;--nav:#102837;--width:246px;font:16px/1.85 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);background:#fff}
 *{box-sizing:border-box}html{scroll-padding-top:30px}body{margin:0}a{color:var(--a);text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:#00504a}button{font:inherit;cursor:pointer}a:focus-visible,button:focus-visible{outline:3px solid #da9337;outline-offset:4px}
 aside{position:fixed;inset:0 auto 0 0;width:var(--width);background:var(--nav);padding:32px 18px 20px;display:flex;flex-direction:column;overflow:auto;color:#e9f3f6;z-index:5}
@@ -23,7 +23,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 @media(max-width:760px){:root{--width:0px}html{scroll-padding-top:67px}#bar{top:48px}main{padding-inline:20px}.mobile{position:sticky;top:0;display:flex;align-items:center;gap:9px;color:white;height:49px;background:#112c3d;padding:0 18px;z-index:8}.mobile img{height:25px;width:25px}.mobile b{font:700 17px Arial}.mobile button{margin-left:auto;color:#adf2e7;font-size:14px;border:0;background:none}aside{display:none;padding:12px 15px;top:49px;width:min(285px,93vw);box-shadow:10px 0 40px #13283528}aside.open{display:flex}aside .brand,aside .edition{display:none}aside .navgroup{margin-top:10px}header{padding:25px 0 0}h1{font-size:28px}h2{font-size:22px;gap:10px}h3{font-size:18px}section{margin-top:32px;padding-top:27px}table{font-size:14px}th,td{padding:9px 8px}header table,header tbody,header tr,header td{display:block;width:100%!important}header table thead{display:none}header tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:12px;gap:3px 9px;border-top:1px solid var(--line)}header tr:first-child{border-top:0}header td{padding:0;border:0}header td:last-child{grid-column:1/-1;font-size:13px;color:var(--soft)}header td:nth-child(2){text-align:right}pre{font-size:14px;padding:13px}.snippet>div{padding:8px 12px}.next{font-size:13px;gap:5px}.next a:last-child{padding:7px 8px}blockquote{padding:12px;margin-top:15px}figure{margin:15px auto}figcaption{font-size:12px}}
 @media print{aside,.mobile,#bar,.copy,.next,dialog,figcaption span{display:none!important}main{margin:0;padding:0}.sheet{max-width:none}:root{font-size:10.5pt}header{padding:0}h1{font-size:24pt}h2{font-size:18pt}h3{font-size:13pt}h2,h3{break-after:avoid}section{break-before:page;margin:0;border:none;padding:0}.snippet,blockquote,figure,tr,li{break-inside:avoid}.snippet,.snippet>div,pre code{color:#163545;background:#f3f7f7}.snippet{border:1px solid #b4cbce}pre,table,th,td{font-size:10pt}figure img{width:auto;max-height:140mm;margin:auto;max-width:100%}*{print-color-adjust:exact}@page{margin:16mm}}
 </style></head><body><div class="mobile"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+CiAgPHBhdGggZmlsbD0iIzMzZGRjMyIgZD0iTTMuNSAxNC4zIDM1LjEgMy42YzEuNi0uNiAyLjUuNSAyLjEgMi4xTDI3LjcgMzZjLS40IDEuNS0yLjIgMS44LTMuMS42bC02LjktMTAuNSAxMi41LTE2LTE2LjEgMTIuNC0xMC45LTUuMWMtMS42LS43LTEuNC0yLjYuMy0zLjFaIi8+CiAgPHBhdGggZmlsbD0iIzBlYWE5ZCIgZD0ibTE0LjEgMjIuNSAxNi4xLTEyLjQtMTIuNSAxNi0yLjIgNy4yYy0uMyAxLTEuNy45LTEuNy0uMloiLz4KICA8cGF0aCBmaWxsPSIjYjdmZmYwIiBkPSJtMy41IDE0LjMgMzEuNi0xMC43TDE0LjEgMjIuNWwtMTAuOS01LjFjLTEuNi0uNy0xLjQtMi42LjMtMy4xWiIvPgo8L3N2Zz4K"><b>Boss Agent</b><button id="menu" aria-controls="toc" aria-expanded="false">章节目录　☰</button></div><div id="bar"></div><aside id="toc"><a class="brand" href="#top"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+CiAgPHBhdGggZmlsbD0iIzMzZGRjMyIgZD0iTTMuNSAxNC4zIDM1LjEgMy42YzEuNi0uNiAyLjUuNSAyLjEgMi4xTDI3LjcgMzZjLS40IDEuNS0yLjIgMS44LTMuMS42bC02LjktMTAuNSAxMi41LTE2LTE2LjEgMTIuNC0xMC45LTUuMWMtMS42LS43LTEuNC0yLjYuMy0zLjFaIi8+CiAgPHBhdGggZmlsbD0iIzBlYWE5ZCIgZD0ibTE0LjEgMjIuNSAxNi4xLTEyLjQtMTIuNSAxNi0yLjIgNy4yYy0uMyAxLTEuNy45LTEuNy0uMloiLz4KICA8cGF0aCBmaWxsPSIjYjdmZmYwIiBkPSJtMy41IDE0LjMgMzEuNi0xMC43TDE0LjEgMjIuNWwtMTAuOS01LjFjLTEuNi0uNy0xLjQtMi42LjMtMy4xWiIvPgo8L3N2Zz4K">Boss Agent</a><div class="edition">使用说明　/　v1.3.1</div><nav><a href="#top"><b>⌂</b>怎么选用法</a><div class="navgroup">第一次使用</div><a href="#start"><b>01</b>安装和启动</a><a href="#basic"><b>02</b>不用 AI 找岗位</a><a href="#tasks"><b>03</b>任务中心</a><div class="navgroup">按需接入 AI</div><a href="#deepseek"><b>04</b>配置模型 API</a><a href="#agent"><b>05</b>接入 Codex</a><div class="navgroup">日常操作</div><a href="#more"><b>06</b>简历与 HR 跟进</a><a href="#help"><b>07</b>重开与排错</a></nav><div class="aside-bottom"><a href="http://127.0.0.1:3721/" target="_blank" rel="noreferrer">打开本地管理台 ↗</a><small>先按第 01 章启动服务</small></div></aside><main><div class="sheet"><header id="top"><div class="flag">图文教程　/　Windows 版</div><h1>Boss Agent 新手使用说明</h1>
-<p>适用 <a href="https://gitee.com/cccrobin/boss-agent" target="_blank" rel="noopener noreferrer">cccrobin/boss-agent</a> 二开版 v1.3.1 · 以 Windows 10 / 11 为例</p>
+<p>适用 <a href="https://gitee.com/cccrobin/boss-agent" target="_blank" rel="noopener noreferrer">cccrobin/boss-agent</a> 二开版 · 以 Windows 10 / 11 为例</p>
 <p><strong>第一次用，先完成一次“找岗位 → 看名单 → 点取消”。</strong> 只需要电脑和手机上的 BOSS 直聘。先不用买 AI 服务，也不用学编程。下面三种用法共用同一份软件，后两种按需选择，可以从基础版直接跳到 Agent。</p>
 <table>
 <thead>
@@ -92,7 +92,14 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <li>打开解压后的文件夹。如果里面只有一个文件夹，就再打开一层。<strong>同时看到 <code>src</code>、<code>skills</code> 和 <code>package.json</code> 的这一层就是项目文件夹。</strong> Windows 隐藏扩展名时，最后一个文件可能只显示为 <code>package</code>。</li>
 </ol>
 <p>用这份源码就能打开二开管理台。基础版不用装 Git，不用运行 <code>npm install</code>，也无需安装浏览器插件。</p>
-<h3>3. 在正确的地方输入命令</h3>
+<h3>3. 双击启动管理台</h3>
+<p>在项目文件夹里双击 <strong><code>一键启动.bat</code></strong>。如果 Windows 隐藏了扩展名，文件名会显示为「一键启动」。等浏览器自动打开，把启动窗口最小化，直接跳到第 4 步。启动脚本只打开管理台，不会自动投递或发消息。</p>
+<ul>
+<li>关了网页，再双击脚本就能重新打开。原启动窗口还在时，第二个窗口会自动退出。</li>
+<li>想在桌面启动，右键脚本，选「发送到 → 桌面快捷方式」。Windows 11 可先点「显示更多选项」。请把原脚本留在项目文件夹里。</li>
+<li>提示缺少 Node.js 时，按第 1 步安装，推荐 Node.js 24。若窗口已显示「本地管理台已启动」但浏览器没打开，点<a href="http://127.0.0.1:3721/" target="_blank" rel="noopener noreferrer">本地管理台</a>。</li>
+</ul>
+<p><strong>备用方式</strong>　旧版还没有启动脚本，或需要运行下文的其他命令时，可以这样打开 PowerShell。</p>
 <ol>
 <li>留在刚才的项目文件夹。按 <code>Alt + D</code> 选中窗口顶部显示文件夹路径的<strong>地址栏</strong>，输入 <code>powershell</code>，按回车。别用右边的「搜索」框。</li>
 <li>新打开的蓝色或黑色窗口就是 PowerShell。下文每个命令框都可以单独复制。点一下窗口，按 <code>Ctrl + V</code> 粘贴，再按回车。粘贴没反应就试试鼠标右键。只复制框里的文字，不要抄窗口开头的 <code>PS C:\…&gt;</code>。</li>
@@ -436,9 +443,9 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <section id="help"><h2><span>07</span>下次启动和常见问题</h2>
 <h3>下次打开，只需这几步</h3>
 <ol>
-<li>找到解压好的项目文件夹，按 <code>Alt + D</code>，输入 <code>powershell</code>，回车。已在网页保存的模型配置会自动生效。</li>
-<li>运行 <code>node src/cli.mjs web</code>，打开 <a href="http://127.0.0.1:3721/" target="_blank" rel="noopener noreferrer">本地管理台</a>，确认右上角登录状态。平时只用 Codex 时，从项目目录运行 <code>codex.cmd</code>，不必重装 Skill 或重复添加 MCP。</li>
-<li>用完后，先在管理台暂停或停止任务，等正在处理的一条完成，再到启动管理台的 PowerShell 窗口按 <code>Ctrl + C</code>。需要恢复时先核对任务记录，不要直接新建同一任务。</li>
+<li>双击项目文件夹里的 <code>一键启动.bat</code> 或它的桌面快捷方式。已在网页保存的模型配置会自动生效。</li>
+<li>浏览器打开后，确认右上角登录状态。平时只用 Codex 时，从项目目录运行 <code>codex.cmd</code>，不必重装 Skill 或重复添加 MCP。</li>
+<li>用完后，先在管理台暂停或停止任务，等正在处理的一条完成，再到启动窗口按 <code>Ctrl + C</code>。如果询问是否终止批处理，输入 <code>Y</code> 并回车。需要恢复时先核对任务记录，不要直接新建同一任务。</li>
 </ol>
 <h3>让电脑帮你更新</h3>
 <ol>
@@ -477,8 +484,8 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <td>看启动窗口有没有「本地管理台已启动」。按它输出的完整地址在同一台电脑打开，保留 <code>http://</code>，不要改成 <code>https://</code></td>
 </tr>
 <tr>
-<td><code>EADDRINUSE</code> 或端口被占用</td>
-<td>先试打开已运行的管理台，避免同时开两套任务。若端口被别的软件占用，运行 <code>node src/cli.mjs web --port 3722</code>，打开 <a href="http://127.0.0.1:3722/" target="_blank" rel="noopener noreferrer">3722 端口的管理台</a></td>
+<td>端口不可用或显示 <code>EADDRINUSE</code></td>
+<td>先检查已有启动窗口。脚本只会复用同一项目、同一数据目录的管理台。确认 3721 被其他软件占用时，在项目文件夹打开 PowerShell，运行 <code>node src/cli.mjs web --open --port 3722</code></td>
 </tr>
 <tr>
 <td>平时浏览器已登录，管理台仍说没登录</td>

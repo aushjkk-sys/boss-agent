@@ -13,10 +13,24 @@ function setup(t) {
   return {BOSS_JOB_HOME};
 }
 
+test('跨任务默认在第 50 次未查看时提醒，已保存的 5 次和关闭选项保留',t=>{
+  const env = setup(t);
+  for (let i=1;i<=50;i++) {
+    noteException(env,{},'单次失败');
+    assert.equal(exceptionStatus(env).due,i===50);
+  }
+  reviewExceptions(env,{total:45});
+  assert.equal(exceptionStatus(env).due,false);
+  for (const remindAfter of [5,0]) {
+    saveExceptionSettings(env,{stopAfter:3,remindAfter});
+    assert.deepEqual(exceptionStatus({...env}),{stopAfter:3,remindAfter,total:50,unread:5,due:remindAfter===5});
+  }
+});
+
 test('同一次业务失败的多行日志只计一次，任务停机次数与跨任务提醒相互独立',async t=>{
   const env = setup(t);
   const initial = exceptionStatus(env);
-  assert.deepEqual(initial,{stopAfter:3,remindAfter:5,total:0,unread:0,due:false});
+  assert.deepEqual(initial,{stopAfter:3,remindAfter:50,total:0,unread:0,due:false});
   const run = {exceptions:newExceptions(initial)};
   await diagnosticScope(env,'worker','followups/next',async()=>{
     failure('followup.send',new Error('底层失败'));

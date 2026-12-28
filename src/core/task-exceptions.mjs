@@ -12,7 +12,7 @@ export class ItemError extends Error {}
 export class ItemReceiptError extends Error {}
 export class ExceptionSettingsError extends Error {}
 
-const defaults = {stopAfter:3,remindAfter:5};
+const defaults = {stopAfter:3,remindAfter:50};
 const settingsFile = 'task-exceptions.json';
 const countFile = 'task-exception-count.json';
 const valid = n => Number.isSafeInteger(n) && n >= 0;

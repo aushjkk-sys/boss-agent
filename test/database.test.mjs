@@ -10,6 +10,7 @@ import { contactState, loadTracker, markJobStatus, recordSeen, recruiterKey, res
   trackedJob, trackedHistory } from '../src/core/tracker.mjs';
 import { imageAttempted } from '../src/core/resume-image.mjs';
 import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
+import { createTaskStore } from '../src/web/task-store.mjs';
 
 const native = process.getBuiltinModule?.('node:sqlite');
 const sqlite = native ? test : test.skip;
@@ -171,4 +172,25 @@ sqlite('首次沟通创建待核实记录失败时，岗位和招聘者预留一
   assert.throws(()=>reserveContact(job,env),StorageError);
   assert.equal(contactState(job,env).attempted,false);
   assert.equal(trackedJob(env,job.id).status,'seen');
+});
+
+sqlite('迁移海投任务后保留冻结名单和统计，服务中断只读恢复，单条损坏不影响其他任务',t=>{
+  const env = fixture(t), dir = join(env.BOSS_JOB_HOME,'tasks');
+  mkdirSync(dir);
+  const task = {schema:1,id:randomUUID(),config:{prefs:{}},state:'running',queue:[{id:'next'}],ids:['done'],
+    signatures:['sig'],log:[{status:'sent'}],counts:{sent:1},updated:2};
+  const pending = {...task,id:randomUUID(),pending:true,updated:1};
+  for (const row of [task,pending]) writeFileSync(join(dir,row.id+'.json'),JSON.stringify(row));
+  writeFileSync(join(dir,randomUUID()+'.json'),'{');
+  writeFileSync(join(dir,randomUUID()+'.json.tmp'),'{');
+  const store = createTaskStore(env,()=>10);
+  const {items,damaged} = store.list();
+  assert.equal(damaged,1);
+  assert.deepEqual(items.map(row=>row.state),['paused','stopped']);
+  assert.deepEqual(items[0].queue,task.queue);
+  assert.deepEqual(items[0].counts,task.counts);
+  assert.match(items[1].reason,/勿补发/);
+  store.write({...items[0],state:'done'});
+  assert.equal(createTaskStore(env,Date.now).read(task.id).state,'done');
+  assert.equal(readFileSync(join(dir,task.id+'.json'),'utf8'),JSON.stringify(task));
 });

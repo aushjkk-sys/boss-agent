@@ -94,5 +94,12 @@ function attempts(db, home) {
   return {contacts,images};
 }
 
+function tasks(db, home) {
+  db.exec('CREATE TABLE application_tasks (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
+  const insert = db.prepare('INSERT INTO application_tasks VALUES (?,?)');
+  const count = importDirectory(join(home,'tasks'),new RegExp('^('+uuid+')[.]json$'),(id,raw)=>insert.run(id,raw));
+  return {tasks:count};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs, workbench, attempts];
+export const migrations = [jobs, workbench, attempts, tasks];

@@ -1,5 +1,5 @@
 /**
- * Persistent job tracker (`~/.dsh-boss-job/tracker.json`).
+ * Persistent, per-profile job tracker.
  * Powers daily incremental deduplication (`--only-new` / `onlyNew`) and
  * tracks application progress (`seen` / `applied` / `ignored` / `interview` / `pending`).
  */
@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { trackerFile, dataDir } from './paths.mjs';
+import { databaseFile, withDatabase } from './database.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 export const recruiterKey = job => job.bossId ? digest('recruiter:' + job.bossId) : '';
@@ -15,7 +16,7 @@ export const recruiterKey = job => job.bossId ? digest('recruiter:' + job.bossId
 // the same job, so a details-only run can still check the live inbox.
 export function contactRecruiterKey(job, env) {
   const current = recruiterKey(job);
-  const saved = loadTracker(env, { warn: message => { throw new Error(message); } }).jobs[job.id]?.recruiterKey;
+  const saved = trackedJob(env, job.id)?.recruiterKey;
   if (saved && (!/^[0-9a-f]{64}$/.test(saved) || (current && current !== saved))) {
     throw new Error('岗位招聘者与搜索记录不一致，请重新核实');
   }
@@ -84,7 +85,7 @@ function isoNow(now) {
   return typeof now === 'string' ? now : new Date(now ?? Date.now()).toISOString();
 }
 
-export function loadTracker(env = process.env, { warn = () => {} } = {}) {
+function readLegacy(env, { warn = () => {} } = {}) {
   const file = trackerFile(env);
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
@@ -100,7 +101,7 @@ export function loadTracker(env = process.env, { warn = () => {} } = {}) {
   }
 }
 
-export function saveTracker(tracker, env = process.env) {
+function writeLegacy(tracker, env) {
   const file = trackerFile(env);
   mkdirSync(dirname(file), { recursive: true });
   const payload = { version: 1, jobs: tracker?.jobs || {} };
@@ -108,58 +109,115 @@ export function saveTracker(tracker, env = process.env) {
   return file;
 }
 
+const strict = message => { throw new Error(message); };
+const upsertJob = 'INSERT INTO jobs(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body';
+
+export function loadTracker(env = process.env, options) {
+  return withDatabase(env, db => db ? {
+    version:1,
+    jobs:Object.fromEntries(db.prepare('SELECT id,body FROM jobs').all().map(row => [row.id, JSON.parse(row.body)])),
+  } : readLegacy(env, options));
+}
+
+export function trackedJob(env, id) {
+  if (!id) return undefined;
+  return withDatabase(env, db => {
+    if (!db) return readLegacy(env, {warn:strict}).jobs[id];
+    const row = db.prepare('SELECT body FROM jobs WHERE id=?').get(String(id));
+    return row && JSON.parse(row.body);
+  });
+}
+
+export function trackedHistory(env, options) {
+  return withDatabase(env, db => {
+    if (db) return db.prepare("SELECT body FROM jobs WHERE status <> 'seen' ORDER BY updated DESC").all().map(row => JSON.parse(row.body));
+    const tracker = readLegacy(env,options);
+    return listTrackedJobs(tracker,{limit:Object.keys(tracker.jobs).length}).filter(j => j.status !== 'seen');
+  });
+}
+
+// Explicit full replacement for callers of the original API. Normal updates
+// below only read and upsert the jobs touched by this operation.
+export function saveTracker(tracker, env = process.env) {
+  return withDatabase(env, db => {
+    if (!db) return writeLegacy(tracker,env);
+    db.exec('DELETE FROM jobs');
+    const put = db.prepare(upsertJob);
+    for (const [id,job] of Object.entries(tracker?.jobs || {})) put.run(id,JSON.stringify(job));
+    return databaseFile(env);
+  }, {write:true});
+}
+
+function editJobs(env, warn, edit) {
+  return withDatabase(env, db => {
+    if (!db) {
+      const tracker = readLegacy(env, {warn:message => { warn(message); strict(message); }});
+      const result = edit(id => Object.hasOwn(tracker.jobs,id) ? tracker.jobs[id] : undefined,
+        (id,job) => Object.defineProperty(tracker.jobs,id,{value:job,enumerable:true,writable:true,configurable:true}));
+      return {file:writeLegacy(tracker,env), ...result};
+    }
+    const get = db.prepare('SELECT body FROM jobs WHERE id=?');
+    const put = db.prepare(upsertJob);
+    const result = edit(id => {
+      const row = get.get(id);
+      return row && JSON.parse(row.body);
+    }, (id,job) => put.run(id,JSON.stringify(job)));
+    return {file:databaseFile(env), ...result};
+  }, {write:true});
+}
+
 /**
- * Record fetched jobs into tracker.json while annotating each job with
+ * Record fetched jobs into the tracker while annotating each job with
  * `isNew` and `trackStatus`. Existing user statuses (`applied`/`ignored`/`interview`)
  * are always preserved.
  */
 export function recordSeen(jobs = [], env = process.env, { now = Date.now(), warn = () => {} } = {}) {
-  const tracker = loadTracker(env, { warn });
-  const ts = isoNow(now);
-  const annotated = [];
-  const fresh = [];
-  let seenCount = 0;
+  return editJobs(env,warn,(get,put) => {
+    const ts = isoNow(now);
+    const annotated = [];
+    const fresh = [];
+    let seenCount = 0;
 
-  for (const job of jobs || []) {
-    const id = job && job.id ? String(job.id).trim() : '';
-    if (!id) {
-      annotated.push(job);
-      fresh.push(job);
-      continue;
+    for (const job of jobs || []) {
+      const id = job && job.id ? String(job.id).trim() : '';
+      if (!id) {
+        annotated.push(job);
+        fresh.push(job);
+        continue;
+      }
+      const prev = get(id);
+      const isNew = !prev;
+      const status = prev?.status || 'seen';
+      const next = {
+        id,
+        status,
+        title: job.title || prev?.title || '',
+        company: job.company || prev?.company || '',
+        salary: job.salary || job.salaryRaw || prev?.salary || '',
+        city: job.city || job.searchCity || prev?.city || '',
+        url: job.url || prev?.url || detailUrl(id),
+        note: prev?.note || '',
+        recruiterKey: prev?.recruiterKey || recruiterKey(job) || undefined,
+        ...(prev?.greetingProgress ? { greetingProgress: prev.greetingProgress } : {}),
+        firstSeenAt: prev?.firstSeenAt || ts,
+        lastSeenAt: ts,
+        updatedAt: prev?.updatedAt || ts,
+      };
+      put(id,next);
+      const enriched = { ...job, isNew, trackStatus: status };
+      annotated.push(enriched);
+      if (isNew) fresh.push(enriched);
+      else seenCount++;
     }
-    const prev = tracker.jobs[id];
-    const isNew = !prev;
-    const status = prev?.status || 'seen';
-    tracker.jobs[id] = {
-      id,
-      status,
-      title: job.title || prev?.title || '',
-      company: job.company || prev?.company || '',
-      salary: job.salary || job.salaryRaw || prev?.salary || '',
-      city: job.city || job.searchCity || prev?.city || '',
-      url: job.url || prev?.url || detailUrl(id),
-      note: prev?.note || '',
-      recruiterKey: prev?.recruiterKey || recruiterKey(job) || undefined,
-      ...(prev?.greetingProgress ? { greetingProgress: prev.greetingProgress } : {}),
-      firstSeenAt: prev?.firstSeenAt || ts,
-      lastSeenAt: ts,
-      updatedAt: prev?.updatedAt || ts,
-    };
-    const enriched = { ...job, isNew, trackStatus: status };
-    annotated.push(enriched);
-    if (isNew) fresh.push(enriched);
-    else seenCount++;
-  }
 
-  const file = saveTracker(tracker, env);
-  return {
-    file,
-    annotated,
-    fresh,
-    totalCount: annotated.length,
-    freshCount: fresh.length,
-    seenCount,
-  };
+    return {
+      annotated,
+      fresh,
+      totalCount: annotated.length,
+      freshCount: fresh.length,
+      seenCount,
+    };
+  });
 }
 
 /** Update status for one or more job IDs, including uncertain first contacts. */
@@ -170,36 +228,37 @@ export function markJobStatus(ids = [], status, { note, job, greetingProgress, e
   const uniqueIds = [...new Set((ids || []).map((s) => String(s || '').trim()).filter(Boolean))];
   if (!uniqueIds.length) throw new Error('ids 不能为空');
 
-  const tracker = loadTracker(env, { warn });
-  const ts = isoNow(now);
-  const updated = [];
-  for (const id of uniqueIds) {
-    const prev = tracker.jobs[id] || {
-      id,
-      title: '',
-      company: '',
-      salary: '',
-      city: '',
-      url: detailUrl(id),
-      firstSeenAt: ts,
-      lastSeenAt: ts,
-    };
-    tracker.jobs[id] = {
-      ...prev,
-      ...(job?.id === id ? {
-        title: prev.title || job.title || '', company: prev.company || job.company || '',
-        city: prev.city || job.city || '', salary: prev.salary || job.salary || '',
-        recruiterKey: prev.recruiterKey || recruiterKey(job) || undefined,
-      } : {}),
-      status,
-      ...(greetingProgress ? { greetingProgress } : {}),
-      note: note !== undefined ? String(note) : (prev.note || ''),
-      updatedAt: ts,
-    };
-    updated.push(tracker.jobs[id]);
-  }
-  const file = saveTracker(tracker, env);
-  return { file, count: updated.length, status, updated };
+  return editJobs(env,warn,(get,put) => {
+    const ts = isoNow(now);
+    const updated = [];
+    for (const id of uniqueIds) {
+      const prev = get(id) || {
+        id,
+        title: '',
+        company: '',
+        salary: '',
+        city: '',
+        url: detailUrl(id),
+        firstSeenAt: ts,
+        lastSeenAt: ts,
+      };
+      const next = {
+        ...prev,
+        ...(job?.id === id ? {
+          title: prev.title || job.title || '', company: prev.company || job.company || '',
+          city: prev.city || job.city || '', salary: prev.salary || job.salary || '',
+          recruiterKey: prev.recruiterKey || recruiterKey(job) || undefined,
+        } : {}),
+        status,
+        ...(greetingProgress ? { greetingProgress } : {}),
+        note: note !== undefined ? String(note) : (prev.note || ''),
+        updatedAt: ts,
+      };
+      put(id,next);
+      updated.push(next);
+    }
+    return { count: updated.length, status, updated };
+  });
 }
 
 /**
@@ -211,39 +270,40 @@ export function importStatuses(payload, { env = process.env, now = Date.now(), w
   if (!map || typeof map !== 'object' || Array.isArray(map)) {
     throw new Error('无法识别状态导入格式：需要 { [jobId]: status } 或 { statuses: { ... } }');
   }
-  const tracker = loadTracker(env, { warn });
-  const ts = isoNow(now);
-  let updatedCount = 0;
-  let skippedCount = 0;
+  return editJobs(env,warn,(get,put) => {
+    const ts = isoNow(now);
+    let updatedCount = 0;
+    let skippedCount = 0;
 
-  for (const [rawId, rawVal] of Object.entries(map)) {
-    const id = String(rawId || '').trim();
-    const status = typeof rawVal === 'string' ? rawVal : rawVal?.status;
-    const note = typeof rawVal === 'object' && rawVal !== null ? rawVal.note : undefined;
-    if (!id || !VALID_STATUSES.includes(status)) {
-      skippedCount++;
-      continue;
+    for (const [rawId, rawVal] of Object.entries(map)) {
+      const id = String(rawId || '').trim();
+      const status = typeof rawVal === 'string' ? rawVal : rawVal?.status;
+      const note = typeof rawVal === 'object' && rawVal !== null ? rawVal.note : undefined;
+      if (!id || !VALID_STATUSES.includes(status)) {
+        skippedCount++;
+        continue;
+      }
+      const prev = get(id) || {
+        id,
+        title: '',
+        company: '',
+        salary: '',
+        city: '',
+        url: detailUrl(id),
+        firstSeenAt: ts,
+        lastSeenAt: ts,
+      };
+      const next = {
+        ...prev,
+        status,
+        note: note !== undefined ? String(note) : (prev.note || ''),
+        updatedAt: ts,
+      };
+      put(id,next);
+      updatedCount++;
     }
-    const prev = tracker.jobs[id] || {
-      id,
-      title: '',
-      company: '',
-      salary: '',
-      city: '',
-      url: detailUrl(id),
-      firstSeenAt: ts,
-      lastSeenAt: ts,
-    };
-    tracker.jobs[id] = {
-      ...prev,
-      status,
-      note: note !== undefined ? String(note) : (prev.note || ''),
-      updatedAt: ts,
-    };
-    updatedCount++;
-  }
-  const file = saveTracker(tracker, env);
-  return { file, updatedCount, skippedCount };
+    return { updatedCount, skippedCount };
+  });
 }
 
 export function getTrackerStats(tracker) {

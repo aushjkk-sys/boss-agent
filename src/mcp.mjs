@@ -125,7 +125,7 @@ export const TOOLS = [
   },
   {
     name: 'boss_track',
-    description: '管理本地岗位追踪库（tracker.json）：查看统计、列出岗位、标记 applied/ignored/interview/seen，或导入 HTML 报告导出的状态 JSON',
+    description: '管理本地岗位追踪库：查看统计、列出岗位、标记 applied/ignored/interview/seen，或导入 HTML 报告导出的状态 JSON',
     inputSchema: {
       type: 'object',
       properties: {

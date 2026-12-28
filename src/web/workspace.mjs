@@ -8,7 +8,7 @@ import { applyFilters, salaryMinFrom } from '../core/filter.mjs';
 import { EXCLUSION_KEYS } from '../core/exclusions.mjs';
 import { readCityCache } from '../core/city.mjs';
 import { getDailyUsage } from '../core/safety.mjs';
-import { listTrackedJobs, loadTracker } from '../core/tracker.mjs';
+import { trackedHistory, loadTracker } from '../core/tracker.mjs';
 import { DEFAULT_TYPE_MODE, TYPE_MODES, typeMode, typeReason } from './job-types.js';
 
 export class InputError extends Error {}
@@ -310,8 +310,7 @@ export function createWorkspace(env) {
         types: JOB_TYPES, usage: getDailyUsage(env) };
     },
     history() {
-      const t = loadTracker(env,{warn:() => { throw new InputError('无法读取本机 tracker.json，请检查文件格式和读写权限'); }});
-      return listTrackedJobs(t, { limit: Object.keys(t.jobs).length }).filter(j => j.status !== 'seen').map(j =>
+      return trackedHistory(env,{warn:() => { throw new InputError('无法读取本机岗位记录，请检查文件格式和读写权限'); }}).map(j =>
         ({ ...publicJob(j), ...publicProgress(j), status: j.status, updatedAt: j.updatedAt }));
     },
     preview(id, data) {

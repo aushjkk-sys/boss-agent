@@ -11,7 +11,7 @@ import { NATIONWIDE, resolveCities } from '../core/city.mjs';
 import { searchTaskPage } from '../core/search.mjs';
 import { getDailyUsage, randomApplyDelayMs } from '../core/safety.mjs';
 import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
-import { contactRecruiterKey, recordSeen, loadTracker, markJobStatus } from '../core/tracker.mjs';
+import { contactRecruiterKey, recordSeen, trackedJob, markJobStatus } from '../core/tracker.mjs';
 import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
 import { imageId } from '../core/resume-image.mjs';
 import { InputError, typeHints } from './workspace.mjs';
@@ -317,7 +317,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       // Resume can settle an interrupted platform greeting by reading the
       // existing chat. Neither branch retries the original click.
       delete task.recheckId;
-      const prior = loadTracker(env).jobs[card.id];
+      const prior = trackedJob(env,card.id);
       const at = Date.parse(prior?.updatedAt);
       const sameAttempt = prior?.status === 'pending' && at >= task.created && at <= task.updated;
       if (sameAttempt && prior.recruiterKey && prior.recruiterKey === contactRecruiterKey(card,env) &&

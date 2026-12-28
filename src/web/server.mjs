@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
 import { withApplyLock } from '../core/apply-lock.mjs';
+import { StorageError } from '../core/database.mjs';
 import { createUpdater, UpdateError } from '../core/updates.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
@@ -87,6 +88,7 @@ function browserError(error) {
 }
 
 export function publicError(err) {
+  if (err instanceof StorageError) return {status:500,code:'filesystem',error:err.message};
   if (err instanceof InputError || err instanceof WorkbenchError || err instanceof UpdateError || err instanceof AiConfigError ||
       err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
     const code = err instanceof AiConfigError ? 'ai' : classifyFailure(err.message);

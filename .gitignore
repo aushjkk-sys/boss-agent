@@ -9,3 +9,4 @@ ai-config.json
 ai-config.json.*.tmp
 
 *.tgz
+boss-agent.sqlite*

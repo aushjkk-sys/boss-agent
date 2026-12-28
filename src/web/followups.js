@@ -245,7 +245,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       if (result.state === 'cancelled') return null;
       if (result.state !== 'reading') throw Object.assign(new Error(result.reason || '未能完整同步会话'),
         {trace:result.trace,route:'followups/scan'});
-      $('followScopeHint').textContent = '第 ' + result.page + ' 页 · 已读取 ' + result.count + ' 位';
+      $('followScopeHint').textContent = result.waitingForPage ? '等待 BOSS 页面加载 · ' + result.waitSeconds + ' 秒' :
+        '第 ' + result.page + ' 页 · 已读取 ' + result.count + ' 位';
       await new Promise(resolve => setTimeout(resolve,800));
     }
   }
@@ -262,6 +263,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followSyncTime').textContent = checkHistory ? '正在核对聊天历史…' : '正在同步…';
     alertUser();
     renderList();
+    const started = Date.now();
+    const timer = !all && setInterval(() => {
+      $('followSyncTime').textContent = '正在等待页面或读取会话 · ' + Math.floor((Date.now()-started)/1000) + ' 秒';
+    },1000);
     try {
       const options = {checkHistory,checkInitiator:checkInitiator || (all && checkHistory)};
       const data = all ? await scanAll(options,existingId) : await call('sync',options);
@@ -280,6 +285,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       }
       if (visible) throw err;
     } finally {
+      if (timer) clearInterval(timer);
       scanId = null;
       busy = checkingInitiator = false;
       $('followSyncTime').textContent = syncedAt ? '同步于 ' + formatTime(syncedAt) : '同步未完成';

@@ -50,7 +50,7 @@ async function checkPage(cdp) {
 
 // Only the initial read may wait through a navigation. Never retry a list
 // request, completed page, risk signal or any step of a send.
-export async function waitForInboxReady(probe, { cancelled = () => false, wait = sleep, now = Date.now } = {}) {
+export async function waitForInboxReady(probe, { cancelled = () => false, wait = sleep, now = Date.now, onProgress } = {}) {
   const start = now();
   for (let attempt = 1; ; attempt++) {
     if (cancelled()) stop('已取消同步，未发送消息');
@@ -61,15 +61,19 @@ export async function waitForInboxReady(probe, { cancelled = () => false, wait =
     }
     checkRisk(state);
     if (state?.href && state.href !== 'about:blank') {
+      if (state.href.startsWith('chrome-error://')) stop('专用浏览器未能打开 BOSS，请检查网络后重新同步');
       if (!state.href.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化，请切回专用浏览器中的 BOSS 页面后重新同步');
       if (['interactive','complete'].includes(state.readyState)) {
         if (attempt > 1) record('inbox.ready','ok',{step:attempt,elapsedMs:now()-start});
+        onProgress?.({waitingForPage:false});
         return;
       }
     }
     if (attempt === 1) record('inbox.ready','start',{reason:'等待专用浏览器完成页面加载'});
-    if (attempt >= 21 || now()-start >= 8000) stop('等待 BOSS 页面加载超时，请检查专用浏览器和网络后重新同步');
-    await wait(400);
+    const elapsed = now()-start;
+    if (attempt >= 64 || elapsed >= 60000) stop('等待 BOSS 页面加载超时，请检查专用浏览器和网络后重新同步');
+    onProgress?.({waitingForPage:true,waitSeconds:Math.floor(elapsed/1000)});
+    await wait(Math.min(attempt <= 5 ? 400 : 1000,60000-elapsed));
   }
 }
 
@@ -229,7 +233,7 @@ export function readFollowupInbox(env, { checkHistory = false, checkInitiator = 
     },{all,onProgress});
     await verify();
     return { identity, ...result };
-  },{cancelled});
+  },{cancelled,onProgress});
 }
 
 // Runs in a dedicated BOSS tab. The name is only a lookup hint. Before any

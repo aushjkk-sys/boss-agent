@@ -5,7 +5,7 @@ import { dataDir, replyLogFile } from './paths.mjs';
 import { aiStatus } from './ai-config.mjs';
 import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
-import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart } from './followup-rounds.mjs';
+import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart, recoverRounds } from './followup-rounds.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
 import { companyKey } from './company.mjs';
@@ -13,7 +13,7 @@ import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validate
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
 import { imageId, imageAttempted, requireImage, ResumeImageError } from './resume-image.mjs';
 import { sendPicture } from './image-delivery.mjs';
-import { currentTrace, diagnosticScope, failure, identify, identifyJob, record } from './diagnostics.mjs';
+import { currentTrace, diagnosticScope, failure, followupReceipts, identify, identifyJob, record } from './diagnostics.mjs';
 
 const defaults = {
   mode: 'fixed', waitHours: 24, intervalSeconds: 10,
@@ -89,6 +89,36 @@ function sameProgress(log, runId, entry) {
   return log.attempt.runId === runId && log.attempt.total === total && log.attempt.confirmed === confirmed &&
     (item.completedRounds === undefined || item.completedRounds === log.rounds);
 }
+
+async function migrateRounds(env, items, checked, cancelled) {
+  const legacy = new Map();
+  for (const item of items) {
+    if (!item.bossId) continue;
+    const log = history(env,item);
+    if (roundInfo(log).roundState !== 'unknown') continue;
+    const key = recruiterKey(item), version = settingsVersion(log);
+    if (checked.get(key) !== version) legacy.set(key,{item,log,version,receipts:[]});
+  }
+  if (!legacy.size) return;
+  try {
+    for await (const row of followupReceipts(env,cancelled)) legacy.get(recruiterKey(row))?.receipts.push(row);
+  } catch (err) {
+    failure('followup.migration',err,{warning:true});
+    return; // The incomplete set must not be used to infer any rounds.
+  }
+  if (cancelled()) return;
+  let upgraded = 0;
+  await withApplyLock(env, () => {
+    for (const [key,{item,log,version,receipts}] of legacy) {
+      const updated = recoverRounds(log,receipts);
+      if (!updated) { checked.set(key,version); continue; }
+      if (settingsVersion(history(env,item)) !== version) continue;
+      write(logFile(env,item),updated);
+      upgraded++;
+    }
+  });
+  record('followup.migration','ok',{total:legacy.size,count:upgraded});
+}
 function previousReplies(env) {
   const previous = new Map();
   try {
@@ -155,6 +185,7 @@ const normalTimer = (fn,ms) => {
 export function createFollowups({ env = process.env, now = Date.now, inbox = readFollowupInbox,
   deliver = deliverFollowup, generate = generateFollowup, schedule = normalTimer, port = () => 0 } = {}) {
   const store = createFollowupStore(env);
+  const checkedLegacy = new Map();
   let snapshot, plan, run, working = false, lease, cancel, closed = false, scan;
   const worker = Symbol('followup worker');
   const load = () => followupSettings(read(configFile(env), defaults));
@@ -255,7 +286,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         bosses.set(item.bossId, (bosses.get(item.bossId) || 0) + 1);
         jobs.set(item.jobId, (jobs.get(item.jobId) || 0) + 1);
       }
-      const list = (all === true ? items : items.slice(0,50)).map(e => {
+      const visible = all === true ? items : items.slice(0,50);
+      await migrateRounds(env,visible,checkedLegacy,()=>progress?.cancelled);
+      check(!progress?.cancelled, '已取消同步，未发送消息');
+      const list = visible.map(e => {
         const job = tracker.jobs[e.jobId];
         const log = e.bossId ? history(env, e) : null;
         let reason = e.reason;

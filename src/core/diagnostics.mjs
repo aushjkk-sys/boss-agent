@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+import { appendFileSync, closeSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
   readSync, unlinkSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
 import { dataDir } from './paths.mjs';
 import { dateKey } from './safety.mjs';
@@ -80,6 +81,28 @@ function append(dir, entry, date) {
 }
 
 export function currentTrace() { return contexts.getStore()?.trace; }
+
+// Unlike the diagnostics panel's bounded tail, migration needs every retained
+// confirmation. Stream once per inbox, never open a user-supplied path.
+export async function* followupReceipts(env, cancelled) {
+  const dir = folder(env);
+  if (!lstatSync(dir,{throwIfNoEntry:false})?.isDirectory()) return;
+  for (const name of readdirSync(dir).filter(n=>filePattern.test(n)).sort()) {
+    const file = join(dir,name);
+    if (unsafeFile(file)) continue;
+    const stream = createReadStream(file,{encoding:'utf8'});
+    try {
+      for await (const line of createInterface({input:stream,crlfDelay:Infinity})) {
+        if (cancelled()) return;
+        if (!line.includes('followup.confirmed')) continue;
+        let row;
+        try { row = JSON.parse(line); } catch { continue; }
+        if (row?.schema === 1 && row.stage === 'followup.confirmed' && row.status === 'ok' &&
+            row.operation === 'followups/next' && ['worker','web'].includes(row.source)) yield row;
+      }
+    } finally { stream.destroy(); }
+  }
+}
 
 export function identify(details) {
   const ctx = contexts.getStore();

@@ -29,3 +29,33 @@ export function confirmPart(log) {
   return confirmed === attempt.total ? { ...rest, pending:false, rounds:log.rounds + 1 } :
     { ...rest, pending:false, attempt:{ ...attempt, confirmed } };
 }
+
+// Old logs saved one hash per text and only a boolean for images. Match both
+// the receipts and the final reservation time. A lone hash may also be part
+// of an interrupted sequence, so missing evidence must never imply one round.
+export function recoverRounds(log, receipts) {
+  if (log.pending || log.rounds !== undefined || !Number.isSafeInteger(log.time) || !receipts.length) return null;
+  let rounds = 0, texts = 0, picture = false, attempt, lastAt = 0, previous;
+  const runs = new Set(), mids = new Set();
+  for (const r of receipts) {
+    const at = Date.parse(r.at);
+    if (!Number.isFinite(at) || at < lastAt || !r.mid || mids.has(r.mid) || !r.runId ||
+        !Number.isInteger(r.total) || r.total < 1 || r.total > 4 || typeof r.hasImage !== 'boolean' ||
+        r.step !== r.confirmed || (r.hasImage && r.step !== r.total)) return null;
+    if (!attempt) {
+      if (runs.has(r.runId)) return null;
+      runs.add(r.runId);
+      attempt = { runId:r.runId, confirmed:0, total:r.total };
+    } else if (r.previousMid !== previous.mid || r.index !== previous.index) return null;
+    if (attempt.runId !== r.runId || attempt.total !== r.total || r.step !== attempt.confirmed + 1) return null;
+    attempt.confirmed++;
+    if (r.step === r.total) { rounds++; attempt = null; }
+    if (!r.hasImage) texts++;
+    picture = r.hasImage; // Older builds dropped the picture flag on the next text.
+    mids.add(r.mid);
+    previous = r;
+    lastAt = at;
+  }
+  if (texts !== log.hashes.length || picture !== !!log.picture || lastAt < log.time || lastAt - log.time > 120000) return null;
+  return { ...log, rounds, ...(attempt && {attempt}), ...(receipts.some(r=>r.hasImage) && {picture:true}) };
+}

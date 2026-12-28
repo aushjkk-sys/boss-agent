@@ -26,6 +26,18 @@ test('排查页面展示文字进度、图片未启动，旧版只有选图标�
     {stage:'greeting.receipt',status:'ok',confirmed:2,total:2}]),/2\/2 条.*只需核对原会话中的图片/);
 });
 
+test('排查摘要把差异和只读补查结果关联到同一岗位、同一条消息，区分跳过本岗和整批停止',()=>{
+  const jobId='a',row={jobId,stage:'apply.failed',status:'pending',error:'组合发送中断',attemptedCount:2,confirmed:1,total:2};
+  const conflict={jobId,stage:'greeting.inbox',result:'mismatch',step:2,mid:'103',reason:'消息列表摘要与发送内容不同'};
+  const proof={jobId,stage:'greeting.reconcile',mid:'103',step:2,history:'missing'};
+  const events=[row,{jobId,stage:'task.receiptPending'},{...conflict,step:1,reason:'其他步骤'},
+    {...conflict,jobId:'b',reason:'其他岗位'},{...proof,mid:'102',history:'matched'},proof,conflict];
+  const text=deliverySummary(row,events);
+  assert.match(text,/本岗已标记待核实.*第 2 条消息列表摘要.*服务器历史暂缺该消息.*文字已确认 1\/2.*勿补发/);
+  assert.doesNotMatch(text,/其他步骤|其他岗位|通过|组合发送中断/);
+  assert.match(deliverySummary({...row,stage:'apply.receipt'},[conflict,{...proof,history:'matched'}]),/服务器原文核对通过/);
+});
+
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(),'boss-log-'));
   t.after(()=>rmSync(home,{recursive:true,force:true}));

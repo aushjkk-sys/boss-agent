@@ -62,6 +62,18 @@ export function deliverySummary(row, rows) {
   const greeting = events.find(r=>r.stage==='greeting.stopped') ||
     events.find(r=>r.stage==='apply.failed' && (r.attemptedCount != null || r.greetingAttempted !== undefined));
   const parts = [row.error || row.reason || row.result || row.stage];
+  const isolated = events.some(r=>['task.receiptPending','applications.receiptPending'].includes(r.stage));
+  if (isolated) parts[0] = '本岗已标记待核实，已跳过剩余发送并保留名额';
+  const conflict = events.find(r=>r.stage==='greeting.inbox' && r.result==='mismatch' &&
+    r.reason && (!greeting || r.step === greeting.attemptedCount));
+  if (conflict) {
+    const proof = events.find(r=>r.stage==='greeting.reconcile' && r.step===conflict.step && r.mid===conflict.mid);
+    const detail = {matched:'服务器原文核对通过',missing:'服务器历史暂缺该消息',unverified:'服务器文字回执不完整',
+      text_mismatch:'服务器原文不一致',changed:'服务器会话或消息已变化',blocked:'服务器历史读取失败',
+      unknown:'无法确认完整历史'}[proof?.history];
+    if (!parts[0].includes(conflict.reason)) parts.push('第 ' + conflict.step + ' 条' + conflict.reason);
+    if (detail && !parts[0].includes(detail)) parts.push(detail);
+  }
   if (row.stage === 'followup.send' && Number.isInteger(row.confirmed) && Number.isInteger(row.total)) {
     parts.push('本会话已确认 ' + row.confirmed + '/' + row.total + ' 条' +
       (['pending','not_started'].includes(row.imageStatus) ? '（计划含一张图片）' : ''));
@@ -82,7 +94,7 @@ export function deliverySummary(row, rows) {
     return parts.join('。');
   }
   if (beforeImage) parts.push('未启动图片发送');
-  if (row.status === 'pending' && greeting?.greetingAttempted === false) parts.push('请检查 BOSS 原会话，勿补发');
+  if (isolated || (row.status === 'pending' && greeting?.greetingAttempted === false)) parts.push('请检查 BOSS 原会话，勿补发');
   else if (row.advice) parts.push(row.advice);
   return parts.join('。');
 }

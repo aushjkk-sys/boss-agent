@@ -290,5 +290,5 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
   click('applyClose', () => { setJob(null); toast('已收起，投递记录已保留'); });
   window.addEventListener('pagehide', leave);
   window.addEventListener('pageshow', event => { if (event.persisted) open().catch(onError); });
-  return { open, leave, update };
+  return { open, leave, update, running:()=>job?.state === 'running' || !!job?.working };
 }

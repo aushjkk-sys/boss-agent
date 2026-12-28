@@ -119,7 +119,7 @@ export function createTraceViewer(api) {
   $('traceClose').onclick = ()=>dialog.close();
   dialog.addEventListener('click',e=>{if (e.target === dialog) dialog.close();});
   dialog.addEventListener('close',()=>{if (!dialog.open) rev++;});
-  return async trace=>{
+  return async (trace,{retained=false}={})=>{
     const stamp = ++rev;
     $('traceId').textContent = '操作编号 ' + trace;
     $('traceSummary').textContent = '正在读取本机日志…';
@@ -129,7 +129,7 @@ export function createTraceViewer(api) {
     $('traceAI').disabled = $('traceReport').disabled = true;
     if (!dialog.open) dialog.showModal();
     try {
-      const data = await api('diagnostics',{trace,limit:250});
+      const data = await api('diagnostics',{trace,limit:250,...(retained ? {retained:true} : {})});
       if (stamp !== rev || !dialog.open) return;
       const rows = data.records.filter(row=>row.trace === trace);
       const row = groupDiagnostics(rows)[0];
@@ -141,7 +141,10 @@ export function createTraceViewer(api) {
         return;
       }
       $('traceId').textContent = label(row)+' · '+time(row)+' · '+trace;
-      $('traceSummary').textContent = deliverySummary(row,rows);
+      const decision = rows.find(r=>r.stage==='task.exception');
+      const summary = deliverySummary(isIssue(row) ? row : decision || row,rows);
+      $('traceSummary').textContent = decision?.reason && !summary.includes(decision.reason) ?
+        decision.reason + '\n' + summary : summary;
       $('traceRaw').hidden = false;
       $('traceText').textContent = rows.slice().reverse().map(r=>JSON.stringify(r,null,2)).join('\n\n');
       $('traceReport').disabled = false;

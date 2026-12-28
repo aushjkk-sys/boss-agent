@@ -23,6 +23,7 @@ export async function requestApi(route, data = {}, send = fetch) {
 
 const names = {
   'exceptions':'读取异常设置','exceptions/save':'保存异常设置','exceptions/review':'标记已查看',
+  'exceptions/log':'读取异常日志',
   'workbench':'读取投递工作台','workbench/save':'保存投递记录',
   'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/control':'操作任务','tasks/list':'刷新任务进度',
   'tasks/extract':'提取关键词','ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
@@ -178,7 +179,7 @@ export function createFeedback({navigate,login,openTrace}) {
       actions.append(log,id);
     }
     if (issue.reviewTotal != null) {
-      actions.append(button('查看异常日志',()=>{ dismiss(); return navigate('guide','logs'); }));
+      actions.append(button('查看异常日志',()=>{ dismiss(); return navigate('exceptions'); }));
       const reviewed = button('标为已查看');
       reviewed.dataset.reviewTotal = issue.reviewTotal;
       actions.append(reviewed);

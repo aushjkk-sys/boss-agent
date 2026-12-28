@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const logLink = '<a class="notice-action" href="/#guide/logs" target="_blank" rel="noopener">查看异常日志 ↗</a>';
+const logLink = '<a class="notice-action" href="/#exceptions" target="_blank" rel="noopener">查看异常日志 ↗</a>';
 const rule = n => n ? '本轮累计 ' + n + ' 次可跳过异常后停止' : '本轮不因可跳过异常的次数停止';
 const sourceNames = {tasks:'自动海投',applications:'一键海投',followups:'HR 跟进'};
 
@@ -55,7 +55,7 @@ export function createExceptionNotices({api,alertUser}) {
   return {watch,clear};
 }
 
-export function wireExceptionSettings({api,toast,click,listen,modal,closeDialog,clear}) {
+export function wireExceptionSettings({api,toast,click,listen,modal,closeDialog,clear,onStatus}) {
   function statusText(data) {
     return '自上次标记以来，本机累计 ' + data.unread + ' 次任务异常。';
   }
@@ -94,7 +94,8 @@ export function wireExceptionSettings({api,toast,click,listen,modal,closeDialog,
       }
       btn.disabled = true;
       try {
-        await api('exceptions/save',{stopAfter:stop.valueAsNumber,remindAfter:remind.valueAsNumber});
+        const status = await api('exceptions/save',{stopAfter:stop.valueAsNumber,remindAfter:remind.valueAsNumber});
+        onStatus(status);
         clear();
         if (btn.isConnected && $('dialog').open) closeDialog();
         toast('已保存异常设置，下次预览时使用');
@@ -110,8 +111,9 @@ export function wireExceptionSettings({api,toast,click,listen,modal,closeDialog,
       clear();
       if ($('exceptionStatus')) renderStatus($('exceptionStatus'),data);
       logStatus(data);
+      onStatus(data);
       toast(data.unread ? '已标记，另有 ' + data.unread + ' 次新异常' : '待查看次数已清零，原日志仍保留');
-    } finally { btn.disabled = false; }
+    } finally { if (btn.hasAttribute('data-review-total')) btn.disabled = false; }
   });
   function logStatus(data) {
     const area = $('diagExceptions');

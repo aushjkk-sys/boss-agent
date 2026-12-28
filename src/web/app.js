@@ -5,6 +5,7 @@ import { createApplicationPanel } from './applications.js';
 import { createWorkbench } from './workbench.js';
 import { createTaskPanel } from './tasks.js';
 import { createExceptionNotices, wireExceptionSettings } from './task-exceptions.js';
+import { createExceptionLog } from './exception-log.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
 import { activityPicker } from './activity.js';
 import { exclusionEditor } from './exclusions.js';
@@ -21,9 +22,10 @@ const all = selector => [...document.querySelectorAll(selector)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
-const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递工作台', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明', ai:'AI 配置' };
+const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递工作台', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明', ai:'AI 配置', exceptions:'异常日志' };
+const linkedViews = ['greetings','followups','tasks','ai','tracker','exceptions'];
 let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagnostics, aiPanel, workbench;
-let initialConnection, exceptionPanel;
+let initialConnection, exceptionPanel, exceptionLog;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const exclusions = exclusionEditor($('exclusions'), split);
@@ -443,6 +445,12 @@ async function saveResume() {
 function menuClose() { document.body.classList.remove('menu-open'); $('shade').hidden = true; }
 async function navigate(view, batchId) {
   menuClose();
+  // Leaving the foreground application view pauses it. Inspect logs in a
+  // separate tab while that queue is live, just like the preview link.
+  if (view === 'exceptions' && state.view === 'jobs' && applicationPanel.running()) {
+    window.open('/#exceptions','_blank','noopener');
+    return;
+  }
   toast('');
   clearTimeout(timer);
   revision++;
@@ -451,9 +459,10 @@ async function navigate(view, batchId) {
   if (state.view === 'followups' && view !== 'followups') followupPanel.leave();
   if (state.view === 'jobs' && view !== 'jobs') applicationPanel.leave();
   if (state.view === 'ai' && view !== 'ai') aiPanel.leave();
+  if (state.view === 'exceptions' && view !== 'exceptions') exceptionLog.leave();
   state.view = view;
   if (view === 'guide') openGuide(batchId);
-  else if (['greetings','followups','tasks','ai','tracker'].includes(view)) window.history.replaceState(null, '', '#' + view);
+  else if (linkedViews.includes(view)) window.history.replaceState(null, '', '#' + view);
   else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
   resetPage();
   const jobs = view === 'jobs';
@@ -462,7 +471,7 @@ async function navigate(view, batchId) {
     if (el.dataset.view === view) el.setAttribute('aria-current','page');
     else el.removeAttribute('aria-current');
   }
-  $('section').textContent = settings || ['resume','greetings','guide','ai'].includes(view) ? '个人管理' : '工作台';
+  $('section').textContent = settings || ['resume','greetings','guide','ai','exceptions'].includes(view) ? '个人管理' : '工作台';
   $('crumb').textContent = $('title').textContent = names[view];
   document.title = names[view] + ' · Boss Agent';
   $('filters').hidden = $('actions').hidden = !jobs && !settings;
@@ -480,10 +489,13 @@ async function navigate(view, batchId) {
   $('followups').hidden = $('followActions').hidden = view !== 'followups';
   $('tasks').hidden = view !== 'tasks';
   $('guide').hidden = $('guideActions').hidden = view !== 'guide';
+  $('exceptions').hidden = $('exceptionActions').hidden = view !== 'exceptions';
   $('taskActions').hidden = true;
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
+  if (view === 'exceptions') return exceptionLog.open();
+  if (view !== 'guide' || batchId !== 'logs') initialConnection ??= refreshConnection().catch(onError);
   if (view === 'guide' && batchId === 'logs') {
     api('exceptions').then(exceptionPanel.logStatus).catch(()=>{ $('diagExceptions').hidden = true; });
     await diagnostics.open();
@@ -562,7 +574,8 @@ function wireTags(field) {
   }
 }
 function wire() {
-  exceptionPanel = wireExceptionSettings({api,toast,click,listen,modal,closeDialog,clear:exceptionNotices.clear});
+  exceptionLog = createExceptionLog({api,click,listen,openTrace,esc});
+  exceptionPanel = wireExceptionSettings({api,toast,click,listen,modal,closeDialog,clear:exceptionNotices.clear,onStatus:exceptionLog.showStatus});
   workbench = createWorkbench({api, toast, alertUser, listen, click, modal, closeDialog, esc, emblem, starred, toggleFavorite, progressText});
   imagePanel = createImagePanel({ api, click, listen, modal, closeDialog, toast });
   aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });
@@ -573,6 +586,9 @@ function wire() {
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog, onError });
   followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, navigate, outcome:feedback.outcome });
   for (const button of all('[data-view]')) listen(button, 'click', () => navigate(button.dataset.view,button.dataset.detail));
+  listen(window,'hashchange',()=>{
+    if (location.hash === '#exceptions' && state.view !== 'exceptions') return navigate('exceptions');
+  });
   click('menu', () => {
     if (matchMedia('(max-width:1000px)').matches) {
       document.body.classList.add('menu-open');
@@ -581,8 +597,12 @@ function wire() {
   });
   click('shade', menuClose);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') menuClose(); });
-  click('check', () => refreshConnection(true));
-  click('connect', () => login());
+  function checkConnection() {
+    initialConnection = refreshConnection(true).catch(onError);
+    return initialConnection;
+  }
+  click('check',checkConnection);
+  click('connect',()=>initialConnection ? login() : checkConnection());
   click('close', closeDialog);
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
   wireGuide({ navigate, listen, split });
@@ -689,10 +709,10 @@ async function init() {
   wire();
   $('followActive').hidden = !data.followupActive;
   if (data.taskActive && location.hash !== '#tasks') taskPanel.refresh().catch(onError);
-  initialConnection = refreshConnection().catch(onError);
+  if (['#exceptions','#guide/logs'].includes(location.hash)) $('connection').textContent = '检查登录';
   const section = guideSection(location.hash);
   if (section) await navigate('guide',section);
-  else await navigate(['#greetings','#followups','#tasks','#ai','#tracker'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
+  else await navigate(linkedViews.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'jobs');
   if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
 }
 init().catch(onError);

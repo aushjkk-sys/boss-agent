@@ -2,13 +2,60 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createExceptionNotices, exceptionPreview, exceptionSummary } from '../src/web/task-exceptions.js';
 import { noticeQueue } from '../src/web/feedback.js';
+import { createExceptionLog, exceptionRow } from '../src/web/exception-log.js';
 
 const stats = {stopAfter:3,remindAfter:5,total:12,unread:5,due:true};
 const counts = {stopAfter:3,count:1,critical:0};
 const done = {state:'done',runId:'one',exceptions:counts};
 
+test('异常表格保留任务、招聘者、原因及本轮次数，外部内容只作为文本显示',()=>{
+  const escape = s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+  const row = {at:'2026-12-28T10:30:00Z',trace:'abc',runId:'1234',kind:'followups',company:'<img src=x>',
+    title:'研发',bossName:'李经理',reason:'" onclick="alert(1)<script>',count:2,total:3,outcome:'continue'};
+  const html = exceptionRow(row,escape);
+  assert.match(html,/HR 跟进.*&lt;img.*研发 · 李经理.*&quot; onclick=.*&lt;script>.*跳过继续.*本轮 2 \/ 3 次/);
+  assert.doesNotMatch(html,/<img|<script|" onclick="/);
+  assert.match(html,/data-ex-run="1234".*data-ex-trace="abc"/);
+  assert.doesNotMatch(exceptionRow({...row,outcome:'critical'},escape),/本轮/);
+});
+
+test('异常页面丢弃慢查询，已查看后旧请求也不能恢复旧计数',async t=>{
+  const controls = new Map(), pending = [], clicks = {};
+  const previous = globalThis.document;
+  const get = id=>{
+    if (!controls.has(id)) controls.set(id,{dataset:{},value:'',addEventListener(){},reset(){}});
+    return controls.get(id);
+  };
+  globalThis.document = {getElementById:get,querySelectorAll:()=>[]};
+  t.after(()=>{if(previous) globalThis.document=previous; else delete globalThis.document;});
+  const log = createExceptionLog({
+    api:(route,args)=>new Promise(resolve=>pending.push({route,args,resolve})),
+    click:(id,fn)=>{clicks[id]=fn;},listen:()=>{},esc:String,
+  });
+  get('exceptionDays').value='14';
+  const data = {status:stats,records:[],page:1,pageSize:20,matches:0};
+  const first = log.open();
+  get('exceptionQuery').value=' 开发 ';
+  const next = clicks.exceptionReload();
+  assert.equal(pending[1].route,'exceptions/log');
+  assert.equal(pending[1].args.query,'开发');
+  pending[1].resolve(data);
+  await next;
+  assert.equal(get('exceptionReview').dataset.reviewTotal,12);
+  pending[0].resolve({...data,status:{...stats,total:9},matches:1});
+  await first;
+  assert.match(get('exceptionMatches').textContent,/共 0 条/);
+  const refresh = clicks.exceptionReload();
+  log.showStatus({...stats,unread:0,due:false});
+  pending[2].resolve(data);
+  await refresh;
+  assert.equal(get('exceptionReview').disabled,true);
+  assert.equal(get('exceptionReview').dataset.reviewTotal,undefined);
+  assert.equal(get('exceptionUnread').textContent,0);
+});
+
 test('核对提示只在达到跨任务阈值时引导看日志，按钮与确认流程独立',()=>{
-  assert.match(exceptionPreview(stats),/本轮累计 3 次.*累计 5 次.*可照常启动.*guide\/logs/);
+  assert.match(exceptionPreview(stats),/本轮累计 3 次.*累计 5 次.*可照常启动.*#exceptions/);
   assert.doesNotMatch(exceptionPreview({...stats,due:false}),/查看异常日志/);
   assert.match(exceptionPreview({...stats,stopAfter:0}),/不因可跳过异常的次数停止/);
   assert.equal(exceptionPreview(), '');

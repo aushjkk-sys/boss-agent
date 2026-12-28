@@ -24,6 +24,8 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
   const html = await (await fetch(base)).text();
+  for (const key of ['data-view="exceptions"','id="exceptionReview"','id="exceptionFilters"','id="exceptionRows"']) assert.ok(html.includes(key),key);
+  for (const file of ['exception-log.js','exception-log.css']) assert.equal((await fetch(base+'/'+file)).status,200);
   assert.equal(guideSection('#guide'),'start');
   for (const name of ['start','modes','results','faq','logs']) {
     assert.equal(guideSection('#guide/'+name),name);

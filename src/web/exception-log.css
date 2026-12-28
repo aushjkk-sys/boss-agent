@@ -1,0 +1,41 @@
+#exceptions { display:grid; gap:18px; min-width:0 }
+.ex-overview,.ex-total,.ex-query,.ex-tabs,.ex-footer { display:flex; align-items:center }
+.ex-overview,.ex-footer { justify-content:space-between; gap:18px; padding:17px 22px }
+.ex-total { gap:8px; color:var(--ink); font-size:15px; font-weight:600 }
+.ex-total strong { font-size:26px; line-height:1.2; font-variant-numeric:tabular-nums }
+.ex-total span { margin-left:6px; border-radius:6px; padding:3px 9px; background:var(--mint); color:var(--teal-deep); font-size:12px; font-weight:500 }
+.ex-overview p,.ex-note,.ex-footer { color:var(--muted); font-size:13px; line-height:1.7 }
+.ex-overview p { margin-top:5px }
+.ex-history { min-width:0 }
+#exceptionFilters { display:grid; grid-template-columns:118px 132px minmax(155px,1fr) auto auto; gap:12px; padding:20px 22px 6px; scroll-margin-top:12px }
+#exceptionFilters .select-box { min-height:40px; background:white }
+.ex-query { gap:9px; min-width:0; padding:0 12px; border:1px solid #dbe2e8; border-radius:8px; color:var(--muted) }
+.ex-query:focus-within { border-color:var(--teal); box-shadow:0 0 0 3px #00a58c12 }
+.ex-query input { flex:1; color:var(--ink) }
+#exceptionReset { padding:0 5px; color:var(--teal-deep) }
+.ex-tabs { gap:26px; padding:0 22px; flex-wrap:wrap }
+.ex-tabs button { height:52px; border-bottom:2px solid transparent; color:#536777 }
+.ex-tabs button span { padding:0 7px; border-radius:10px; font-size:12px; background:#f0f4f6; font-variant-numeric:tabular-nums }
+.ex-tabs button[aria-pressed=true] { border-color:var(--teal); font-weight:600; color:var(--teal-deep) }
+.ex-tabs button[aria-pressed=true] span { background:var(--mint) }
+#exceptionWarning { background:#fff5e7; color:#894d0c; font-size:13px; padding:12px 22px }
+.ex-history th:first-child { width:198px }
+.ex-history th:nth-child(2) { width:24% }
+.ex-history th:nth-child(4) { width:134px }
+.ex-history th:last-child { width:77px }
+.ex-history td { height:74px; padding-block:12px; overflow-wrap:anywhere }
+.ex-history td:first-child { font-variant-numeric:tabular-nums }
+.ex-history td>strong,.ex-history small,.ex-run { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100% }
+.ex-history td>strong { color:var(--ink); font-weight:600 }
+.ex-history small,.ex-run { font-size:12px; color:var(--muted); margin-top:4px }
+.ex-run:hover { color:var(--teal-deep); text-decoration:underline }
+.ex-history tbody tr { cursor:default }
+.ex-reason { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden }
+.ex-result { display:inline-block; padding:3px 8px; border-radius:6px; font-size:12px; font-weight:500; color:#395f84; background:#edf4fc }
+.ex-result[data-result=threshold] { background:#fff3df; color:#90540b }
+.ex-result[data-result=critical] { background:#ffeded; color:#ae3933 }
+.ex-footer { min-height:62px; padding-block:12px }
+.ex-footer .pages button { padding-inline:10px }
+#exceptionEmpty { text-align:center; color:var(--muted); padding:52px 15px; border-bottom:1px solid var(--line); font-size:14px }
+.ex-note { padding-inline:2px }
+#traceSummary { white-space:pre-line }

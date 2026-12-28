@@ -22,14 +22,15 @@ const outcomes = { waiting:'待发送', sending:'正在核对', sent:'发送成�
 
 // Input is already ordered and filtered for eligibility. Keys are issued by
 // the server so list selection and the final preview use the same company rule.
-export function pickContacts(rows, { onePerCompany = false, preferred } = {}) {
-  if (!onePerCompany) return rows;
+export function pickContacts(rows, { onePerCompany = false, preferred, limit = Infinity } = {}) {
+  if (limit !== Infinity && (!Number.isSafeInteger(limit) || limit < 1)) return [];
+  if (!onePerCompany) return rows.slice(0,limit);
   const byCompany = new Map();
   for (const item of rows) {
     if (!item.companyKey) continue;
     if (!byCompany.has(item.companyKey) || preferred?.has(item.key)) byCompany.set(item.companyKey,item);
   }
-  return [...byCompany.values()];
+  return [...byCompany.values()].slice(0,limit);
 }
 
 export function createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, navigate, outcome }) {
@@ -131,6 +132,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     }
     $('followCheckInitiator').hidden = initiatorChecked || checkingInitiator || settings?.initiator !== 'any';
     $('followFields').disabled = busy;
+    $('followSearch').disabled = busy || !config;
     $('followExcludeFollowed').disabled = $('followOnePerCompany').disabled = busy || !config;
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
     $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || !canAI();
@@ -144,14 +146,12 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   function renderList() {
     if (!config) return;
-    for (const e of selected()) {
-      if (!matchesOrigin(e) || eligibility(e).hint || (filter === 'never' && !neverReplied(e)) ||
-          (settings.excludeFollowed && e.followed)) chosen.delete(e.key);
-    }
     const rows = filtered();
     const available = rows.filter(e => !eligibility(e).hint);
+    // Never keep a recipient hidden by a new search, filter or wait time.
+    replaceSelection(available.filter(e => chosen.has(e.key)));
     const candidates = pickContacts(available,settings);
-    const picked = available.filter(e => chosen.has(e.key)).length;
+    const picked = chosen.size;
     const note = $('followOriginHint');
     note.hidden = !checkingInitiator && !initiatorChecked && settings.initiator === 'any';
     if (checkingInitiator) note.textContent = '正在查找每段对话的第一条有效消息…';
@@ -165,6 +165,9 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followAll').disabled = busy || !candidates.length;
     $('followAll').checked = !!candidates.length && picked === candidates.length;
     $('followAll').indeterminate = picked > 0 && picked < candidates.length;
+    $('followPickCount').disabled = busy;
+    $('followPickFirst').disabled = busy || !candidates.length;
+    $('followAvailable').textContent = syncedAt ? '可选 ' + candidates.length + ' 位' : '';
     $('followRows').innerHTML = rows.map(e => {
       const { group, label, hint } = eligibility(e);
       const name = e.bossName || '未知招聘者';
@@ -546,6 +549,23 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     if (e.target.checked) replaceSelection(pickContacts(rows, { ...settings, preferred:chosen }));
     else for (const item of rows) chosen.delete(item.key);
     renderList();
+  });
+  function pickFirst() {
+    if (busy || job || !config) return;
+    const input = $('followPickCount');
+    if (!input.reportValidity() || !Number.isSafeInteger(input.valueAsNumber)) {
+      toast('请填写大于 0 的整数人数');
+      return;
+    }
+    const limit = input.valueAsNumber;
+    replaceSelection(pickContacts(filtered().filter(item => !eligibility(item).hint),{...settings,limit}));
+    renderList();
+    toast(chosen.size < limit ? '当前仅有 ' + chosen.size + ' 位可选，已全部选中' :
+      '已按列表顺序选中前 ' + chosen.size + ' 位，请预览核对');
+  }
+  click('followPickFirst', pickFirst);
+  listen($('followPickCount'),'keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); pickFirst(); }
   });
   click('followClear', () => { chosen.clear(); renderList(); });
   listen($('followReplies'),'change', renderList);

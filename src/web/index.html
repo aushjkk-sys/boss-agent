@@ -760,8 +760,14 @@
                 <label title="按公司显示名去重。本轮同一家公司只联系一位 HR，手动勾选可替换"><input type="checkbox" id="followOnePerCompany">本轮每家公司限 1 位</label>
               </div>
             </div>
-            <div class="fu-between fu-select"><label><input type="checkbox" id="followAll">全选可跟进</label>
-              <span id="followChosen" role="status"></span><button id="followClear">清空</button>
+            <div class="fu-select">
+              <label><input type="checkbox" id="followAll" disabled>全选可跟进</label>
+              <div class="fu-pick" title="按当前筛选和列表顺序替换已选名单。人数不足时只选可跟进的 HR">
+                <label>前 <input type="number" id="followPickCount" value="30" min="1" step="1" required aria-label="选取前几位可跟进的 HR"> 位</label>
+                <button id="followPickFirst" type="button" disabled>选取</button>
+              </div>
+              <span class="fu-numbers" role="status"><span id="followAvailable"></span><strong id="followChosen"></strong></span>
+              <button id="followClear">清空</button>
             </div>
             <div id="followRows" aria-label="最近聊天列表"></div>
             <p id="followListHint"></p>

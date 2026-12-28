@@ -169,6 +169,8 @@ test('跨页按公司选前 30 位，组合中断后只恢复原名单，下一�
   assert.ok(r.entries.every(e=>e.status==='sent' && e.confirmed===2));
   const next=await b.sync(opts);
   assert.equal(next.items.filter(e=>e.followed).length,30);
+  assert.equal(next.items.filter(e=>e.nextRound === 2 && e.completedRounds === 1).length,30);
+  assert.equal(next.items.filter(e=>e.nextRound === 1).length,180);
   const followAgain=await b.preview({keys:next.items.filter(e=>e.followed).map(e=>e.key),
     settings:{...settings,mode:'fixed',templates:['新的跟进文案']},neverRepliedOnly:true,background:true});
   assert.equal(followAgain.token,null);

@@ -17,7 +17,7 @@ const version = JSON.parse(readFileSync(new URL('../../package.json', import.met
 const cleanupDates = new Map();
 const writeErrors = new Map();
 const issue = status => ['error','pending','warn'].includes(status);
-const fields = new Set(('runId taskId jobId bossId bossName company title city query page group index step total count ' +
+const fields = new Set(('runId taskId jobId bossId bossName company title city query page group index step total count round ' +
   'mode ai jobTypeMode jobTypes sourceType imageOnly hasImage imageType size width height statusCode transport connected receipt ' +
   'mid previousMid result reason confirmed attempted pending elapsedMs counts delayMs direction history initiator ' +
   'pagePath buttonLabel buttonFound hasJd hasComposer hasDialog imageStatus greetingAttempted attemptedCount contactClicked ' +

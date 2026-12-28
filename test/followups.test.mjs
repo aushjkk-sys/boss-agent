@@ -68,6 +68,58 @@ test('跟进发送异常保留真实阶段、会话和批次，日志不影响�
 });
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('首次沟通不计轮次，组合加图整轮计一次，换任务和重启后继续按 HR 累计',async t=>{
+  const {service,env,plan,advance,options,items} = setup(t);
+  const before = (await service.sync()).items[0];
+  assert.equal(before.completedRounds,0);
+  assert.equal(before.nextRound,1);
+  assert.ok(!('historyVersion' in before));
+  const imageId = picture(env);
+  const p = await plan({mode:'sequence'},{imageId});
+  let r = service.start({token:p.token,confirm:true,imageId});
+  for (let i=0;i<3;i++) {
+    r = await service.next(r);
+    assert.equal(r.entries[0].round,1);
+    advance(10000);
+  }
+  assert.equal(r.state,'done');
+  items[0].jobId = 'another-job';
+  const p2 = await plan({waitHours:0,templates:['另一个问题']});
+  assert.equal(p2.entries[0].nextRound,2);
+  assert.equal((await service.next(service.start({token:p2.token,confirm:true}))).entries[0].round,2);
+  const fresh = createFollowups(options);
+  const row = (await fresh.sync()).items[0];
+  assert.equal(row.completedRounds,2);
+  assert.equal(row.nextRound,3);
+  assert.equal(row.roundState,'ready');
+  const log = JSON.parse(readFileSync(join(env.BOSS_JOB_HOME,'chats','followups',recruiterKey(items[0])+'.json')));
+  assert.equal(log.picture,true);
+  assert.equal(log.hashes.length,3);
+  assert.equal(log.attempt,undefined);
+});
+
+test('未发送不计轮次，部分发送和回执不明分开显示且新任务不补发',async t=>{
+  for (const state of ['ready','partial','pending']) {
+    const {service,begin,plan,advance,items,sent} = setup(t,undefined,{
+      ...(state === 'pending' && {deliver:async ({reserve})=>{reserve(); throw Error('no receipt');}}),
+    });
+    let r = await begin({mode:'sequence'});
+    if (state === 'ready') items[0].mid = 'changed';
+    r = await service.next(r);
+    if (state === 'partial') {
+      advance(10000);
+      items[0].mid = 'changed';
+      r = await service.next(r);
+    }
+    const p = await plan({waitHours:0,templates:['新文案']});
+    assert.equal(p.entries[0].roundState,state);
+    assert.equal(p.entries[0].completedRounds,0);
+    assert.equal(p.entries[0].nextRound,state === 'ready' ? 1 : null);
+    assert.equal(p.count,state === 'ready' ? 1 : 0);
+    assert.equal(sent.length,state === 'partial' ? 1 : 0);
+  }
+});
+
 test('排除已跟进可保存，兼容旧方案指纹，不因换模板或只发图片而重复入选', async t => {
   const { service, plan, begin, env } = setup(t);
   const { settings, version } = service.config();

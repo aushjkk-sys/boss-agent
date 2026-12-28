@@ -5,6 +5,7 @@ import { dataDir, replyLogFile } from './paths.mjs';
 import { aiStatus } from './ai-config.mjs';
 import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
+import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart } from './followup-rounds.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
 import { companyKey } from './company.mjs';
@@ -67,9 +68,27 @@ function history(env, item) {
   const log = read(logFile(env, item), { pending: false, hashes: [] });
   check(typeof log?.pending === 'boolean' && Array.isArray(log.hashes) &&
     log.hashes.every(h => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)), '跟进记录异常，请核实');
+  check(log.rounds === undefined || (Number.isSafeInteger(log.rounds) && log.rounds >= 0 &&
+    (log.rounds > 0 || log.attempt) && hasFollowup(log)), '本地跟进轮次异常，请核实');
+  if (log.attempt !== undefined) {
+    const a = log.attempt;
+    check(a && typeof a.runId === 'string' && a.runId && between(a.total,1,4) &&
+      between(a.confirmed,log.pending ? 0 : 1,a.total-1) && log.rounds !== undefined, '本地跟进进度异常，请核实');
+  }
   return log;
 }
-const hasFollowup = log => !!(log?.hashes.length || log?.picture);
+
+// A restored queue must only continue its own confirmed prefix. Older queues
+// have no history fingerprint and can only prove a first, text-only prefix.
+function sameProgress(log, runId, entry) {
+  const { confirmed, total, item } = entry;
+  if (log.pending) return false;
+  if (!confirmed) return !roundProblem(log) && (!entry.historyVersion || entry.historyVersion === settingsVersion(log));
+  if (log.hashes.length < confirmed || log.hashes.slice(-confirmed).some((h,i) => h !== fingerprint(entry.messages[i]))) return false;
+  if (!log.attempt) return !entry.historyVersion && !log.picture && log.rounds === undefined && log.hashes.length === confirmed;
+  return log.attempt.runId === runId && log.attempt.total === total && log.attempt.confirmed === confirmed &&
+    (item.completedRounds === undefined || item.completedRounds === log.rounds);
+}
 function previousReplies(env) {
   const previous = new Map();
   try {
@@ -99,6 +118,7 @@ function counts(env, now) {
 function publicItem(item) {
   const { key, bossName, company, bossTitle, title, city, time, direction, reason, followed } = item;
   return { key, bossName, company, companyKey:companyKey(company), bossTitle, title, city, time, direction, reason, followed,
+    completedRounds:item.completedRounds, nextRound:item.nextRound, roundState:item.roundState,
     sourcePage:item.sourcePage, replyHistory: item.replyHistory, initiator:item.initiator, lastMsg: item.lastMsg.slice(0, 300) };
 }
 function dueReason(item, settings, now, includeReplies) {
@@ -242,9 +262,10 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         if (bosses.get(e.bossId) !== 1 || jobs.get(e.jobId) !== 1) reason = '会话身份不唯一';
         if (job?.recruiterKey && job.recruiterKey !== recruiterKey(e)) reason = '招聘者与投递记录不一致';
         if (['pending', 'ignored', 'interview'].includes(job?.status)) reason = '该岗位待核实、已忽略或已进入面试';
-        if (log?.pending) reason = '上次发送待核实，不会补发';
+        reason = roundProblem(log) || reason;
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
-        return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: hasFollowup(log) };
+        return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: hasFollowup(log),
+          ...roundInfo(log), historyVersion:settingsVersion(log) };
       });
       snapshot = { identity, list, all:all === true, pages:pages ?? Number(!!list.length), until: now() + 30 * minute };
       record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true,
@@ -316,19 +337,21 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         identifyJob(item);
         let reason = dueReason(item, settings, now(), includeReplies === true);
         let messages = [];
-        if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(history(env,item)))) {
+        const log = !reason && history(env,item);
+        if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(log))) {
           reason = '本机已有该 HR 的跟进记录，已排除';
         }
+        if (!reason && item.historyVersion !== settingsVersion(log)) reason = '该 HR 的跟进记录已变化，请重新同步';
         if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
         if (!reason) {
           if (model) check(aiStatus(env).version === model.version, 'AI 设置已变化，请刷新后再预览');
           if (!imageOnly) messages = await draft(item, settings, generate, env);
-          reason = duplicate(item, messages, history(env, item), previous);
+          reason = duplicate(item, messages, log, previous);
         }
         const total = reason ? 0 : messages.length + Number(!!picture);
         record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture,initiator:settings.initiator});
         count += total;
-        entries.push({ item, total, sourcePage:item.sourcePage, neverRepliedOnly:item.replyHistory === 'never',
+        entries.push({ item, total, historyVersion:item.historyVersion, sourcePage:item.sourcePage, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
       }
       const token = count ? randomUUID() : null;
@@ -352,7 +375,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     if (stamp && revision === stamp) return meta;
     return { ...meta, quota: counts(env, now()),
       entries: run.entries.map(e => ({ key: e.item.key, bossName: e.item.bossName, company: e.item.company,
-        sourcePage:e.sourcePage, confirmed: e.confirmed, total:e.total, hasImage:!!run.picture && !!e.total, status: e.status, reason: e.reason })) };
+        round:e.item.nextRound, sourcePage:e.sourcePage, confirmed: e.confirmed, total:e.total,
+        hasImage:!!run.picture && !!e.total, status: e.status, reason: e.reason })) };
   }
   function start({ token, confirm, imageId:approved, background = false }) {
     idle();
@@ -425,10 +449,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');
       const log = history(env, expected);
       if (imageStep && reserved) return log; // Only this in-flight image may confirm its own dialog.
-      // A sequence (including an appended image) may continue its own confirmed
-      // prefix. Any other follow-up, including one after preview, blocks it.
-      if (run.settings.excludeFollowed && (log.picture || log.hashes.length !== entry.confirmed ||
-          log.hashes.some((h, i) => h !== fingerprint(entry.messages[i])))) {
+      if (!sameProgress(log,run.id,entry) ||
+          (run.settings.excludeFollowed && (log.picture || log.hashes.length !== entry.confirmed))) {
         throw new FollowupSkip('该 HR 的跟进记录已变化，已跳过');
       }
       if (run.picture && imageAttempted(env,expected,run.picture)) throw new FollowupSkip('图片已发送或尝试过，已跳过');
@@ -445,13 +467,13 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         const latest = imageStep ? await sendPicture({...common, id:run.picture, verify, now, deliver,
           onReserve() {
             reserved = true;
-            write(logFile(env,expected),{...history(env,expected), pending:true, picture:true, time:now()});
+            write(logFile(env,expected),reservePart(history(env,expected),run.id,entry,now()));
             if (run.background) checkpoint(entry);
           }}) : await deliver({ ...common,
           parts: entry.messages.slice(entry.confirmed), text, reserve() {
             check(!reserved, '重复发送已拦截');
             const log = verify();
-            write(logFile(env, expected), { pending: true, hashes: [...log.hashes, fingerprint(text)], time: now() });
+            write(logFile(env, expected), reservePart(log,run.id,entry,now(),fingerprint(text)));
             reserved = true;
             if (run.background) checkpoint(entry);
             recordReplyUsage(1, env, now());
@@ -459,11 +481,13 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         check(reserved && latest && sameThread(latest, expected) && latest.mid && latest.mid !== expected.mid &&
           latest.direction === 'outgoing' && !latest.reason && (imageStep || latest.lastMsg === text), '发送结果未确认，请到原会话核实');
         const log = history(env, expected);
-        write(logFile(env, expected), { ...log, pending: false });
+        check(log.pending && log.attempt?.runId === run.id && log.attempt.confirmed === entry.confirmed &&
+          log.attempt.total === entry.total, '本地跟进进度已变化，请核实原会话');
+        write(logFile(env, expected), confirmPart(log));
         entry.item = { ...expected, ...latest, key: expected.key, title: expected.title, city: expected.city };
         entry.confirmed++;
         run.processingMs = (run.processingMs || 0) + Math.max(0,now()-started);
-        record('followup.confirmed','ok',{mid:latest.mid,confirmed:entry.confirmed});
+        record('followup.confirmed','ok',{mid:latest.mid,confirmed:entry.confirmed,round:log.rounds+1});
         entry.status = entry.confirmed === entry.total ? 'sent' : 'waiting';
       },lease);
     } catch (err) {

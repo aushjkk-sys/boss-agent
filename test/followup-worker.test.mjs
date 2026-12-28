@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { startWeb } from '../src/web/server.mjs';
 import { createFollowups } from '../src/core/followups.mjs';
 import { createFollowupStore } from '../src/core/followup-store.mjs';
+import { pickContacts } from '../src/web/followups.js';
 import { applyOwner } from '../src/core/apply-lock.mjs';
 import { inboxPageExpression } from '../src/core/chat.mjs';
 import { collectInboxPages, locateChatRow, locateInboxPage, FollowupError, FollowupSkip } from '../src/core/followup-page.mjs';
@@ -140,6 +141,39 @@ test('暂停可释放锁，服务重启从上次已确认的组合消息后继�
   assert.equal(b.config().activeRunId,null);
   const queue = JSON.parse(readFileSync(join(f.env.BOSS_JOB_HOME,'chats','followup-task','queue.json')));
   assert.ok(!queue.token && !queue.ticket);
+});
+
+test('跨页按公司选前 30 位，组合中断后只恢复原名单，下一轮换文案仍排除跟进过的人', async t => {
+  const f = setup(t,210);
+  for (const [i,row] of f.list.entries()) row.company='示例公司'+Math.floor(i/7);
+  const a=createFollowups(f.options);
+  const cfg=a.config();
+  const {settings}=a.save({...cfg,settings:{...cfg.settings,initiator:'me',onePerCompany:true,excludeFollowed:true,
+    mode:'sequence',templates:['第一条','第二条']}});
+  const {items}=await a.sync(opts);
+  const picked=pickContacts(items,{...settings,limit:30});
+  const preview=await a.preview({keys:picked.map(e=>e.key),settings,neverRepliedOnly:true,background:true});
+  assert.equal(preview.count,60);
+  assert.deepEqual([...new Set(preview.entries.map(e=>e.sourcePage))],[1,2,3]);
+  const {runId}=a.start({token:preview.token,background:true,confirm:true});
+  await f.step();
+  a.close();
+  const b=createFollowups(f.options);
+  assert.deepEqual(b.config().settings,settings);
+  b.control({runId,action:'resume',confirm:true});
+  for (let i=1;i<60;i++) await f.step();
+  const r=b.status({runId});
+  assert.equal(r.state,'done');
+  assert.equal(f.sent.length,60);
+  assert.equal(new Set(f.sent.map(e=>e.id)).size,30);
+  assert.ok(r.entries.every(e=>e.status==='sent' && e.confirmed===2));
+  const next=await b.sync(opts);
+  assert.equal(next.items.filter(e=>e.followed).length,30);
+  const followAgain=await b.preview({keys:next.items.filter(e=>e.followed).map(e=>e.key),
+    settings:{...settings,mode:'fixed',templates:['新的跟进文案']},neverRepliedOnly:true,background:true});
+  assert.equal(followAgain.token,null);
+  assert.ok(followAgain.entries.every(e=>/已有.*跟进/.test(e.reason)));
+  b.close();
 });
 
 test('中途出现新回复仅跳过该人，登录异常暂停，点击后回执不明则停止且重启也不补发',async t=>{

@@ -96,7 +96,7 @@ For a task or one-click application, opt in to send one picture after a verified
 
 The dedicated Chrome window briefly opens a chat tab. Let the connection settle and leave the conversation and draft untouched while the app selects the approved file through the chat toolbar. A preview or completed upload alone cannot confirm delivery. The app checks the delivery indicator, then matches the message ID, timestamp, sender, recipient and image type against the inbox and server history.
 
-Plans bind to the approved image digest. Replacing or deleting the file invalidates those plans. In one data directory, all three paths share a single attempt per recruiter and image. An uncertain image receipt stops delivery for manual review. A confirmed first contact still counts as successful.
+Plans bind to the approved image digest. Replacing or deleting the file invalidates those plans. In one data directory, all three paths share a single attempt per recruiter and image. An uncertain image is never resent. Only an independently verified, unchanged conversation can proceed to the next recipient under the error policy. A confirmed first contact still counts as successful.
 
 ### Excluding jobs
 
@@ -108,7 +108,7 @@ Any match vetoes an application before AI review or contact. Matching is literal
 
 Open **类型筛选** in **岗位筛选** or **任务中心**. Choose **宽松** (default) to keep unclassified listings and reject detected conflicts. **严格** also rejects unknown types. **不限制** ignores hiring type, as does leaving the type selection empty. All other filters and duplicate checks still apply. Selecting **校招** includes spring and autumn campus recruiting. Save preferences on the job list or change the setting for one task. Existing paused tasks retain the previous strict behavior.
 
-**智能补判** sends the title, experience field and a job description excerpt to the configured model only for unknown types after you confirm an application run. It may cost money. An inconclusive result skips the job. A failed request stops the run. Full JD review reuses its own classification. The local-only and keyword-only presets switch this option back to **宽松**. Logs separate conflicting types from missing ones.
+**智能补判** sends the title, experience field and a job description excerpt to the configured model only for unknown types after you confirm an application run. It may cost money. An inconclusive result skips the job. A failed request skips that job and counts as one error. Full JD review reuses its own classification. The local-only and keyword-only presets switch this option back to **宽松**. Logs separate conflicting types from missing ones.
 
 ### Choosing an AI mode
 
@@ -182,15 +182,17 @@ Leave the page count blank to turn pages until the last, empty or repeated page 
 
 Select **本次每家公司只投一个岗位** for one contact per company within a task. The dashboard groups displayed names ignoring whitespace, case and character width. Different names for related companies are counted separately. Only an actual contact attempt reserves the company, including when resuming across pages.
 
+Open **异常设置** in the top bar to set two independent thresholds for dashboard applications and HR follow-ups. By default a run skips isolated failures and stops at the third one, even across pauses. After five unreviewed exceptions across runs the dashboard suggests checking local logs at preview and completion. The reminder never blocks a start or interrupts a running task. Set either number to zero to disable that rule. Click **标为已查看** to acknowledge the displayed count without deleting logs or delivery records. Account, platform, recipient and storage safeguards still apply immediately.
+
 Click **核对并启动** to review the search scope and greeting settings. **确认启动海投** authorizes real first contacts for future matches in that scope. Sending a résumé image requires a separate opt-in for that task. Custom greetings require the platform's automatic greeting to be off. Keep Node.js and the dedicated browser running. You can close the dashboard, reopen it to view the latest 100 events, pause, resume or stop. A contact already in progress may finish when paused.
 
-Progress is saved in your local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or uncertain result stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
+Progress is saved in your local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or conflicting receipt stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
 
 AI is optional. Open **AI 配置** to paste a DeepSeek API key, enter a custom HTTPS base URL, key and model ID, or choose a local service. The endpoint must support non-streaming OpenAI-compatible Chat Completions. Preserve any required path such as `/v1`. Loopback services can use HTTP and omit the key. **测试连接** sends a short test message. Click **保存配置** to apply the settings immediately.
 
 Keys entered in the dashboard are saved in plaintext in `ai-config.json` in your local data directory. Do not share this file. Changing the endpoint never forwards the old key. Clearing the saved settings restores the environment configuration. The server supports `BOSS_JOB_AI_BASE_URL`, `BOSS_JOB_AI_API_KEY` and `BOSS_JOB_AI_MODEL`, with `DEEPSEEK_API_KEY` and `BOSS_JOB_DEEPSEEK_MODEL` retained for the default DeepSeek endpoint.
 
-Job classification sends the requested directions, job title, experience field and a filtered JD excerpt to the configured model. Classification errors stop the task. AI greetings also use an excerpt of your local résumé and fall back to a saved template if generation fails. External requests may incur charges.
+Job classification sends the requested directions, job title, experience field and a filtered JD excerpt to the configured model. Classification errors skip the affected posting and count toward the run limit. AI greetings also use an excerpt of your local résumé and fall back to a saved template if generation fails. External requests may incur charges.
 
 ### Apply from the local dashboard
 
@@ -204,7 +206,7 @@ Run `npm run web` and open [HR follow-ups](http://127.0.0.1:3721/#followups) wit
 
 The “未回复” tab shows conversations where you sent the most recent message. Choose “从未回复” to check whether the recruiter has ever replied. This refreshes the list, checks the two-way conversation flag and examines history across pages. It excludes unverified conversations and ignores platform-generated job and comparison cards. Each message in this selection requires a fresh check before sending.
 
-By default, follow up after 24 hours without a reply. Set the wait to zero to see recent conversations. Review the exact recipients and messages before confirming. The panel sends one message at a time, with pause and stop controls, a configurable interval of 3–60 seconds (default 10) and no local daily cap. Each send checks the account, thread, previous messages and any existing draft. An uncertain receipt stops the run without automatic retries. Only saving the plan changes the local defaults.
+By default, follow up after 24 hours without a reply. Set the wait to zero to see recent conversations. Review the exact recipients and messages before confirming. The panel sends one message at a time, with pause and stop controls, a configurable interval of 3–60 seconds (default 10) and no local daily cap. Each send checks the account, thread, previous messages and any existing draft. A missing receipt leaves that recipient pending without retries. Only independently verified, unchanged chats qualify for continuing to another recipient. Only saving the plan changes the local defaults.
 
 ### Greeting settings
 

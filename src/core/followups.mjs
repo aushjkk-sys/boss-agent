@@ -6,6 +6,7 @@ import { aiStatus } from './ai-config.mjs';
 import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
 import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart, recoverRounds } from './followup-rounds.mjs';
+import { matchesRound, planFor, roundGroups } from './followup-plan.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
 import { companyKey } from './company.mjs';
@@ -31,17 +32,33 @@ const safeMessage = err => err instanceof FollowupError || err instanceof Resume
   ? err.message : '浏览器或本地记录异常，请核实原会话';
 const minute = 60000;
 
-export function followupSettings(input) {
-  check(modes.includes(input?.mode), '请选择跟进方式');
-  const { mode, intervalSeconds, waitHours, initiator = 'any', excludeFollowed = false, onePerCompany = false } = input;
+function messagePlan(input, imageOnly) {
+  const mode = imageOnly ? 'fixed' : input?.mode;
+  const waitHours = input?.waitHours;
+  check(modes.includes(mode), '请选择跟进方式');
+  check(between(waitHours, 0, 720), '等待时长应为 0～720 小时的整数');
+  const { templates } = validateGreetingSettings({ mode:'template', templates:imageOnly ? defaults.templates : input.templates });
+  check(templates.length <= 3 && (mode !== 'sequence' || templates.length >= 2), '请保留 1～3 条模板，组合模式至少需要两条');
+  return { mode, waitHours, templates };
+}
+
+export function followupSettings(input, { imageOnly = false } = {}) {
+  const { mode, waitHours, templates } = messagePlan(input,imageOnly);
+  const { intervalSeconds, initiator = 'any', excludeFollowed = false, onePerCompany = false, round = 'all', roundPlans = {} } = input;
   check(typeof excludeFollowed === 'boolean', '排除已跟进选项无效');
   check(typeof onePerCompany === 'boolean', '每家公司限选一位的选项无效');
   check(['any','me','hr'].includes(initiator), '请选择有效的会话发起人');
-  check(between(waitHours, 0, 720), '等待时长应为 0～720 小时的整数');
   check(between(intervalSeconds, 3, 60), '消息间隔应为 3～60 秒的整数');
-  const { templates } = validateGreetingSettings({ mode: 'template', templates: input.templates });
-  check(templates.length <= 3 && (mode !== 'sequence' || templates.length >= 2), '请保留 1～3 条模板，组合模式至少需要两条');
-  return { mode, waitHours, intervalSeconds, templates, initiator, excludeFollowed, onePerCompany };
+  check(['all','review',...roundGroups].includes(round), '请选择有效的跟进轮次');
+  check(!excludeFollowed || ['all','1'].includes(round), '排除已跟进只能用于全部或第一轮');
+  check(roundPlans && typeof roundPlans === 'object' && !Array.isArray(roundPlans) &&
+    Object.keys(roundPlans).every(key => roundGroups.includes(key)), '分轮方案无效，请重新设置');
+  const plans = {};
+  for (const key of roundGroups) {
+    if (Object.hasOwn(roundPlans,key)) plans[key] = messagePlan(roundPlans[key],imageOnly);
+  }
+  return { mode, waitHours, intervalSeconds, templates, initiator, excludeFollowed, onePerCompany,
+    ...(round !== 'all' && {round}), ...(Object.keys(plans).length && {roundPlans:plans}) };
 }
 
 // Disabled filters must not invalidate a paused task from an older version.
@@ -340,13 +357,14 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     const picture = imageId(requested);
     check(typeof imageOnly === 'boolean' && (!imageOnly || picture), '只发送图片时需要选择图片简历');
     requireImage(env,picture);
-    const settings = followupSettings(imageOnly ? {...raw,mode:'fixed',templates:defaults.templates} : raw);
+    const settings = followupSettings(raw,{imageOnly});
     check(typeof background === 'boolean', '跟进运行方式无效');
     const max = background && snapshot.all ? snapshot.list.length : 50;
     check(Array.isArray(keys) && between(keys.length, 1, max) && keys.length === new Set(keys).size, '请选择已同步的不同会话，超过 50 位请使用全部会话后台跟进');
     const byKey = new Map(snapshot.list.map(i => [i.key,i]));
     const selected = keys.map(key => byKey.get(key));
     check(selected.every(Boolean), '会话选择已失效，请重新同步');
+    check(selected.every(e => matchesRound(e,settings.round)), '名单包含不符合本次跟进轮次的 HR，请重新选择');
     if (settings.onePerCompany) {
       const companies = selected.map(e => companyKey(e.company));
       check(companies.every(Boolean) && new Set(companies).size === selected.length,
@@ -357,7 +375,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     check(typeof neverRepliedOnly === 'boolean', '跟进筛选无效，请重新同步');
     if (neverRepliedOnly) check(selected.every(e => e.direction === 'outgoing' && e.replyHistory === 'never'),
       '名单包含曾回复或历史未核实的 HR，请重新筛选「从未回复」');
-    const model = settings.mode === 'ai' ? aiStatus(env) : null;
+    const model = selected.some(e=>planFor(settings,e).mode === 'ai') ? aiStatus(env) : null;
     if (model) {
       check(generateAI === true && model.available, '请先在「AI 配置」设置模型服务，再主动生成预览');
       check(apiVersion === undefined || apiVersion === model.version, 'AI 设置已变化，请刷新后再预览');
@@ -369,7 +387,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       let count = 0;
       for (const item of selected) {
         identifyJob(item);
-        let reason = dueReason(item, settings, now(), includeReplies === true);
+        const effective = planFor(settings,item);
+        let reason = dueReason(item, effective, now(), includeReplies === true);
         let messages = [];
         const log = !reason && history(env,item);
         if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(log))) {
@@ -378,14 +397,16 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         if (!reason && item.historyVersion !== settingsVersion(log)) reason = '该 HR 的跟进记录已变化，请重新同步';
         if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
         if (!reason) {
-          if (model) check(aiStatus(env).version === model.version, 'AI 设置已变化，请刷新后再预览');
-          if (!imageOnly) messages = await draft(item, settings, generate, env);
+          if (effective.mode === 'ai') check(aiStatus(env).version === model.version, 'AI 设置已变化，请刷新后再预览');
+          if (!imageOnly) messages = await draft(item, effective, generate, env);
           reason = duplicate(item, messages, log, previous);
         }
         const total = reason ? 0 : messages.length + Number(!!picture);
-        record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture,initiator:settings.initiator});
+        record('followup.preview',reason ? 'skip' : 'ok',{reason,total,imageOnly,hasImage:!!picture,initiator:settings.initiator,
+          round:item.nextRound,mode:effective.mode});
         count += total;
-        entries.push({ item, total, historyVersion:item.historyVersion, sourcePage:item.sourcePage, neverRepliedOnly:item.replyHistory === 'never',
+        entries.push({ item, total, mode:effective.mode, waitHours:effective.waitHours, historyVersion:item.historyVersion,
+          sourcePage:item.sourcePage, neverRepliedOnly:item.replyHistory === 'never',
           messages: reason ? [] : messages, reason, confirmed: 0, status: reason ? 'skipped' : 'waiting' });
       }
       const token = count ? randomUUID() : null;
@@ -393,7 +414,9 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         day: dateKey(now()), version: configVersion(load()), until: now() + 10 * minute };
       return { token, count, quota: q, background, intervalSeconds: settings.intervalSeconds, imageId:picture, initiator:settings.initiator,
         excludeFollowed:settings.excludeFollowed, onePerCompany:settings.onePerCompany,
-        entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, hasImage:!!picture && !e.reason, reason: e.reason })) };
+        round:settings.round || 'all',
+        entries: entries.map(e => ({ ...publicItem(e.item), mode:e.mode, waitHours:e.waitHours, messages: e.messages,
+          hasImage:!!picture && !e.reason, reason: e.reason })) };
     } finally { working = false; }
   }
 
@@ -467,7 +490,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     const current = run.ticket, started = now();
     const expected = entry.item, text = entry.messages[entry.confirmed];
     const imageStep = !!run.picture && entry.confirmed === entry.messages.length;
-    identify({runId:run.id,mode:run.settings.mode,page:entry.sourcePage,index:run.entries.indexOf(entry)+1,step:entry.confirmed+1,
+    identify({runId:run.id,mode:entry.mode || run.settings.mode,round:expected.nextRound,
+      page:entry.sourcePage,index:run.entries.indexOf(entry)+1,step:entry.confirmed+1,
       total:entry.total,hasImage:imageStep,history:entry.neverRepliedOnly,initiator:run.settings.initiator,previousMid:expected.mid});
     identifyJob(expected);
     record('followup.preflight','start');
@@ -483,7 +507,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');
       const log = history(env, expected);
       if (imageStep && reserved) return log; // Only this in-flight image may confirm its own dialog.
-      if (!sameProgress(log,run.id,entry) ||
+      if (!matchesRound(expected,run.settings.round) || !sameProgress(log,run.id,entry) ||
           (run.settings.excludeFollowed && (log.picture || log.hashes.length !== entry.confirmed))) {
         throw new FollowupSkip('该 HR 的跟进记录已变化，已跳过');
       }

@@ -139,6 +139,69 @@ test('排除已跟进可保存，兼容旧方案指纹，不因换模板或只�
   assert.equal((await plan({excludeFollowed:false})).count,1);
 });
 
+test('按下一轮筛选，第四轮以上保留实际数字，保存方案和重启后仍生效',async t=>{
+  const {service,options,items,home,advance} = setup(t);
+  const cfg = service.config();
+  const settings = {...cfg.settings,round:'2',roundPlans:{'2':{mode:'fixed',waitHours:48,templates:['二次跟进']}}};
+  for (const bad of [{round:2},{round:'5'},{excludeFollowed:true},{roundPlans:[]},{roundPlans:{all:{}}},
+    {roundPlans:{'2':{...settings.roundPlans['2'],waitHours:-1}}},{roundPlans:{'4+':{...settings.roundPlans['2'],mode:'sequence'}}}]) {
+    assert.throws(()=>followupSettings({...settings,...bad}));
+  }
+  assert.deepEqual(service.save({...cfg,settings}).settings,settings);
+  assert.deepEqual(createFollowups(options).config().settings,settings);
+  const {items:rows} = await service.sync();
+  const keys = [rows[0].key];
+  await assert.rejects(service.preview({keys,settings}),/跟进轮次/);
+  for (let i=1;i<=5;i++) {
+    const row = (await service.sync()).items[0];
+    assert.equal(row.nextRound,i);
+    const round = i < 4 ? String(i) : '4+';
+    const p = await service.preview({keys:[row.key],settings:{...settings,round,templates:['第'+i+'次']}});
+    assert.equal(p.round,round);
+    assert.equal(p.count,1);
+    assert.equal(p.entries[0].messages[0],i === 2 ? '二次跟进' : '第'+i+'次');
+    const result = await service.next(service.start({token:p.token,confirm:true}));
+    assert.equal(result.entries[0].round,i);
+    advance(50*hour);
+  }
+  const row = (await service.sync()).items[0];
+  const p = await service.preview({keys:[row.key],settings:{...settings,round:'4+',templates:['最后一轮']}});
+  const file = join(home,'chats','followups',recruiterKey(items[0])+'.json');
+  writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file)),rounds:6}));
+  const result = await service.next(service.start({token:p.token,confirm:true}));
+  assert.equal(result.entries[0].status,'skipped');
+  assert.match(result.entries[0].reason,/已变化/);
+});
+
+test('全部轮次对每位 HR 分别应用等待时间、组合模板和 AI 授权，只发图不调用模型',async t=>{
+  const seen = [];
+  const f = setup(t,[1,2,3].map(i=>conversation(raw(i))),{generate:async job=>{seen.push(job.company);return '想进一步了解岗位职责。';}});
+  const {service,home,items,env,plan,advance} = f;
+  const dir = join(home,'chats','followups');
+  mkdirSync(dir,{recursive:true});
+  for (const rounds of [1,2]) writeFileSync(join(dir,recruiterKey(items[rounds])+'.json'),
+    JSON.stringify({pending:false,rounds,hashes:Array(rounds).fill('a'.repeat(64)),time:items[rounds].time}));
+  const plans = {roundPlans:{'2':{mode:'sequence',waitHours:48,templates:['您好，{公司}','还在招聘吗？']},
+    '3':{mode:'ai',waitHours:72,templates:['第三轮']}}};
+  const img = await plan(plans,{imageOnly:true,imageId:picture(env)});
+  assert.equal(img.count,1);
+  assert.deepEqual(seen,[]);
+  env.DEEPSEEK_API_KEY='test-only';
+  await assert.rejects(plan(plans),/主动生成/);
+  const p = await plan(plans,{generateAI:true});
+  assert.equal(p.count,1);
+  assert.deepEqual(seen,[]);
+  advance(36*hour);
+  const ready = await plan(plans,{generateAI:true});
+  assert.equal(ready.count,4);
+  assert.deepEqual(ready.entries.map(e=>e.waitHours),[24,48,72]);
+  assert.deepEqual(ready.entries[1].messages,['您好，公司2','还在招聘吗？']);
+  assert.deepEqual(seen,['公司3']);
+  let r = service.start({token:ready.token,confirm:true});
+  for (let i=0;i<4;i++) {r=await service.next(r); advance(10000);}
+  assert.deepEqual((await service.sync()).items.map(e=>e.nextRound),[2,3,4]);
+});
+
 test('每家公司限一位按后端公司名校验，兼容全角、空格和英文大小写，允许同一人发组合',async t => {
   const items = ['ＡＢ 科技','ab科技','AB科技杭州','星河'].map((company,i) => ({...conversation(raw(i+1)),company}));
   const {service,plan,advance,sent} = setup(t,items);

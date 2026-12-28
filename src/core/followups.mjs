@@ -9,6 +9,7 @@ import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart, recover
 import { matchesRound, planFor, roundGroups } from './followup-plan.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
+import { workbenchBlock } from './workbench.mjs';
 import { companyKey } from './company.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
@@ -313,6 +314,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         if (bosses.get(e.bossId) !== 1 || jobs.get(e.jobId) !== 1) reason = '会话身份不唯一';
         if (job?.recruiterKey && job.recruiterKey !== recruiterKey(e)) reason = '招聘者与投递记录不一致';
         if (['pending', 'ignored', 'interview'].includes(job?.status)) reason = '该岗位待核实、已忽略或已进入面试';
+        reason ||= workbenchBlock(env,e.jobId);
         reason = roundProblem(log) || reason;
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: hasFollowup(log),
@@ -388,7 +390,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       for (const item of selected) {
         identifyJob(item);
         const effective = planFor(settings,item);
-        let reason = dueReason(item, effective, now(), includeReplies === true);
+        let reason = dueReason(item, effective, now(), includeReplies === true) || workbenchBlock(env,item.jobId);
         let messages = [];
         const log = !reason && history(env,item);
         if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(log))) {
@@ -505,6 +507,8 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const job = loadTracker(env, { warn: fail }).jobs[expected.jobId];
       if (['pending', 'ignored', 'interview'].includes(job?.status) ||
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');
+      const blocked = workbenchBlock(env,expected.jobId);
+      if (blocked) throw new FollowupSkip(blocked);
       const log = history(env, expected);
       if (imageStep && reserved) return log; // Only this in-flight image may confirm its own dialog.
       if (!matchesRound(expected,run.settings.round) || !sameProgress(log,run.id,entry) ||

@@ -12,6 +12,7 @@ import { generateFollowup, settingsVersion } from '../src/core/greetings.mjs';
 import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
 import { replyLogFile, trackerFile } from '../src/core/paths.mjs';
 import { recruiterKey } from '../src/core/tracker.mjs';
+import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
 const start = new Date(2026, 11, 26, 12).getTime();
@@ -411,6 +412,41 @@ test('旧版消息上限不截断跟进组合，使用保存的跟进间隔，�
   assert.equal(run.state, 'done');
   assert.equal(run.quota.used, 94);
   assert.equal(sent.length,4);
+});
+
+test('工作台在同步、预览、执行前以及实际发送前拦截新进展，手动录入不影响同名 BOSS 岗位',async t=>{
+  let beforeReserve;
+  const f=setup(t,[1,2,3,4,5].map(i=>conversation(raw(i))),{
+    deliver:async ({expected,reserve,text})=>{
+      if(expected.jobId==='job-4') beforeReserve();
+      reserve();
+      f.sent.push(expected.jobId);
+      return {...expected,mid:'ok',lastMsg:text,direction:'outgoing'};
+    },
+  });
+  const jobs=f.items.map(e=>({id:e.jobId,status:'applied',company:e.company,title:'开发',updatedAt:'2026-02-10'}));
+  const rows=listWorkbench(f.env,jobs);
+  const mark=(index,stage)=>saveWorkbench(f.env,{...rows[index],stage},()=>jobs);
+  mark(0,'exam');
+  const synced=await f.service.sync();
+  assert.match(synced.items[0].reason,/工作台.*笔试/);
+  mark(1,'r2');
+  const preview=await f.service.preview({keys:synced.items.slice(1).map(e=>e.key),settings:f.service.config().settings});
+  assert.match(preview.entries[0].reason,/工作台.*二面/);
+  const run=f.service.start({token:preview.token,confirm:true});
+  mark(2,'offer');
+  beforeReserve=()=>mark(3,'failed');
+  saveWorkbench(f.env,{...rows[4],key:'manual-9f9c7487-9c8b-43c7-a213-c07bb239a829',stage:'r3'},()=>jobs);
+  const a=await f.service.next(run);
+  const b=await f.service.next(a);
+  const c=await f.service.next(b);
+  assert.deepEqual(c.entries.map(e=>e.status),['skipped','skipped','skipped','sent']);
+  assert.deepEqual(f.sent,['job-5']);
+  assert.equal(workbenchBlock(f.env,'job-5'),'');
+  saveWorkbench(f.env,{...rows[4],archived:true},()=>jobs);
+  assert.match(workbenchBlock(f.env,'job-5'),/已归档/);
+  writeFileSync(join(f.home,'workbench',rows[4].key+'.json'),'{');
+  assert.match(workbenchBlock(f.env,'job-5'),/无法核实/);
 });
 
 test('预览后有新消息或本地已标记面试时跳过，不能在请求里替换文案或收件人', async t => {

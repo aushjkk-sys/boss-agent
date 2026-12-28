@@ -62,10 +62,12 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
     assert.ok(results.includes(value),value);
   }
   for (const id of ['followComplete','followRecent','followCancelScan','followLast','followTaskLink',
-    'followPickCount','followPickFirst','followOnePerCompany','followExcludeFollowed','followAvailable']) {
+    'followPickCount','followPickFirst','followOnePerCompany','followExcludeFollowed','followAvailable',
+    'followRounds','followRoundCustom','followPlanHint','followPlanWarning']) {
     assert.ok(html.includes('id="'+id+'"'),id);
   }
   assert.ok(!html.includes('确认发送后留在跟进页'));
+  assert.match(html,/第一轮、第二轮如何计算[\s\S]+全部确认后合计一轮[\s\S]+48、72、96 小时/);
   const notices = results.split('id="guide-contact-notices"')[1].split('</section>')[0];
   for (const word of ['测试账号实投','3 次任务 · 84 次尝试','确认沟通 82 人','78 个公司名','本机累计 152 次',
     '已沟通 150 位','调试期间恢复 3 次','单次启动离线回放','120 次提醒只确认 1 次','尚未从零连续实投 150 家']) {

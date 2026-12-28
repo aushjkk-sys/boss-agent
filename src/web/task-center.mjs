@@ -19,6 +19,7 @@ import { typeMode, TYPE_CONFLICT, TYPE_UNKNOWN } from './job-types.js';
 import { bindRunPage, connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
 import { check, cityKey, companyKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, decisionReason, judgeMissingType } from './task-rules.mjs';
 import { activeState, createTaskStore, publicTask } from './task-store.mjs';
+import { ItemError, exceptionStatus, newExceptions, noteException } from '../core/task-exceptions.mjs';
 
 const normalTimer = (fn, ms) => {
   const timer = setTimeout(fn, ms);
@@ -97,8 +98,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     check(account, '请先登录 BOSS 直聘，再核对任务');
     checkAvailable();
     const token = randomUUID();
-    plan = { config, account, token, version, expires:now() + 10 * 60000 };
-    return { config, token, total:totalGroups(config), mode:settings.mode, modelLabel,
+    const policy = exceptionStatus(env);
+    plan = { config, account, token, version, exceptions:newExceptions(policy), expires:now() + 10 * 60000 };
+    return { config, token, policy, total:totalGroups(config), mode:settings.mode, modelLabel,
       interval:settings.intervalSeconds, parts:settings.sequence?.length,
       templates:settings.mode === 'platform' ? [] : settings.mode === 'sequence'
         ? settings.sequence.map(i => settings.templates[i]) : settings.templates };
@@ -106,11 +108,11 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   async function start({ token, confirm, imageId:approved }) {
     checkAvailable();
     check(confirm === true && token && plan?.token === token && plan.expires > now(), '请重新核对任务后确认启动');
-    const { config, version, account } = plan;
+    const { config, version, account, exceptions } = plan;
     check(imageId(approved) === imageId(config.imageId),'请重新核对图片简历');
     plan = null;
     const task = { schema:1, id:randomUUID(), config, version, account, created:now(), group:0, page:1,
-      counts:initialCounts(), queue:[], ids:[], signatures:[], log:[], nextAt:0, nextSearch:0,
+      counts:initialCounts(), exceptions, queue:[], ids:[], signatures:[], log:[], nextAt:0, nextSearch:0,
       loaded:false, more:false, pending:false, state:'new', current:'' };
     return launch(task);
   }
@@ -145,6 +147,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         task.version = settingsFor(task.config, env).version;
       }
       current = task;
+      task.exceptions ??= newExceptions(exceptionStatus(env));
       identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId,...typeContext(task.config.prefs)});
       record(fresh ? 'task.created' : 'task.resumed');
       if (!fresh && task.reason?.includes(PAUSE_REASON) && task.priorPending && task.config.mode === 'platform') {
@@ -379,10 +382,14 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
             if (config.ai) {
               await verifyIdentity(task, session.port);
               let decision;
-              try { decision = await judge(live, config.prefs, env); }
-              catch (err) { failure('ai.judge',err); throw new Error('AI 判断失败'); }
+              try {
+                decision = await judge(live, config.prefs, env);
+                excluded = decisionReason(decision, config.prefs, card);
+              } catch (err) {
+                failure('ai.judge',err);
+                throw new ItemError('AI 判断失败，未投递该岗位');
+              }
               verify(task);
-              excluded = decisionReason(decision, config.prefs, card);
               if (!excluded && typeMode(config.prefs) === 'loose' && !decision.types.length && !typeHints(card, config.prefs).length) {
                 task.counts.typeKept = (task.counts.typeKept || 0) + 1;
               }
@@ -408,6 +415,20 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       },
     });
     const entry = outcome.results[0];
+    async function abandon(reason,delivery) {
+      try {
+        await verifyIdentity(task,session.port);
+        bindRunPage(session,pageId);
+      } catch (err) {
+        if (err === interrupted && !task.pending) throw interrupted;
+        throw Object.assign(new Error(err.message,{cause:err}),{delivery});
+      }
+      const stop = noteException(env,task,reason);
+      if (stop) {
+        task.issue = {trace:currentTrace(),label:label(card),delivery};
+        finish(task,'stopped',stop);
+      }
+    }
     if (outcome.aborted && !entry?.attachment && !entry?.stopReason) {
       if (entry?.status === 'pending') { task.pending = true; task.counts.pending = (task.priorPending || 0) + 1; }
       if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
@@ -417,22 +438,19 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
         task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
       }
-      if (entry?.isolatedReceipt && task.pending) {
-        try {
-          await verifyIdentity(task,session.port);
-          bindRunPage(session,pageId);
-        } catch (err) {
-          throw Object.assign(new Error(err.message,{cause:err}),{delivery:error.delivery});
-        }
+      if ((entry?.isolatedReceipt && task.pending) || (entry?.itemFailure && !task.pending)) {
+        const note = deliveryReason(task.pending ? '本岗回执待核实，已跳过剩余发送' : entry.reason,error.delivery);
+        await abandon(note,error.delivery);
         // Keep the attempt in both the job ledger and the task's limit.
         // Checkpoint only after dropping this job, never queue it for retry.
-        task.priorPending = task.counts.pending;
+        if (task.pending) {
+          task.priorPending = task.counts.pending;
+          record('task.receiptPending','pending',{reason:note,counts:task.counts,result:'isolated'});
+        }
         task.pending = false;
         task.queue.shift();
         task.nextAt = now() + randomApplyDelayMs(random);
-        const note = deliveryReason('本岗回执待核实，已跳过剩余发送',error.delivery);
         log(task,now,label(card),note,'warn');
-        record('task.receiptPending','pending',{reason:note,counts:task.counts,result:'isolated'});
         return;
       }
       throw error;
@@ -461,9 +479,16 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       log(task, now, label(card), picture ? note + '。' + picture.reason : note,
         !picture || picture.status === 'sent' ? 'ok' : picture.status === 'skipped' ? 'skip' : 'warn');
       if (picture) {
+        // The text is already confirmed. A subsequent image or page error
+        // must never reserve a second slot for this contact.
+        task.pending = false;
+        task.counts.pending = task.priorPending || 0;
         task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
         task.counts.pictures[picture.status]++;
-        if (outcome.aborted) {
+        if (outcome.aborted && picture.isolated) {
+          await abandon(deliveryReason(picture.reason,delivery),delivery);
+        } else if (outcome.aborted) {
+          noteException(env,task,picture.reason,{critical:true});
           task.issue = {trace:currentTrace(),label:label(card),delivery};
           finish(task,'stopped',deliveryReason(picture.reason,delivery));
         }
@@ -499,6 +524,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
           confirmed:delivery?.confirmed,total:delivery?.total,attemptedCount:delivery?.attempted});
         const reason = reasonFor(err);
         const why = delivery ? deliveryReason(reason,delivery) : reason;
+        if (err !== interrupted && !/沟通.*上限|最后一次沟通/.test(reason)) noteException(env,task,why,{critical:true});
         if (task.current) log(task, now, task.current, why, 'warn');
         const pause = reason === PAUSE_REASON && task.state !== 'stopping';
         finish(task, pause ? 'paused' : 'stopped', why);

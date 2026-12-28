@@ -16,6 +16,7 @@ import { classifyTaskJob, classifyJobType, saveGreetingSettings, loadGreetingSet
 import { searchTaskPage } from '../src/core/search.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
 import { IsolatedReceiptError } from '../src/core/first-chat.mjs';
+import { ItemError, exceptionStatus, saveExceptionSettings } from '../src/core/task-exceptions.mjs';
 import { LAST_REASON, PAUSE_REASON } from '../src/core/contact-guard.mjs';
 import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
@@ -645,9 +646,10 @@ test('不选类型时补判不要求模型，逐岗 AI 已开时不重复调用�
   assert.equal(done.counts.typeChecks,undefined);
 });
 
-test('智能补判调用失败或返回非法类型时停止，未尝试沟通',async t=>{
+test('设置一次即停时，智能补判调用失败或返回非法类型时停止，未尝试沟通',async t=>{
   for (const judgeType of [async()=>{throw Error('private-model-error');},async()=>({types:['非法类型']}),async()=>({})]) {
     const f=fixture(t,{search:async()=>page([raw('a',{exp:''})]),judgeType});
+    saveExceptionSettings(f.env,{stopAfter:1,remindAfter:5});
     f.env.DEEPSEEK_API_KEY='test-key';
     await f.start({prefs:{...params.prefs,jobTypes:['校招'],jobTypeMode:'smart'}});
     const stopped=await f.drain();
@@ -684,9 +686,58 @@ test('后台规则检查和可选的 AI 判断均在点击前完成，模型报�
   const stopped=await f.drain();
   assert.equal(judged,3);
   assert.deepEqual(f.sent.map(s=>s.id),['b']);
-  assert.equal(stopped.state,'stopped');
-  assert.match(stopped.reason,/AI 判断失败/);
+  assert.equal(stopped.state,'done');
+  assert.equal(stopped.exceptions.count,1);
+  assert.ok(stopped.log.some(row=>/AI 判断失败/.test(row.note)));
   assert.doesNotMatch(JSON.stringify(stopped),/private-|test-key/);
+});
+
+test('海投按整轮累计异常，成功不清零，暂停和重启后沿用预览时的次数',async t=>{
+  const f=fixture(t,{search:async()=>page(['a','b','c','d','e'].map(id=>raw(id))),
+    detail:async(_,card)=>{
+      if (card.id==='a' || card.id==='d') throw new ItemError('详情超时');
+      return card.id==='b' ? null : card;
+    }});
+  saveExceptionSettings(f.env,{stopAfter:2,remindAfter:2});
+  const plan = await f.center.preview(params);
+  saveExceptionSettings(f.env,{stopAfter:0,remindAfter:2});
+  const {id} = await f.center.start({token:plan.token,confirm:true});
+  await f.step(); await f.step();
+  const paused = await f.center.control({action:'pause',id});
+  assert.equal(paused.exceptions.count,1);
+  assert.equal(paused.counts.attempted,0);
+  assert.equal(exceptionStatus(f.env).unread,1);
+  const other=createTaskCenter(f.deps);
+  t.after(()=>other.close());
+  await other.control({action:'resume',id,confirm:true});
+  const result=await f.drain();
+  assert.equal(result.state,'stopped');
+  assert.equal(result.exceptions.count,2);
+  assert.equal(result.counts.filtered,1);
+  assert.equal(result.left,1);
+  assert.match(result.reason,/2 次异常.*详情超时/);
+  assert.deepEqual(f.sent.map(j=>j.id),['c']);
+  assert.equal(exceptionStatus(f.env).due,true);
+  assert.equal((await other.preview(params)).policy.unread,2);
+  assert.equal(f.waits[2],8000);
+  assert.equal(exceptionStatus(f.env).total,2);
+});
+
+test('可独立核实的缺回执与详情失败共用次数，不补发、不多占名额',async t=>{
+  const ids=[];
+  const f=fixture(t,{contact:async(job,o)=>{
+    if (job.id==='a') throw new ItemError('此岗位未加载完成');
+    o.reserve();ids.push(job.id);throw pendingGreeting();
+  }});
+  saveExceptionSettings(f.env,{stopAfter:2,remindAfter:3});
+  await f.start({mode:'template'});
+  const done=await f.drain();
+  assert.equal(done.state,'stopped');
+  assert.equal(done.counts.pending,1);
+  assert.equal(done.counts.attempted,1);
+  assert.equal(done.exceptions.count,2);
+  assert.deepEqual(ids,['b']);
+  assert.equal(loadTracker(f.env).jobs.b.status,'pending');
 });
 
 test('临时选择组合招呼不修改全局设置，保持原消息顺序和间隔', async t => {

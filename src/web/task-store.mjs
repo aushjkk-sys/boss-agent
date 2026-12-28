@@ -95,6 +95,7 @@ export function publicTask(task, ownerPort, now, details = false) {
   const total = totalGroups(config);
   const group = groupAt(config, Math.min(total - 1, task.group));
   return { id, state, name:config.name, created, updated, counts, reason, total, issue:task.issue,
+    exceptions:task.exceptions && {...task.exceptions},
     ...(!details && config.onePerCompany ? {onePerCompany:true} : {}),
     completed:task.group, ...group, page:task.page, left:task.queue.length,
     phase:activeState(state) ? task.phase : '', current:task.current || '',

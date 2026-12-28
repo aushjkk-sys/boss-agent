@@ -37,17 +37,46 @@ export function expectLatest(items, expected, { neverRepliedOnly = false, initia
   return item;
 }
 
-async function checkPage(cdp) {
-  const state = await evalJs(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
+function checkRisk(state) {
   const risk = detectRiskState(state || {});
   if (risk.risk) record('platform.stop','warn',{code:risk.type,reason:risk.reason});
   if (risk.risk) stop(risk.reason);
+}
+async function checkPage(cdp) {
+  const state = await evalJs(cdp, PAGE_RISK_EXPR, { timeoutMs: 3500 });
+  checkRisk(state);
   if (!state?.href?.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化');
+}
+
+// Only the initial read may wait through a navigation. Never retry a list
+// request, completed page, risk signal or any step of a send.
+export async function waitForInboxReady(probe, { cancelled = () => false, wait = sleep, now = Date.now } = {}) {
+  const start = now();
+  for (let attempt = 1; ; attempt++) {
+    if (cancelled()) stop('已取消同步，未发送消息');
+    let state;
+    try { state = await probe(); }
+    catch (err) {
+      if (!/execution context was destroyed|cannot find context with specified id|cannot find default execution context/i.test(err.message)) throw err;
+    }
+    checkRisk(state);
+    if (state?.href && state.href !== 'about:blank') {
+      if (!state.href.startsWith('https://www.zhipin.com/')) stop('BOSS 页面已变化，请切回专用浏览器中的 BOSS 页面后重新同步');
+      if (['interactive','complete'].includes(state.readyState)) {
+        if (attempt > 1) record('inbox.ready','ok',{step:attempt,elapsedMs:now()-start});
+        return;
+      }
+    }
+    if (attempt === 1) record('inbox.ready','start',{reason:'等待专用浏览器完成页面加载'});
+    if (attempt >= 21 || now()-start >= 8000) stop('等待 BOSS 页面加载超时，请检查专用浏览器和网络后重新同步');
+    await wait(400);
+  }
 }
 
 async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null,
   page = 1, recent = false, progress = () => {}, cancelled = () => false } = {}) {
   await checkPage(cdp);
+  if (cancelled()) stop('已取消同步，未发送消息');
   const result = await evalJs(cdp, inboxPageExpression(page), { timeoutMs: 10000 });
   if (result?.code !== 0) record('inbox.response','warn',{code:result?.code,reason:result?.error});
   if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
@@ -147,19 +176,36 @@ export async function locateInboxPage(expected, readPage) {
 const currentList = (cdp, expected, options) => locateInboxPage(expected,
   page => readList(cdp,{...options,page}));
 
-async function usingProfile(env, task) {
+async function usingProfile(env, task, syncOptions) {
   const port = readRuntime(env)?.port;
   const identity = port && await sessionIdentity(env, port);
   if (!identity) stop('请先在专用浏览器登录 BOSS');
-  const target = (await listTargets(port)).find(t => t.type === 'page' && t.url.startsWith('https://www.zhipin.com/') &&
-    !t.url.startsWith('https://www.zhipin.com/web/user/'));
-  if (!target) stop('请先打开已登录的 BOSS 网页');
   const cdp = new CDP();
   async function verify() {
     if (readRuntime(env)?.port !== port || await sessionIdentity(env, port) !== identity) stop('登录账号已变化，请重新同步会话');
   }
   try {
-    await cdp.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
+    const connect = async () => {
+      const pages = (await listTargets(port)).filter(t => t.type === 'page');
+      const target = pages.find(t => t.url.startsWith('https://www.zhipin.com/') &&
+        !t.url.startsWith('https://www.zhipin.com/web/user/'));
+      if (!target) {
+        if (pages.some(t => t.url.startsWith('https://www.zhipin.com/web/user/'))) stop('请先在专用浏览器登录 BOSS');
+        if (syncOptions && (!pages.length || pages.some(t => t.url === 'about:blank'))) return false;
+        stop('请先打开已登录的 BOSS 网页');
+      }
+      await cdp.open(target.webSocketDebuggerUrl, { timeoutMs: 4000 });
+      return true;
+    };
+    if (syncOptions) {
+      let connected = false;
+      await waitForInboxReady(async () => {
+        connected ||= await connect();
+        if (!connected) return null;
+        return evalJs(cdp, '({...'+PAGE_RISK_EXPR+',readyState:document.readyState})', {timeoutMs:3500});
+      },syncOptions);
+      await verify();
+    } else await connect();
     return await task({ cdp, port, identity, verify });
   } finally { cdp.close(); }
 }
@@ -177,7 +223,7 @@ export function readFollowupInbox(env, { checkHistory = false, checkInitiator = 
     },{all,onProgress});
     await verify();
     return { identity, ...result };
-  });
+  },{cancelled});
 }
 
 // Runs in a dedicated BOSS tab. The name is only a lookup hint. Before any

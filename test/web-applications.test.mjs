@@ -11,6 +11,7 @@ import { withApplyLock } from '../src/core/apply-lock.mjs';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { createApplications, readApplicationDetail } from '../src/web/applications.mjs';
 import { LAST_REASON } from '../src/core/contact-guard.mjs';
+import { IsolatedReceiptError } from '../src/core/first-chat.mjs';
 import { diagnosticScope } from '../src/core/diagnostics.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
@@ -66,6 +67,53 @@ test('一键海投在同一轮复用原标签页，禁止自动切换到其他 B
   assert.match(run.reason,/标签页/);
   assert.deepEqual(f.sent.map(e=>e.id),['a','b']);
   assert.doesNotMatch(JSON.stringify(run),/first-page|different-page/);
+});
+
+test('一键海投保留缺回执的原岗位和文字进度，下一张票只能按原间隔处理下一个岗位',async t=>{
+  const ids=[];
+  const f=fixture(t,{options:{contact:async(job,o)=>{
+    o.reserve();ids.push(job.id);
+    if (job.id==='a') throw Object.assign(new Error('组合发送中断',{cause:new IsolatedReceiptError('发送结果待核实')}),
+      {confirmedCount:1,attemptedCount:2,greetingAttempted:true,contactClicked:true});
+    return 'contacted';
+  }}});
+  saveGreetingSettings(sequence,f.env);
+  const job=await f.start({limit:2});
+  const first=await diagnosticScope(f.env,'web','applications/next',()=>f.app.next(job));
+  assert.equal(first.state,'running');
+  assert.equal(first.entries[0].status,'pending');
+  assert.ok(first.entries[0].trace);
+  assert.match(first.entries[0].reason,/待核实.*已确认 1\/2.*第 2 条已尝试/);
+  assert.ok(first.delayMs>=8000);
+  await assert.rejects(f.app.next(job),/凭据/);
+  const waiting=await f.app.next(first);
+  assert.deepEqual(ids,['a']);
+  f.tick(waiting.delayMs);
+  const done=await f.app.next(waiting);
+  assert.equal(done.state,'done');
+  assert.match(done.reason,/1 个岗位待核实/);
+  assert.deepEqual(done.entries.map(e=>e.status),['pending','sent']);
+  assert.deepEqual(ids,['a','b']);
+  assert.equal(loadTracker(f.env).jobs.a.status,'pending');
+  const preview=await f.preview();
+  assert.deepEqual(preview.selected.map(e=>e.id),['c','d']);
+});
+
+test('一键海投隔离前再次检查账号和标签页，切换或断开均停止后续投递',async t=>{
+  for (const reason of ['closed','account','untyped']) {
+    const f=fixture(t,{options:{contact:async(_,o)=>{
+      o.reserve();
+      if (reason==='closed') o.session.cdp.closed=true;
+      if (reason==='account') f.actor.id='other-account';
+      const Err=reason==='untyped'?Error:IsolatedReceiptError;
+      throw Object.assign(new Err('本岗回执待核实'),{confirmedCount:0,attemptedCount:1,greetingAttempted:true,contactClicked:true});
+    }}});
+    saveGreetingSettings(template,f.env);
+    const done=await f.app.next(await f.start());
+    assert.equal(done.state,'stopped');
+    assert.deepEqual(done.entries.map(e=>e.status),['pending','waiting','waiting']);
+    if (reason!=='untyped') assert.match(done.reason,reason==='account' ? /账号/ : /标签页/);
+  }
 });
 
 test('一键海投未确认首聊时展示图片未启动，并保留同一岗位的防重标记',async t=>{

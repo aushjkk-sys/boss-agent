@@ -286,8 +286,17 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (!['skipped','already_greeted'].includes(outcome.status)) entry.delivery = deliveryFacts(outcome);
       if (outcome.status === 'pending') reserved = true;
       if (outcome.confirmedCount != null) entry.confirmed = outcome.confirmedCount;
-      if (result.aborted && !outcome.attachment && !outcome.stopReason) throw new InputError(result.abortReason);
-      if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
+      if (result.aborted && reserved && outcome.isolatedReceipt) {
+        check(await identity(session.port) === run.identity, '账号已变化');
+        verifyScope();
+        bindRunPage(session,run.pageId);
+        entry.status = 'pending';
+        entry.trace = currentTrace();
+        entry.reason = deliveryReason('本岗回执待核实，已跳过剩余发送',entry.delivery);
+        record('applications.receiptPending','pending',{reason:entry.reason,result:'isolated'});
+      } else if (result.aborted && !outcome.attachment && !outcome.stopReason) {
+        throw new InputError(result.abortReason);
+      } else if (outcome.status === 'skipped' || outcome.status === 'already_greeted') {
         entry.status = 'skipped';
         entry.reason = excluded || outcome.reason || 'BOSS 显示此前已经沟通';
       } else {
@@ -332,7 +341,11 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       // Expire abandoned queues, without interrupting a long active batch.
       if (run.state === 'running' && !expired(run)) run.until = now() + 30 * minute;
     }
-    if (isActive(run) && run.entries.every(e => e.status !== 'waiting')) run.state = 'done';
+    if (isActive(run) && run.entries.every(e => e.status !== 'waiting')) {
+      run.state = 'done';
+      const pending = run.entries.filter(e=>e.status === 'pending').length;
+      if (pending) run.reason = '本轮名单已处理完毕，' + pending + ' 个岗位待核实，请查看原会话，勿补发';
+    }
     return status({ runId });
   }
   return { preview, start, status, control, next };

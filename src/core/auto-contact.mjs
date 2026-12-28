@@ -71,16 +71,17 @@ export async function contactWithGreeting(contact, job, { settings, draft, gener
   if (greeting?.source === 'sequence') {
     message.sequence = { messages: greeting.messages, intervalSeconds: greeting.intervalSeconds };
   }
-  let stopReason = '';
-  const status = await contact(job, { ...options, ...message, stopAfterContact:reason => { stopReason = reason; } });
+  let stopReason = '', verifiedGreeting;
+  const status = await contact(job, { ...options, ...message, stopAfterContact:reason => { stopReason = reason; },
+    onVerifiedGreeting:proof => { verifiedGreeting = proof; } });
   if (status === 'contacted' && !greeting) throw new Error('无法核实招呼语来源，请核实沟通结果');
-  return { status, greeting, stopReason };
+  return { status, greeting, stopReason, verifiedGreeting };
 }
 
 // Both batch and incremental runs use this single, guarded initial-contact path.
 export async function contactJob(job, { env, reserve, identity, connect = openSession, getIdentity = sessionIdentity,
   inspect = defaultInspectDetail, evaluate = evalJs, wait = sleep, greeting = '', resolveGreeting, probe, session: existing,
-  sequence, verifySettings = () => {}, prepareJob, onSkip, onNotice, stopAfterContact } = {}) {
+  sequence, verifySettings = () => {}, prepareJob, onSkip, onNotice, stopAfterContact, onVerifiedGreeting } = {}) {
   if (sequence) {
     validateSequence(sequence.messages, sequence.intervalSeconds);
     if (resolveGreeting || greeting !== sequence.messages[0]) throw new Error('组合发送的首条文案不一致');
@@ -209,7 +210,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
         if (guard.terminal || !canMatchChat || inboxBefore !== 0 || after.live?.length ||
             after.history?.some(n => n.receipt)) throw new Error(guard.reason || '首聊会话无法唯一核实，未追加招呼');
         chatPart = await prepareFirstChat({
-          cdp,job,fromDetail:surface === 'detail',evaluate,wait,env,probe,verify,
+          cdp,job,fromDetail:surface === 'detail',evaluate,wait,env,probe,verify,onVerifiedGreeting,
           checkPage:async page => {
             await guard.check(page,'receipt');
             if (guard.terminal) throw new Error(guard.reason);

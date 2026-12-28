@@ -21,7 +21,8 @@ const setup = (t,opts={}) => {
   const env = {BOSS_JOB_HOME:mkdtempSync(join(tmpdir(),'boss-first-chat-'))};
   t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
   const mode = opts.mode || 'sequence';
-  saveGreetingSettings({mode,templates,sequence:[0,1],intervalSeconds:5},env);
+  const texts = opts.templates || templates;
+  saveGreetingSettings({mode,templates:texts,sequence:texts.map((_,i)=>i),intervalSeconds:5},env);
   const {selected} = planSelectedJobs({jobs:[job],env});
   const actions = [], messages = [], history = [];
   let href = url, clicked = false, switched = false;
@@ -39,14 +40,15 @@ const setup = (t,opts={}) => {
     click(){actions.push('open');switched=true;}});
   const editor = element({textContent:opts.draft || '',focus(){},dispatchEvent(){}});
   const button = element({innerText:'发送',classList:{contains:()=>false},click(){
-    const text = editor.textContent, mid = 101+messages.length, time = Date.now();
+    const text = editor.textContent, mid = (opts.mid || 101)+messages.length, time = Date.now()+(opts.skew || 0);
     actions.push(text);
     editor.textContent='';
     messages.push(element({dataset:{mid:String(mid)},classList:{contains:k=>k==='item-myself'},
       querySelector:s=>s==='.text-content'?label(text):s==='.message-status'?label('送达'):null}));
-    history.push({mid,time,from:{uid:7},to:{uid:17},uncount:0});
-    if (!opts.noReceipt) Object.assign(source,{lastMsg:text,lastTS:time,
-      lastMessageInfo:{msgId:mid,fromId:7,toId:17,msgTime:time,showText:text}});
+    history.push({mid,time,from:{uid:7},to:{uid:17},uncount:0,type:1,status:1,body:{type:1,text}});
+    const summary = opts.summary?.(text,messages.length) ?? text;
+    if (!opts.noReceipt) Object.assign(source,{lastMsg:summary,lastTS:time,
+      lastMessageInfo:{msgId:mid,fromId:7,toId:17,msgTime:time,showText:summary}});
   }});
   const root = element({querySelector:s=>({'.base-info':header,'.position-name':label(job.title),'.chat-record':record})[s],
     querySelectorAll:s=>s==='.im-list .message-item'?messages:s.includes('#chat-input')?[editor]:s.includes('btn-send')?[button]:[]});
@@ -68,7 +70,8 @@ const setup = (t,opts={}) => {
       const path=new URL(input).pathname;
       const data=path.endsWith('getBossData')?{data:{bossId:17,encryptBossId:job.bossId,
         encryptJobId:job.id,bothTalked:false,...opts.server}}:
-        {hasMore:false,messages:history,...opts.history};
+        {hasMore:false,messages:history,...opts.history,...(history.length &&
+          opts.afterSend?.({source,history:structuredClone(history),view,editor,messages,root}))};
       return {ok:true,json:async()=>({code:0,zpData:data})};
     }};
   const cdp={send:async(method,args)=>{
@@ -98,9 +101,10 @@ const setup = (t,opts={}) => {
   const picture=opts.picture ? {
     id:saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id,
     wait:async()=>{},
-    inbox:async()=>({identity:'account',items:[conversation(source)]}),
+    inbox:async()=>({identity:'account',items:[{...conversation(source),...opts.pictureChange}]}),
     deliver:async({reserve,expected})=>{
       reserve();
+      opts.checkPicture?.(expected);
       actions.push('image');
       return {...expected,mid:'501',lastMsg:'[图片]',imageSaved:true};
     },
@@ -134,6 +138,62 @@ test('单条模板共用独立聊天页，而且没有详情页沟通按钮也�
   const result=await f.run();
   assert.equal(result.aborted,false,result.abortReason);
   assert.equal(f.messages.length,1);
+});
+
+test('同号摘要截断、时钟偏差可凭服务器原文确认，三条文字及图片均只发送一次',async t=>{
+  for (const skew of [0,-9000,10000]) {
+    let reads=0, proof;
+    const third='方便聊聊吗？';
+    const f=setup(t,{picture:true,mid:423200102395904,templates:[...templates,third],skew,
+      summary:(text,n)=>n===2 ? text : text.slice(0,3)+'…',
+      afterSend:()=>++reads===1 ? {messages:[]} : {},
+      checkPicture:expected=>{proof=expected;}});
+    const result=await f.run();
+    assert.equal(result.aborted,false,result.abortReason);
+    assert.equal(result.results[0].confirmedCount,3);
+    assert.equal(result.results[0].attachment.status,'sent');
+    assert.deepEqual(f.actions,['detail','contact','您好，我对Agent 实习生感兴趣。',templates[1],third,'image']);
+    assert.equal(proof.mid,'423200102395906');
+    assert.equal(proof.verifiedText,third);
+    const checks=f.diagnostics().filter(r=>r.stage==='greeting.reconcile');
+    assert.equal(checks.filter(r=>r.history==='missing').length,1);
+    assert.equal(checks.filter(r=>r.history==='matched').length,skew ? 3 : 2);
+    assert.doesNotMatch(JSON.stringify(f.diagnostics()),/secret-never-log|您好，我对/);
+    assert.equal((await f.run()).greetedCount,0);
+  }
+});
+
+test('补查期间身份、消息、草稿或服务器记录有冲突时中止，不追加文字或图片',async t=>{
+  for (const afterSend of [
+    ({history})=>{history[0].body.text='其他消息';return {messages:history};},
+    ({history})=>{history[0].from.uid=8;return {messages:history};},
+    ({history})=>{history[0].time++;return {messages:history};},
+    ({history})=>({messages:[...history,...history]}),
+    ({history})=>({messages:[...history,{mid:999,from:{uid:17},uncount:0}]}),
+    ()=>({hasMore:true}),()=>{throw Error('连接超时');},
+    ({editor})=>{editor.textContent='我正在打字';},
+    ({view})=>{view.boss.encryptBossId='other';},
+    ({source})=>{source.lastMessageInfo.msgId++;},
+    ({root})=>{root.dataset={};},
+  ]) {
+    const f=setup(t,{picture:true,summary:()=> '摘要',afterSend});
+    const result=await f.run();
+    assert.equal(result.aborted,true,String(afterSend));
+    assert.equal(result.results[0].confirmedCount,0);
+    assert.equal(result.results[0].isolatedReceipt,undefined);
+    assert.equal(result.results[0].imageStatus,'not_started');
+    assert.equal(f.messages.length,1);
+    assert.equal(f.actions.includes('image'),false);
+  }
+});
+
+test('补查确认后若最新消息已替换，即使摘要相同也不能追加图片',async t=>{
+  for (const pictureChange of [{mid:'999'},{uid:45},{time:Date.now()-90000},{lastMsg:'其他摘要'}]) {
+    const f=setup(t,{mode:'template',picture:true,summary:()=> '摘要',pictureChange});
+    const result=await f.run();
+    assert.equal(result.results[0].attachment.status,'skipped');
+    assert.equal(f.actions.includes('image'),false);
+  }
 });
 
 test('首聊回执逐项记录招聘者、消息编号、摘要和时间差，保留同号冲突的实际原因',async t=>{

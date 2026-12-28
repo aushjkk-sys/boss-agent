@@ -285,6 +285,7 @@ function inChat(target, phase, parts, text, picture, first) {
   // The inbox may escape punctuation that the sidebar and bubble render
   // literally. Compare one display layer only. API snapshots stay byte-exact.
   const matchesPrevious = displayed => displayed === target.lastMsg ||
+    (!!target.verifiedText && displayed === target.verifiedText) ||
     (!!displayed && displayed === target.lastMsg.replace(/&(?:middot|amp);/g, s => s === '&middot;' ? '·' : '&'));
   if (phase === 'open') {
     if (!matchesPrevious(value(friend.querySelector('.last-msg-text'))) ||
@@ -362,6 +363,8 @@ function inChat(target, phase, parts, text, picture, first) {
     const content = phase === 'image-receipt' ? photo(last) : body(last) === text;
     if (first) {
       if (!current() || root.dataset.bossFirstChat !== firstTag(first.previous.length + 1)) return {status:'changed'};
+      const input = one(root,'.chat-editor #chat-input[contenteditable="true"]');
+      if (!input || input.textContent || input.querySelector('img,video,a')) return {status:'draft'};
       if (indicator?.classList?.contains('status-error')) return {status:'error'};
       if (prefixMatches(log)) return {status:'waiting'};
       if (!prefixMatches(log.slice(0,-1)) || !own(last) || !content) return {status:'changed'};
@@ -478,8 +481,9 @@ function inChat(target, phase, parts, text, picture, first) {
 }
 
 export function chatExpression(item, phase, parts = [], text = '', picture, first) {
-  const { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg } = item;
-  const target = { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg, lastIsImage:imageMessage(lastMsg) };
+  const { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg, verifiedText } = item;
+  const target = { bossId, jobId, uid, bossName, company, bossTitle, title, mid, direction, lastMsg, verifiedText,
+    lastIsImage:!verifiedText && imageMessage(lastMsg) };
   return '(' + inChat.toString() + ')(...' + JSON.stringify([target, phase, parts, text, picture, first]) + ')';
 }
 

@@ -52,6 +52,8 @@ export async function inspectFirstHistory(target, request = fetch) {
     if (!history) return 'blocked';
     if (history.hasMore !== false || !Array.isArray(history.messages)) return 'unknown';
     const pending = new Set(previous.map(p => p.mid));
+    if (pending.size !== previous.length) return 'changed';
+    let result = 'matched';
     for (const m of history.messages) {
       if (m?.from?.uid === uid && m.uncount === 1 && (
         (m.type === 3 && m.bizType === 21050003 && m.body?.type === 8 && m.body.jobDesc) ||
@@ -60,8 +62,17 @@ export async function inspectFirstHistory(target, request = fetch) {
       const known = previous.find(p => p.mid === String(m?.mid));
       if (!known || !pending.delete(known.mid) || m.to?.uid !== uid || m.from?.uid !== known.self ||
           m.time !== known.time || m.uncount !== 0) return 'changed';
+      if (known.expectedText !== undefined) {
+        if (m.type !== 1 || m.body?.type !== 1 || ![1,2].includes(m.status) ||
+            typeof m.body.text !== 'string') {
+          if (known !== previous.at(-1)) return 'unknown';
+          result = 'unverified';
+        } else if (m.body.text !== known.expectedText) return 'text_mismatch';
+      }
     }
-    return pending.size ? 'unknown' : 'matched';
+    const last = previous.at(-1);
+    if (pending.size === 1 && last?.expectedText !== undefined && pending.has(last.mid)) return 'missing';
+    return pending.size ? 'unknown' : result;
   } catch { return 'blocked'; }
 }
 

@@ -220,7 +220,7 @@ async function executeApproved({
         getDailyUsage(env, time(), { warn });
       };
       verify();
-      const { status: outcome, greeting: draft, stopReason } = await contactWithGreeting(contact, job, {
+      const { status: outcome, greeting: draft, stopReason, verifiedGreeting } = await contactWithGreeting(contact, job, {
         settings, draft: item.greetingSource === 'fallback' ? '' : item.greeting, generate,
         env, session: { cdp, port }, identity, getIdentity, verifySettings,
         reserve() {
@@ -251,7 +251,7 @@ async function executeApproved({
       record('apply.receipt',old ? 'skip' : 'ok',{result:status,sourceType:draft?.source,confirmed:draft?.messages?.length});
       imageStarted = !!(!old && picture && !stopReason);
       const attachment = imageStarted ? await attachAfterContact({
-        ...picture, env, job, draft, startedAt, now:time, identity, verify,
+        ...picture, env, job, draft, startedAt, now:time, identity, verify, verifiedGreeting,
       }) : null;
       results.push({ id, title, company, status, customGreetingSent,
         ...(stopReason ? { stopReason } : {}),

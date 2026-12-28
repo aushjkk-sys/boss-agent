@@ -49,11 +49,12 @@ const ACTIVE = `(() => {
 
 function historyExpression(target, previous) {
   const { bossId, jobId, uid } = target;
-  const expected = { bossId, jobId, uid, previous:previous.map(({mid,time,self}) => ({mid,time,self})) };
+  const expected = { bossId, jobId, uid, previous:previous.map(({mid,time,self,expectedText}) => ({mid,time,self,expectedText})) };
   if (target.companyFromHeader) expected.expectedCompany = target.company;
   return '(async () => { const b = document.querySelector(".chat-conversation .chat-record")?.__vue__?.boss;' +
-    'return (' + inspectFirstHistory + ')({...'+ JSON.stringify(expected) +
-    ',securityId:b?.securityId,source:b?.friendSource}); })()';
+    'const expected = ' + JSON.stringify(expected) + ';' +
+    'if (b?.encryptBossId !== expected.bossId || b.encryptJobId !== expected.jobId || b.uid !== expected.uid) return "changed";' +
+    'return (' + inspectFirstHistory + ')({...expected,securityId:b.securityId,source:b.friendSource}); })()';
 }
 
 function matches(item, job) {
@@ -79,7 +80,7 @@ function receiptIssues(row, receipt, target, text, clickedAt) {
 // This path is entered only before the first message, after a single verified
 // contact click. All subsequent reads refer to the same two IDs and the same
 // browser tab. Neither an ambiguous result nor a timeout triggers another send.
-export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, verify, checkPage, env, probe }) {
+export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, verify, checkPage, env, probe, onVerifiedGreeting }) {
   const read = expression => evaluate(cdp,expression,{timeoutMs:9500});
   const check = async (url = CHAT_URL) => {
     await verify();
@@ -172,17 +173,36 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
   }
   if (!ready) unavailable();
   record('greeting.open','ok',{sourceType:fromDetail ? 'inbox' : 'chat'});
+  const sameMessage = (row, previous) => row?.uid === target.uid && !row.reason && row.direction === 'outgoing' &&
+    row.mid === previous.mid && row.time === previous.time && row.self === previous.self &&
+    (row.lastMsg === previous.text || row.lastMsg === previous.summary);
   const verifyThread = async (checkHistory = false) => {
     const row = await inbox(), previous = first.previous.at(-1);
     if (target.companyFromHeader && !row) changed('未找到已核实的会话列表项');
     if (row && row.uid !== target.uid) changed();
     if (!previous) empty(row);
-    else if (!row || row.reason || row.direction !== 'outgoing' || row.mid !== previous.mid ||
-      row.lastMsg !== previous.text || row.time !== previous.time || row.self !== previous.self) changed();
+    else if (!sameMessage(row,previous)) changed();
     if (!checkHistory) return;
     const history = await read(historyExpression(target,first.previous));
     record('greeting.history',history === 'matched' ? 'ok' : 'warn',{history,confirmed:first.previous.length});
     if (history !== 'matched') stop('无法核实首聊历史或对方已回复，未继续发送');
+  };
+
+  // A matching ID alone is insufficient. Read the complete thread again,
+  // then bind the proof to the current DOM and the exact same inbox entry.
+  const reconcile = async (message,step) => {
+    const expression = historyExpression(target,[...first.previous,message]);
+    let history;
+    for (const [index,delay] of [0,700,1200].entries()) {
+      if (delay) { await wait(delay); await check(); }
+      history = await read(expression);
+      record('greeting.reconcile',history === 'matched' ? 'ok' : 'info',
+        {step,mid:message.mid,history,count:index+1});
+      if (history !== 'missing') break;
+    }
+    if (history !== 'matched') changed('服务器历史未能核实本条招呼语（' + history + '）');
+    await check();
+    if (!sameMessage(await inbox(),message)) changed('补查期间最新消息已变化');
   };
 
   return async ({text,beforeMessage}) => {
@@ -219,19 +239,32 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
         if (receipt.status === 'waiting') continue;
         if (receipt.status !== 'confirmed') changed();
         const row = await inbox();
-        if (!row || row.mid === first.previous.at(-1)?.mid || (!row.mid && !row.lastMsg)) continue;
+        const previous = first.previous.at(-1);
+        if (!row) continue;
+        if (previous && row.mid === previous.mid && sameMessage(row,previous)) continue;
+        if (!row.mid && !row.lastMsg && row.uid === target.uid) continue;
         const issues = receiptIssues(row,receipt,target,text,clickedAt);
+        if (previous && previous.self !== row.self) issues.sender = '发送者编号变化';
         const fields = Object.keys(issues);
+        const message = {mid:row.mid,time:row.time,self:row.self,text};
         if (fields.length) {
           const reason = Object.values(issues).join('、');
-          record('greeting.inbox','warn',{step,mid:row.mid,receipt:receipt.mid,direction:row.direction,result:'mismatch',
+          const canCheck = fields.every(key => key === 'summary' || key === 'time');
+          record('greeting.inbox',canCheck ? 'info' : 'warn',{step,mid:row.mid,receipt:receipt.mid,direction:row.direction,result:'mismatch',
             reason,mismatchFields:fields.join(','),expectedUid:target.uid,actualUid:row.uid,
             expectedLength:text.length,inboxLength:row.lastMsg.length,clickTime:clickedAt,messageTime:row.time,
             deltaMs:Number.isSafeInteger(row.time) ? row.time-clickedAt : undefined});
-          changed('聊天页回执与消息列表不一致（' + reason + '）');
+          if (!canCheck) changed('聊天页回执与消息列表不一致（' + reason + '）');
+          message.expectedText = text;
+          message.summary = row.lastMsg;
+          await reconcile(message,step);
         }
         await verify();
-        first.previous.push({mid:row.mid,time:row.time,self:row.self,text});
+        const latest = await run('receipt',text);
+        if (latest.status !== 'confirmed' || latest.mid !== row.mid) changed('核对回执期间当前聊天已变化');
+        first.previous.push(message);
+        onVerifiedGreeting?.({bossId:target.bossId,jobId:target.jobId,uid:target.uid,mid:row.mid,
+          time:row.time,summary:row.lastMsg,text});
         record('greeting.inbox','ok',{step,mid:row.mid,direction:row.direction});
         return;
       }

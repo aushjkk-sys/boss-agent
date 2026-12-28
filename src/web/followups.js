@@ -93,7 +93,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         all:true, due:!hint, waiting:e.direction === 'outgoing' && !e.reason, never:neverReplied(e),
         incoming:e.direction === 'incoming', manual:group === 'manual',
       }[filter];
-      return show && matchesOrigin(e) && [e.bossName, e.company, e.title, e.bossTitle].join(' ').toLowerCase().includes(q);
+      return show && matchesOrigin(e) && !(settings.excludeFollowed && e.followed) &&
+        [e.bossName, e.company, e.title, e.bossTitle].join(' ').toLowerCase().includes(q);
     });
   }
   function buttons() {
@@ -114,6 +115,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     }
     $('followCheckInitiator').hidden = initiatorChecked || checkingInitiator || settings?.initiator !== 'any';
     $('followFields').disabled = busy;
+    $('followExcludeFollowed').disabled = busy || !config;
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
     $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || !canAI();
     $('followClear').disabled = busy || !chosen.size;
@@ -127,7 +129,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   function renderList() {
     if (!config) return;
     for (const e of selected()) {
-      if (!matchesOrigin(e) || eligibility(e).hint || (filter === 'never' && !neverReplied(e))) chosen.delete(e.key);
+      if (!matchesOrigin(e) || eligibility(e).hint || (filter === 'never' && !neverReplied(e)) ||
+          (settings.excludeFollowed && e.followed)) chosen.delete(e.key);
     }
     const rows = filtered();
     const available = rows.filter(e => !eligibility(e).hint);
@@ -141,6 +144,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         (settings.initiator === 'any' ? '' : '已排除发起人不明的会话。');
     } else note.textContent = '发起人尚未核实，请重新同步。';
     $('followTotal').textContent = rows.length + ' 位';
+    $('followExcludedCount').textContent = syncedAt ? '本机记录 ' + list.filter(e => e.followed).length + ' 位' : '';
     $('followAll').disabled = busy || !available.length;
     $('followAll').checked = !!available.length && picked === available.length;
     $('followAll').indeterminate = picked > 0 && picked < available.length;
@@ -201,6 +205,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     focus = 0;
   }
   function renderForm() {
+    $('followExcludeFollowed').checked = !!settings.excludeFollowed;
     $('followHours').value = settings.waitHours;
     $('followInterval').value = settings.intervalSeconds;
     for (const input of $('followModes').querySelectorAll('input')) input.checked = settings.mode === input.value;
@@ -273,6 +278,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
       const body = '<div class="fu-review"><strong>' + originLabel(data.initiator) + ' · ' + (filter === 'never' ? '从未回复 · ' : '') +
+        (data.excludeFollowed ? '排除已跟进 · ' : '') +
         (imageOnly ? '仅图片' : modes[settings.mode]) + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认一次后，后台会向以下真实会话发送消息。关闭管理台仍会继续。' : '本次没有可发送的消息。') + '</p></div>' +
@@ -467,6 +473,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     } finally { busy = false; renderList(); }
   });
   listen($('followSearch'), 'input', renderList);
+  listen($('followExcludeFollowed'),'change', e => {
+    settings.excludeFollowed = e.target.checked;
+    renderList();
+  });
   click('followInitiator', async e => {
     const button = e.target.closest('button');
     if (!button || busy || !config || job) return;

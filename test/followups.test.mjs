@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { createFollowups, followupSettings } from '../src/core/followups.mjs';
 import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
-import { generateFollowup } from '../src/core/greetings.mjs';
+import { generateFollowup, settingsVersion } from '../src/core/greetings.mjs';
 import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
 import { replyLogFile, trackerFile } from '../src/core/paths.mjs';
 import { recruiterKey } from '../src/core/tracker.mjs';
@@ -67,6 +67,58 @@ test('跟进发送异常保留真实阶段、会话和批次，日志不影响�
 });
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('排除已跟进可保存，兼容旧方案指纹，不因换模板或只发图片而重复入选', async t => {
+  const { service, plan, begin, env } = setup(t);
+  const { settings, version } = service.config();
+  const { excludeFollowed, ...legacy } = settings;
+  assert.equal(excludeFollowed,false);
+  assert.equal(version,settingsVersion(legacy));
+  assert.throws(() => followupSettings({...settings,excludeFollowed:'false'}),/排除已跟进/);
+  await service.next(await begin());
+  const saved = service.save({version,settings:{...settings,waitHours:0,excludeFollowed:true,templates:['另外一条消息']}});
+  assert.equal(saved.settings.excludeFollowed,true);
+  assert.notEqual(saved.version,version);
+  const {items} = await service.sync();
+  assert.equal(items[0].followed,true);
+  assert.match((await plan()).entries[0].reason,/已有.*跟进/);
+  assert.equal((await plan({}, {imageId:picture(env),imageOnly:true})).token,null);
+  assert.equal((await plan({excludeFollowed:false})).count,1);
+});
+
+test('排除已跟进只允许继续本轮文字和图片，图片记录也会拦截下一轮', async t => {
+  for (const imageOnly of [false,true]) {
+    const { service, env, plan, advance, sent } = setup(t);
+    const imageId = picture(env);
+    const p = await plan({mode:'sequence',excludeFollowed:true},{imageId,imageOnly});
+    let r = service.start({token:p.token,confirm:true,imageId});
+    for (let i=0;i<p.count;i++) { r = await service.next(r); advance(10000); }
+    assert.equal(r.state,'done');
+    assert.equal(sent.length,imageOnly ? 1 : 3);
+    assert.equal(sent.at(-1)[1],'[图片]');
+    assert.equal((await plan({waitHours:0,templates:['全新文案'],excludeFollowed:true})).count,0);
+  }
+});
+
+test('同步或预览后其他任务留下跟进记录，预览或实际发送前跳过', async t => {
+  for (const when of ['sync','preview','reserve']) {
+    let inject;
+    const f = setup(t,undefined,{deliver:async ({reserve}) => { inject(); reserve(); assert.fail('不应发送'); }});
+    const file = join(f.home,'chats','followups',recruiterKey(f.items[0])+'.json');
+    inject = () => {
+      mkdirSync(dirname(file),{recursive:true});
+      writeFileSync(file,JSON.stringify({hashes:['a'.repeat(64)],pending:false}));
+    };
+    const {items} = await f.service.sync();
+    if (when === 'sync') inject();
+    const p = await f.service.preview({keys:[items[0].key],settings:{...f.service.config().settings,excludeFollowed:true}});
+    if (when === 'sync') { assert.equal(p.token,null); continue; }
+    if (when === 'preview') inject();
+    const r = await f.service.next(f.service.start({token:p.token,confirm:true}));
+    assert.equal(r.entries[0].status,'skipped');
+    assert.match(r.entries[0].reason,/跟进记录已变化/);
+    assert.equal(r.quota.used,0);
+  }
+});
 test('按发起人筛选时，组合文字及图片逐条复核，异常时不会占用下一条或发送给其他人',async t=>{
   for (const imageOnly of [true,false]) {
     const item = { ...conversation(raw(1)), initiator:'me' };

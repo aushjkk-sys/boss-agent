@@ -31,13 +31,19 @@ const minute = 60000;
 
 export function followupSettings(input) {
   check(modes.includes(input?.mode), '请选择跟进方式');
-  const { mode, intervalSeconds, waitHours, initiator = 'any' } = input;
+  const { mode, intervalSeconds, waitHours, initiator = 'any', excludeFollowed = false } = input;
+  check(typeof excludeFollowed === 'boolean', '排除已跟进选项无效');
   check(['any','me','hr'].includes(initiator), '请选择有效的会话发起人');
   check(between(waitHours, 0, 720), '等待时长应为 0～720 小时的整数');
   check(between(intervalSeconds, 3, 60), '消息间隔应为 3～60 秒的整数');
   const { templates } = validateGreetingSettings({ mode: 'template', templates: input.templates });
   check(templates.length <= 3 && (mode !== 'sequence' || templates.length >= 2), '请保留 1～3 条模板，组合模式至少需要两条');
-  return { mode, waitHours, intervalSeconds, templates, initiator };
+  return { mode, waitHours, intervalSeconds, templates, initiator, excludeFollowed };
+}
+
+// Disabled filters must not invalidate a paused task from an older version.
+function configVersion({ excludeFollowed, ...settings }) {
+  return settingsVersion({ ...settings, ...(excludeFollowed && { excludeFollowed }) });
 }
 
 function read(file, fallback) {
@@ -61,6 +67,7 @@ function history(env, item) {
     log.hashes.every(h => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)), '跟进记录异常，请核实');
   return log;
 }
+const hasFollowup = log => !!(log?.hashes.length || log?.picture);
 function previousReplies(env) {
   const previous = new Map();
   try {
@@ -197,14 +204,14 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     expire();
     const settings = load();
     const model = aiStatus(env);
-    return { settings, version: settingsVersion(settings), quota: counts(env, now()), background:true,
+    return { settings, version: configVersion(settings), quota: counts(env, now()), background:true,
       latestRunId:run?.background ? run.id : null, scanId:scan?.state === 'reading' ? scan.id : null,
       activeRunId: active() || run?.entries.some(e => e.status === 'sending') ? run.id : null,
       aiAvailable:model.available, modelLabel:model.label, apiVersion:model.version, now: now() };
   }
   function save({ settings, version }) {
     idle();
-    check(version === settingsVersion(load()), '跟进设置已在其他窗口更新，请刷新');
+    check(version === configVersion(load()), '跟进设置已在其他窗口更新，请刷新');
     write(configFile(env), followupSettings(settings));
     plan = null;
     return config();
@@ -235,7 +242,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         if (['pending', 'ignored', 'interview'].includes(job?.status)) reason = '该岗位待核实、已忽略或已进入面试';
         if (log?.pending) reason = '上次发送待核实，不会补发';
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
-        return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: !!(log?.hashes.length || log?.picture) };
+        return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: hasFollowup(log) };
       });
       snapshot = { identity, list, all:all === true, pages:pages ?? Number(!!list.length), until: now() + 30 * minute };
       record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true,
@@ -302,6 +309,9 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         identifyJob(item);
         let reason = dueReason(item, settings, now(), includeReplies === true);
         let messages = [];
+        if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(history(env,item)))) {
+          reason = '本机已有该 HR 的跟进记录，已排除';
+        }
         if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
         if (!reason) {
           if (model) check(aiStatus(env).version === model.version, 'AI 设置已变化，请刷新后再预览');
@@ -316,8 +326,9 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       }
       const token = count ? randomUUID() : null;
       plan = { token, entries, settings, picture, background, pages:snapshot.pages, identity: snapshot.identity,
-        day: dateKey(now()), version: settingsVersion(load()), until: now() + 10 * minute };
+        day: dateKey(now()), version: configVersion(load()), until: now() + 10 * minute };
       return { token, count, quota: q, background, intervalSeconds: settings.intervalSeconds, imageId:picture, initiator:settings.initiator,
+        excludeFollowed:settings.excludeFollowed,
         entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, hasImage:!!picture && !e.reason, reason: e.reason })) };
     } finally { working = false; }
   }
@@ -340,7 +351,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     idle();
     check(confirm === true && token && token === plan?.token && !expired(plan), '需要确认当前有效的跟进预览');
     check(background === plan.background, '运行方式已变化，请重新预览并确认后台跟进');
-    check(plan.version === settingsVersion(load()), '设置已变化，请重新预览');
+    check(plan.version === configVersion(load()), '设置已变化，请重新预览');
     check(imageId(approved) === plan.picture,'请重新核对图片简历');
     requireImage(env,plan.picture);
     const task = { ...plan, schema:1, rev:0, processingMs:0, created:now(), updated:now(), id:randomUUID(), state:'running',
@@ -362,7 +373,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     if (action === 'resume') check(run.state === 'paused' && !working, '请等待上一条操作结束');
     if (run.background && action === 'resume') {
       check(confirm === true, '请确认继续原跟进任务');
-      check(run.version === settingsVersion(load()), '设置已变化，停止原任务后请重新预览');
+      check(run.version === configVersion(load()), '设置已变化，停止原任务后请重新预览');
       requireImage(env,run.picture);
     }
     if (run.background && !lease) acquire(run,false);
@@ -399,7 +410,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     const verify = () => {
       expire();
       check(run.state === 'running' && run.ticket === current, '任务已暂停或停止');
-      check(run.version === settingsVersion(load()), '跟进设置已变化，请重新预览');
+      check(run.version === configVersion(load()), '跟进设置已变化，请重新预览');
       requireImage(env,run.picture);
       counts(env, now());
       const job = loadTracker(env, { warn: fail }).jobs[expected.jobId];
@@ -407,6 +418,12 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');
       const log = history(env, expected);
       if (imageStep && reserved) return log; // Only this in-flight image may confirm its own dialog.
+      // A sequence (including an appended image) may continue its own confirmed
+      // prefix. Any other follow-up, including one after preview, blocks it.
+      if (run.settings.excludeFollowed && (log.picture || log.hashes.length !== entry.confirmed ||
+          log.hashes.some((h, i) => h !== fingerprint(entry.messages[i])))) {
+        throw new FollowupSkip('该 HR 的跟进记录已变化，已跳过');
+      }
       if (run.picture && imageAttempted(env,expected,run.picture)) throw new FollowupSkip('图片已发送或尝试过，已跳过');
       const reason = duplicate(expected, entry.messages.slice(entry.confirmed), log, previousReplies(env));
       if (reason) throw new FollowupSkip(reason);

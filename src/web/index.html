@@ -755,6 +755,9 @@
                 <button id="followCheckInitiator" title="只读核对最近会话的第一条有效消息">核对发起人</button>
               </div>
               <p id="followOriginHint" role="status" hidden></p>
+              <div class="fu-options">
+                <label title="按本机 HR 跟进记录排除，换文案或只发图片也有效"><input type="checkbox" id="followExcludeFollowed">排除已跟进<span id="followExcludedCount"></span></label>
+              </div>
             </div>
             <div class="fu-between fu-select"><label><input type="checkbox" id="followAll">全选可跟进</label>
               <span id="followChosen" role="status"></span><button id="followClear">清空</button>

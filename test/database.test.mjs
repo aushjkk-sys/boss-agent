@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { databaseFile, withDatabase, StorageError } from '../src/core/database.mjs';
 import { loadTracker, markJobStatus, recordSeen, trackedJob, trackedHistory } from '../src/core/tracker.mjs';
+import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
 
 const native = process.getBuiltinModule?.('node:sqlite');
 const sqlite = native ? test : test.skip;
@@ -20,11 +22,43 @@ const legacy = {version:1,jobs:{
   c:{id:'c',status:'seen'},d:{id:'d',status:'interview'},e:{id:'e',status:'ignored'},
 }};
 
+sqlite('工作台迁移保留多渠道、复盘及历史顺序，版本冲突和事件写入失败均不改旧记录',t=>{
+  const env = fixture(t), dir = join(env.BOSS_JOB_HOME,'workbench');
+  const jobs = [legacy.jobs.b];
+  const [boss] = listWorkbench(env,jobs);
+  mkdirSync(dir);
+  const updatedAt = '2026-01-05T09:00:00Z';
+  const events = ['applied','r1','r2'].map((stage,i)=>({at:updatedAt,stage,note:'复盘 '+i,archived:false}));
+  const manual = {key:'manual-'+randomUUID(),company:'示例',title:'后端',channel:'内推'};
+  const backups = new Map();
+  for (const fields of [manual,{key:boss.key}]) {
+    const file = join(dir,fields.key+'.json');
+    const raw = JSON.stringify({version:1,...fields,revision:randomUUID(),updatedAt,appliedOn:'2026-01-03',events,...events.at(-1)});
+    writeFileSync(file,raw);
+    backups.set(file,raw);
+  }
+  const rows = listWorkbench(env,jobs);
+  assert.equal(rows.length,2);
+  assert.match(workbenchBlock(env,'b'),/二面/);
+  const row = rows.find(r=>r.manual);
+  assert.equal(row.channel,'内推');
+  assert.deepEqual(row.events.map(e=>e.note),['复盘 0','复盘 1','复盘 2']);
+  withDatabase(env, db => db.exec("CREATE TRIGGER stop_event BEFORE INSERT ON workbench_events BEGIN SELECT RAISE(ABORT,'test'); END"));
+  assert.throws(()=>saveWorkbench(env,{...row,stage:'offer'},()=>jobs),StorageError);
+  assert.deepEqual(listWorkbench(env,jobs),rows);
+  withDatabase(env, db => db.exec('DROP TRIGGER stop_event'));
+  saveWorkbench(env,{...row,stage:'offer'},()=>jobs);
+  assert.throws(()=>saveWorkbench(env,{...row,stage:'failed'},()=>jobs),/其他窗口/);
+  assert.deepEqual(listWorkbench(env,jobs).find(r=>r.manual).events.map(e=>e.stage),['applied','r1','r2','offer']);
+  for (const [file,raw] of backups) assert.equal(readFileSync(file,'utf8'),raw);
+});
+
 test('空目录预览不落盘，旧版 Node 使用 JSON，有数据库时禁止退回旧记录',t=>{
   const env = fixture(t);
   assert.deepEqual(loadTracker(env).jobs,{});
   assert.equal(existsSync(databaseFile(env)),false);
-  const child = () => spawnSync(process.execPath,[...(native ? ['--no-experimental-sqlite'] : []),'--input-type=module','-e',
+  const disable = native || process.execArgv.includes('--no-experimental-sqlite');
+  const child = () => spawnSync(process.execPath,[...(disable ? ['--no-experimental-sqlite'] : []),'--input-type=module','-e',
     "import {markJobStatus} from './src/core/tracker.mjs';markJobStatus(['old'],'applied');"],
     {env:{...process.env,...env},encoding:'utf8',cwd:new URL('../',import.meta.url)});
   assert.equal(child().status,0);

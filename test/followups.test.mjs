@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInNewContext } from 'node:vm';
 import { createFollowups, followupSettings } from '../src/core/followups.mjs';
+import { withDatabase } from '../src/core/database.mjs';
 import { withVerifiedCard } from '../src/core/chat.mjs';
 import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
@@ -445,7 +446,10 @@ test('工作台在同步、预览、执行前以及实际发送前拦截新进�
   assert.equal(workbenchBlock(f.env,'job-5'),'');
   saveWorkbench(f.env,{...rows[4],archived:true},()=>jobs);
   assert.match(workbenchBlock(f.env,'job-5'),/已归档/);
-  writeFileSync(join(f.home,'workbench',rows[4].key+'.json'),'{');
+  withDatabase(f.env,db => {
+    if (db) db.prepare('DELETE FROM workbench_events WHERE id=?').run(rows[4].key);
+    else writeFileSync(join(f.home,'workbench',rows[4].key+'.json'),'{');
+  });
   assert.match(workbenchBlock(f.env,'job-5'),/无法核实/);
 });
 

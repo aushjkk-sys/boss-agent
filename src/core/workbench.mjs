@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './paths.mjs';
+import { withDatabase } from './database.mjs';
 import { canFollow, isClosed, isDeliveryOnly, isOffer, localDay, stageName } from './workbench-model.mjs';
 
 export class WorkbenchError extends Error {}
@@ -54,9 +55,18 @@ function progress(data) {
     note:text(data.note,'备注与复盘',5000), jobType:text(data.jobType,'岗位性质',40), archived:!!data.archived };
 }
 
-function read(env,key) {
+const records = `SELECT w.id,w.body,w.event_count,
+  (SELECT json_group_array(json(e.body)) FROM
+    (SELECT body FROM workbench_events WHERE id=w.id ORDER BY seq) e) AS timeline
+  FROM workbench w`;
+
+function decode(key,row) {
   try {
-    const value = JSON.parse(readFileSync(file(env,key),'utf8'));
+    const value = JSON.parse(row.body);
+    if (row.timeline !== undefined) {
+      value.events = JSON.parse(row.timeline);
+      check(value.events.length === row.event_count,'进度历史不完整');
+    }
     check(value?.version === 1 && value.key === key && uuid.test(value.revision) && Array.isArray(value.events) &&
       value.events.length && Number.isFinite(Date.parse(value.updatedAt)), '记录格式错误');
     const events = value.events.map(e => {
@@ -66,8 +76,21 @@ function read(env,key) {
     const fields = { ...(manualKey(key) && manualFields(value)), ...progress(value) };
     check(events.at(-1).stage === fields.stage && events.at(-1).archived === fields.archived,'进度历史不一致');
     return { key, revision:value.revision, updatedAt:value.updatedAt, ...fields, events };
-  } catch (err) {
+  } catch {
+    const location = row.timeline === undefined ? 'workbench/' + key + '.json' : '数据库中的工作台记录 ' + key;
+    throw new WorkbenchError('无法读取投递工作台记录，请检查本机' + location + '，原文件已保留');
+  }
+}
+
+function read(env,key,db) {
+  if (db) {
+    const row = db.prepare(records + ' WHERE w.id=?').get(key);
+    return row ? decode(key,row) : null;
+  }
+  try { return decode(key,{body:readFileSync(file(env,key),'utf8')}); }
+  catch (err) {
     if (err.code === 'ENOENT') return null;
+    if (err instanceof WorkbenchError) throw err;
     throw new WorkbenchError('无法读取投递工作台记录，请检查本机 workbench/' + key + '.json，原文件已保留');
   }
 }
@@ -77,7 +100,7 @@ function read(env,key) {
 export function workbenchBlock(env,jobId) {
   if (!jobId) return '';
   try {
-    const row = read(env,bossKey(jobId));
+    const row = withDatabase(env,db => read(env,bossKey(jobId),db));
     if (row && !canFollow(row)) return '投递工作台已标记「' + (row.archived ? '已归档' : stageName(row.stage)) + '」，已排除跟进';
     return '';
   } catch { return '无法核实投递工作台进度，已排除跟进'; }
@@ -93,20 +116,22 @@ function fromBoss(job) {
 }
 
 export function listWorkbench(env,jobs,onDamaged) {
-  let names;
-  try { names = readdirSync(directory(env)); }
-  catch (err) { if (err.code !== 'ENOENT') throw err; names = []; }
+  const savedRows = withDatabase(env,db => {
+    if (db) return db.prepare(records).all();
+    try {
+      return readdirSync(directory(env)).filter(name=>name.endsWith('.json')).map(name=>({id:name.slice(0,-5)}));
+    } catch (err) { if (err.code !== 'ENOENT') throw err; return []; }
+  });
   const rows = new Map(jobs.filter(job => job.id && stageName(job.status)).map(job => {
     const row = fromBoss(job);
     return [row.key,row];
   }));
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue;
-    const key = name.slice(0,-5);
+  for (const row of savedRows) {
+    const key = row.id;
     const original = rows.get(key);
     if (!original && !manualKey(key)) continue;
     let saved;
-    try { saved = read(env,key); }
+    try { saved = row.body === undefined ? read(env,key,null) : decode(key,row); }
     catch (err) {
       if (!(err instanceof WorkbenchError) || !onDamaged) throw err;
       onDamaged(err.message);
@@ -126,17 +151,39 @@ function eventFor(at,{stage,failedAt,reason,note,nextAt,nextAction,archived}) {
   return {at,stage,failedAt,reason,note,nextAt,nextAction,archived};
 }
 
-// Each row has its own version and atomic file replacement. Saving a pipeline
-// update never writes tracker.json, first-contact markers or recruiter data.
+// The revision check, current state and new timeline event are one transaction.
+// The original delivery receipt and first-contact markers stay independent.
 export function saveWorkbench(env,data,history) {
   const { key, revision } = data;
   const manual = manualKey(key);
   check(manual || (typeof key === 'string' && /^boss-[a-f0-9]{64}$/.test(key)), '投递记录编号无效');
-  if (!manual) {
-    const job = history().find(j => j.id && bossKey(j.id) === key);
-    check(job && ['applied','interview'].includes(job.status), '该 BOSS 记录尚未确认投递或已变化，请刷新后核实');
-  }
-  const fields = { ...(manual && manualFields(data)), ...progress(data) };
+  return withDatabase(env,db => {
+    if (!manual) {
+      const job = history().find(j => j.id && bossKey(j.id) === key);
+      check(job && ['applied','interview'].includes(job.status), '该 BOSS 记录尚未确认投递或已变化，请刷新后核实');
+    }
+    const fields = { ...(manual && manualFields(data)), ...progress(data) };
+    const build = () => {
+      const old = read(env,key,db);
+      check(revision === (old?.revision || ''), '这条记录已在其他窗口更新，请刷新工作台后再编辑');
+      if (old && Object.keys(fields).every(field => old[field] === fields[field])) return null;
+      const updatedAt = new Date().toISOString();
+      const event = eventFor(updatedAt,fields);
+      const row = { version:1, key, revision:randomUUID(), updatedAt, ...fields, events:[...(old?.events || []), event] };
+      return row;
+    };
+    if (!db) return saveLegacy(env,key,revision,build);
+    const row = build();
+    if (!row) return {key,revision};
+    const {events,...record} = row;
+    db.prepare('INSERT INTO workbench VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,event_count=excluded.event_count')
+      .run(key,JSON.stringify(record),events.length);
+    db.prepare('INSERT INTO workbench_events VALUES (?,?,?)').run(key,events.length,JSON.stringify(events.at(-1)));
+    return {key,revision:row.revision};
+  }, {write:true});
+}
+
+function saveLegacy(env,key,revision,build) {
   const path = file(env,key);
   const temp = path + '.writing';
   mkdirSync(directory(env),{recursive:true});
@@ -147,12 +194,8 @@ export function saveWorkbench(env,data,history) {
   }
   let replaced = false;
   try {
-    const old = read(env,key);
-    check(revision === (old?.revision || ''), '这条记录已在其他窗口更新，请刷新工作台后再编辑');
-    if (old && Object.keys(fields).every(field => old[field] === fields[field])) return { key, revision };
-    const updatedAt = new Date().toISOString();
-    const event = eventFor(updatedAt,fields);
-    const row = { version:1, key, revision:randomUUID(), updatedAt, ...fields, events:[...(old?.events || []), event] };
+    const row = build();
+    if (!row) return {key,revision};
     writeFileSync(temp, JSON.stringify(row,null,2) + '\n');
     renameSync(temp,path);
     replaced = true;

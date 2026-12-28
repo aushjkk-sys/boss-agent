@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export class StorageError extends Error {}
@@ -37,5 +37,51 @@ function jobs(db, home) {
   return { jobs:rows.length };
 }
 
+const uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
+const digest = '[0-9a-f]{64}';
+
+// Ignore temp files from interrupted replacements. A matching but unreadable
+// record must abort the import instead of disappearing from the database.
+function importDirectory(dir, pattern, put) {
+  let files;
+  try { files = readdirSync(dir); }
+  catch (err) { if (err.code === 'ENOENT') return 0; throw err; }
+  let count = 0;
+  for (const name of files) {
+    const match = name.match(pattern);
+    if (!match) continue;
+    put(match[1],readFileSync(join(dir,name),'utf8').replace(/^\uFEFF/, ''));
+    count++;
+  }
+  return count;
+}
+
+function workbench(db, home) {
+  db.exec(`
+    CREATE TABLE workbench (id TEXT PRIMARY KEY, body TEXT NOT NULL, event_count INTEGER NOT NULL);
+    CREATE TABLE workbench_events (
+      id TEXT NOT NULL REFERENCES workbench(id), seq INTEGER NOT NULL,
+      body TEXT NOT NULL CHECK(json_valid(body)), PRIMARY KEY(id,seq)
+    ) WITHOUT ROWID;
+  `);
+  const insert = db.prepare('INSERT INTO workbench VALUES (?,?,?)');
+  const append = db.prepare('INSERT INTO workbench_events VALUES (?,?,?)');
+  const pattern = new RegExp('^(boss-'+digest+'|manual-'+uuid+')[.]json$');
+  let eventCount = 0;
+  const count = importDirectory(join(home,'workbench'),pattern,(key,raw)=>{
+    let row;
+    try { row = JSON.parse(raw); } catch { /* Keep broken rows isolated and blocked. */ }
+    if (!Array.isArray(row?.events)) {
+      insert.run(key,raw,-1);
+      return;
+    }
+    const {events,...record} = row;
+    insert.run(key,JSON.stringify(record),events.length);
+    events.forEach((event,i) => append.run(key,i+1,JSON.stringify(event)));
+    eventCount += events.length;
+  });
+  return {workbench:count,events:eventCount};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs];
+export const migrations = [jobs, workbench];

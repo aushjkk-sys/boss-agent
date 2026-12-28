@@ -336,11 +336,11 @@ test('投递工作台只关联已存在的 BOSS 岗位，保留真实回执和�
 test('工作台拒绝伪造编号、无效日期和链接，损坏的文件不会被重写',async t=>{
   const {home,api}=await setup(t);
   const form={key:'manual-'+randomUUID(),revision:'',company:'远方',title:'产品',channel:'内推',stage:'applied',appliedOn:'2026-01-01'};
+  const bad=write(home,'workbench/'+form.key+'.json','{');
   for (const invalid of [{key:'../tracker'},{key:'boss-'+'a'.repeat(64)},{stage:'pending'},{stage:'r0'},{company:' '},{channel:''},
     {url:'javascript:alert(1)'},{url:'file:///secret'},{appliedOn:'2026-02-29'},{nextAt:'2026-02-28T24:01'},{archived:'true'},
     {stage:'failed',failedAt:'declined'},{note:'a'.repeat(5001)}]) await api('workbench/save',{...form,...invalid},400);
   assert.equal((await api('workbench')).rows.length,0);
-  const bad=write(home,'workbench/'+form.key+'.json','{');
   assert.match((await api('workbench/save',form,400)).error,/原文件已保留/);
   assert.equal(readFileSync(bad,'utf8'),'{');
   await api('workbench/save',{...form,key:'manual-'+randomUUID()});

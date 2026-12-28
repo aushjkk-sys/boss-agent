@@ -16,10 +16,12 @@ export async function sessionIdentity(env, port = readRuntime(env)?.port) {
  * One live page + one CDP socket. Callers own the socket and must close it.
  * The page is reused across calls; navigation happens inside search/detail.
  */
-export async function openSession({ chromePath, env = process.env, url = 'https://www.zhipin.com/' } = {}) {
-  const { port, pid, reused } = await ensureChrome({ chromePath, env, url });
-  const page = await ensurePage(port, { url });
+export async function openSession({ chromePath, env = process.env, url = 'https://www.zhipin.com/', pageId } = {}) {
+  const browser = pageId ? readRuntime(env) : await ensureChrome({ chromePath, env, url });
+  if (!browser?.port) throw new Error('原 BOSS 标签页或专用浏览器已关闭');
+  const { port, pid, reused } = browser;
+  const page = await ensurePage(port, { url, pageId });
   const cdp = new CDP();
   await cdp.open(page.wsUrl);
-  return { cdp, port, pid, reused, pageId: page.id };
+  return { cdp, port, pid, reused:pageId ? true : reused, pageId: page.id };
 }

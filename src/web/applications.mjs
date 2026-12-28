@@ -32,6 +32,8 @@ export const safeReason = reason => {
   if (/AI 判断/.test(text)) return 'AI 判断失败，未投递该岗位，任务已停止';
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
   if (/安全验证|频繁操作|操作频繁|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
+  if (/原 BOSS 标签页|CDP socket closed/.test(text)) return '原 BOSS 标签页已关闭、跳转或断开连接，已停止。请检查专用浏览器和投递记录';
+  if (/当前聊天已变化|原会话不再处于选中状态|当前打开的聊天与岗位或招聘者不符/.test(text)) return '选中的聊天已变化，已停止。请检查原会话，勿重复发送';
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';
   if (/上限|额度|次数已用完|明天再试/.test(text)) return 'BOSS 提示沟通已达上限，本轮已停止';
   if (/过期|到期/.test(text)) return '本次授权已到期，请重新预览';
@@ -109,10 +111,15 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   return complete;
 }
 
-export async function connectBrowser(env) {
+export async function connectBrowser(env,pageId) {
   const chromePath = findChrome({ env });
   check(chromePath, '未找到专用浏览器');
-  return openSession({ chromePath, env });
+  return openSession({ chromePath, env, pageId });
+}
+
+export function bindRunPage(session, pageId) {
+  check(!session.cdp.closed && (!pageId || session.pageId === pageId), '原 BOSS 标签页已关闭或已变化');
+  return session.pageId;
 }
 
 const publicCard = ({ id, title, company, city, salary }) => ({ id, title, company, city, salary });
@@ -247,7 +254,8 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     try {
       verifyScope();
       check(await identity() === run.identity, '账号已变化');
-      session = await connect(env);
+      session = await connect(env,run.pageId);
+      run.pageId = bindRunPage(session,run.pageId);
       const result = await executeApply({ cdp:session.cdp, port:session.port, jobs:[entry.job],
         candidates:[entry.item], now, env, generate, verifyScope,
         picture:run.picture ? {...imageOptions, id:run.picture, canSend:()=>run.state === 'running'} : null,

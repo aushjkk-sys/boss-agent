@@ -50,6 +50,24 @@ function fixture(t, { data = jobs, options = {}, report = false } = {}) {
 }
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('一键海投在同一轮复用原标签页，禁止自动切换到其他 BOSS 标签页',async t=>{
+  const requested=[];
+  const f=fixture(t,{options:{connect:async(_,pageId)=>{
+    requested.push(pageId);
+    return {port:0,pageId:requested.length<3?'first-page':'different-page',cdp:{close(){}}};
+  }}});
+  let run=await f.start();
+  for (let i=0;i<3;i++) {
+    f.tick(run.delayMs);
+    run=await f.app.next(run);
+  }
+  assert.deepEqual(requested,[undefined,'first-page','first-page']);
+  assert.equal(run.state,'stopped');
+  assert.match(run.reason,/标签页/);
+  assert.deepEqual(f.sent.map(e=>e.id),['a','b']);
+  assert.doesNotMatch(JSON.stringify(run),/first-page|different-page/);
+});
+
 test('一键海投未确认首聊时展示图片未启动，并保留同一岗位的防重标记',async t=>{
   const f=fixture(t,{options:{contact:async(_,o)=>{
     o.reserve();

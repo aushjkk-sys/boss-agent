@@ -75,6 +75,23 @@ function fixture(t, overrides = {}) {
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
 
+test('任务中心从搜索到多个岗位固定同一标签页，重连错页时停止并释放连接',async t=>{
+  const requested=[],closed=[];
+  const f=fixture(t,{connect:async(_,pageId)=>{
+    requested.push(pageId);
+    const id=requested.length===3?'other':'original-tab';
+    return {port:0,pageId:id,cdp:{close:()=>closed.push(id)}};
+  }});
+  await f.start({limit:3});
+  const task=await f.drain();
+  assert.equal(task.state,'stopped');
+  assert.match(task.reason,/标签页/);
+  assert.deepEqual(requested,[undefined,'original-tab','original-tab']);
+  assert.deepEqual(closed,['original-tab','original-tab','other']);
+  assert.deepEqual(f.sent.map(x=>x.id),['a']);
+  assert.doesNotMatch(JSON.stringify(task),/original-tab/);
+});
+
 test('不投哪些在卡片和最新详情两次拦截，先于 AI 和点击，跨页补足合格名额', async t => {
   const read = [], judged = [];
   const f = fixture(t,{

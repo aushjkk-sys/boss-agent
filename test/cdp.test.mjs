@@ -1,6 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CDP, evalJs } from '../src/core/cdp.mjs';
+import { CDP, ensurePage, evalJs } from '../src/core/cdp.mjs';
+
+test('前台切到别的标签页仍连接原任务页，关闭或跳转后不新建、不接管其他标签页',async()=>{
+  const page=(id,url)=>({type:'page',id,url,webSocketDebuggerUrl:'ws://test/'+id});
+  const home='https://www.zhipin.com';
+  const other=page('other',home+'/web/geek/chat');
+  const calls=[];
+  const read=(targets,pageId)=>ensurePage(9999,{pageId,fetchImpl:async url=>{
+    calls.push(url);
+    return {ok:true,json:async()=>targets};
+  }});
+  assert.equal((await read([page('fake','https://example.org/?go='+home),other])).id,'other');
+  for (const path of ['/web/geek/jobs?query=java','/job_detail/id.html','/web/geek/chat?ka=test']) {
+    assert.deepEqual(await read([other,page('task',home+path)],'task'),{id:'task',wsUrl:'ws://test/task'});
+  }
+  await assert.rejects(read([other],'task'),/标签页/);
+  for (const url of ['chrome://newtab/','https://www.zhipin.com.example.org/web/geek/chat',home+'/web/geek/resume']) {
+    await assert.rejects(read([other,page('task',url)],'task'),/标签页/);
+  }
+  await assert.rejects(read([other,page('task',home+'/web/user/')],'task'),/登录/);
+  await assert.rejects(read([other,page('task',home+'/web/user/security-check')],'task'),/安全验证/);
+  assert.ok(calls.every(url=>url.endsWith('/json/list')));
+});
 
 class FakeWS {
   static last;

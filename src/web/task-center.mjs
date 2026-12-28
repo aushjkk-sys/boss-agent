@@ -16,7 +16,7 @@ import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
 import { imageId } from '../core/resume-image.mjs';
 import { InputError, typeHints } from './workspace.mjs';
 import { typeMode, TYPE_CONFLICT, TYPE_UNKNOWN } from './job-types.js';
-import { connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
+import { bindRunPage, connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
 import { check, cityKey, companyKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, decisionReason, judgeMissingType } from './task-rules.mjs';
 import { activeState, createTaskStore, publicTask } from './task-store.mjs';
 
@@ -56,7 +56,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   contact = contactJob, detail = readApplicationDetail, judge = classifyTaskJob, judgeType, generate, imageOptions,
   schedule = normalTimer, port = () => 0, available = () => true } = {}) {
   const store = createTaskStore(env, now);
-  let plan, current, lease, cancel, working = false, starting = false, closed = false;
+  let plan, current, lease, cancel, pageId, working = false, starting = false, closed = false;
   function owner() {
     const info = applyOwner(env);
     return info?.taskId && !info.dead ? info : null;
@@ -117,6 +117,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   function release() {
     cancel?.();
     cancel = null;
+    pageId = undefined;
     current = null;
     lease?.release();
     lease = null;
@@ -463,7 +464,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (task.queue.length) identifyJob(task.queue[0]);
       record('browser.connect','start');
       await verifyIdentity(task);
-      session = await connect(env);
+      session = await connect(env,pageId);
+      pageId = bindRunPage(session,pageId);
       await verifyIdentity(task, session.port);
       record('browser.connected');
       if (task.queue.length) await applyOne(task, session);

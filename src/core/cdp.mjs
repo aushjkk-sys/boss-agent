@@ -138,10 +138,18 @@ export async function listTargets(port, { fetchImpl = fetch } = {}) {
   return res.json();
 }
 
-/** Reuse a zhipin page or open a new one. */
-export async function ensurePage(port, { url = 'https://www.zhipin.com/', fetchImpl = fetch } = {}) {
+/** A pinned run must never follow the foreground tab or create a replacement. */
+export async function ensurePage(port, { url = 'https://www.zhipin.com/', pageId, fetchImpl = fetch } = {}) {
   const targets = await listTargets(port, { fetchImpl });
-  const page = targets.find((t) => t.type === 'page' && typeof t.url === 'string' && t.url.includes('zhipin.com'));
+  const page = targets.find(t => t.type === 'page' && (!pageId || t.id === pageId) &&
+    URL.canParse(t.url) && new URL(t.url).origin === 'https://www.zhipin.com');
+  if (pageId) {
+    if (!page?.webSocketDebuggerUrl) throw new Error('原 BOSS 标签页已关闭或已离开 BOSS');
+    const path = new URL(page.url).pathname;
+    if (/security-check|verify-slider|_security_check/i.test(path)) throw new Error('BOSS 安全验证');
+    if (path.startsWith('/web/user/')) throw new Error('BOSS 登录已失效');
+    if (!/^\/(?:job_detail\/|web\/geek\/(?:jobs|chat)\/?$)/.test(path)) throw new Error('原 BOSS 标签页已切换到其他页面');
+  }
   if (page) return { id: page.id, wsUrl: page.webSocketDebuggerUrl };
   const res = await fetchImpl(`${base(port)}/json/new?url=${encodeURIComponent(url)}`, { method: 'PUT' });
   if (!res.ok) throw new Error(`DevTools /json/new failed: HTTP ${res.status}`);

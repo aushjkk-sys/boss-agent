@@ -2,6 +2,7 @@ import { icon, hydrate } from './icons.js';
 import { createGreetingPanel } from './greetings.js';
 import { createFollowupPanel } from './followups.js';
 import { createApplicationPanel } from './applications.js';
+import { createWorkbench } from './workbench.js';
 import { createTaskPanel } from './tasks.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
 import { activityPicker } from './activity.js';
@@ -19,9 +20,8 @@ const all = selector => [...document.querySelectorAll(selector)];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim()).filter(Boolean))];
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
-const date = time => new Date(time).toLocaleDateString('zh-CN');
-const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递记录', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明', ai:'AI 配置' };
-let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagnostics, aiPanel;
+const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递工作台', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明', ai:'AI 配置' };
+let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagnostics, aiPanel, workbench;
 let initialConnection;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
@@ -29,7 +29,7 @@ const exclusions = exclusionEditor($('exclusions'), split);
 const favoriteKey = 'boss-agent.favorites.v1';
 const size = 10;
 const state = {
-  view:'jobs', tab:'kept', source:'', sources:[], rows:[], history:[], selected:new Set(),
+  view:'jobs', tab:'kept', source:'', sources:[], rows:[], selected:new Set(),
   page:1, tags:{ directions:[], cities:[] }, types:[], cities:[], jobTypes:[], savedResume:null,
   favorites:[], connected:false, busy:false, advanced:false, expanded:false,
 };
@@ -265,7 +265,7 @@ function toggleFavorite(j) {
   catch { throw new Error('当前浏览器无法保存收藏，请检查本地存储空间'); }
   state.favorites = next;
   $('favoriteCount').textContent = next.length;
-  display();
+  if (state.view !== 'tracker') display();
   if (!$('dialog').open) toast(old ? '已取消收藏' : '已加入我的收藏');
 }
 function progressText(j) {
@@ -273,8 +273,6 @@ function progressText(j) {
   return p ? '已确认 ' + p.confirmed + '/' + p.total + ' 条' : '';
 }
 function chips(j) {
-  if (state.view === 'tracker') return '<span class="chip ' + (j.status === 'pending' ? 'negative' : 'social') + '">' +
-    esc(statuses[j.status]) + '</span>' + (j.greetingProgress ? '<span class="message-count">' + esc(progressText(j)) + '</span>' : '');
   if (j.needsTypeCheck) return '<span class="chip campus">待 AI 补判</span>';
   if (!j.types?.length) return '<span class="chip">未标明</span>';
   return j.types.map(t => '<span class="chip ' + (t === '社招' ? 'social' : t === '实习' ? 'intern' : 'campus') + '">' + esc(t) + '</span>').join('');
@@ -290,13 +288,12 @@ function row(j, index) {
   const star = starred(j);
   const title = j.title || '未命名岗位';
   const checked = state.selected.has(keyOf(j));
-  const tracker = state.view === 'tracker';
-  const second = tracker ? date(j.updatedAt) : qualifications(j);
+  const second = qualifications(j);
   return '<tr data-index="' + index + '" class="' + (checked ? 'selected' : '') + '">' +
     '<td class="check-cell"><input type="checkbox" aria-label="选择' + esc(title) + '" ' + (checked ? 'checked' : '') + '></td>' +
     '<td class="job-cell"><div class="job-main">' + emblem(j) + '<div class="job-copy"><button class="job-name" title="' + esc(title) + '">' + esc(title) + '</button>' +
     '<div class="company" title="' + esc(j.company) + '">' + esc(j.company || '公司未标明') +
-    (!tracker && j.status && j.status !== 'seen' && statuses[j.status] ? '<span class="apply-mark">' + esc(statuses[j.status]) + '</span>' : '') + '</div>' +
+    (j.status && j.status !== 'seen' && statuses[j.status] ? '<span class="apply-mark">' + esc(statuses[j.status]) + '</span>' : '') + '</div>' +
     (state.view === 'jobs' && j.excluded ? '<small class="excluded-reason truncate" title="' + esc(j.excluded) + '">' + esc(j.excluded) + '</small>' : '') +
     '<div class="mobile-meta">' + salary(j) + chips(j) + '<small>' + esc(locationOf(j) + ' · ' + second) + '</small></div></div></div></td>' +
     '<td class="salary-cell">' + salary(j) + '</td><td class="area-cell"><span class="truncate" title="' + esc(j.area) + '">' + esc(locationOf(j)) + '</span></td>' +
@@ -326,7 +323,6 @@ function renderPages(total, count) {
 }
 function display() {
   const jobs = state.view === 'jobs';
-  const tracker = state.view === 'tracker';
   const kept = state.rows.filter(j => !j.excluded);
   const hidden = state.rows.filter(j => j.excluded);
   $('kept').textContent = kept.length;
@@ -339,7 +335,7 @@ function display() {
       '当前报告只评估过「' + source().directions.join('、') + '」。请点击「搜索岗位」查询新方向。' : '';
   $('resultNote').textContent = note;
   $('resultNote').hidden = !note;
-  const rows = jobs ? (state.tab === 'kept' ? kept : hidden) : tracker ? [...state.history] : [...state.favorites];
+  const rows = jobs ? (state.tab === 'kept' ? kept : hidden) : [...state.favorites];
   const mode = $('sort').value;
   if (mode === 'high' || mode === 'low') rows.sort((a,b) => {
     if (a.salaryMin == null || b.salaryMin == null) return (a.salaryMin == null) - (b.salaryMin == null);
@@ -353,8 +349,7 @@ function display() {
   $('export').innerHTML = icon('export') + (state.selected.size ? '导出已选 (' + state.selected.size + ')' : '导出');
   $('pager').hidden = !rows.length;
   if (!rows.length) {
-    const msg = tracker ? ['暂无投递记录','使用项目进行沟通或更新状态后，记录会显示在这里。'] :
-      !jobs ? ['还没有收藏岗位','在岗位列表中点击书签，即可保存在当前浏览器。'] :
+    const msg = !jobs ? ['还没有收藏岗位','在岗位列表中点击书签，即可保存在当前浏览器。'] :
       !source() ? ['还没有搜索记录','填写岗位方向和工作城市，点击「搜索岗位」开始。'] :
       state.tab === 'rejected' ? ['没有筛除岗位','这批岗位都符合当前条件。'] :
       ['没有符合条件的岗位','可以放宽筛选条件、查看已筛除岗位，或重新搜索。'];
@@ -367,7 +362,7 @@ function display() {
   state.chunk = rows.slice((state.page-1)*size, state.page*size);
   const count = state.chunk.filter(j => state.selected.has(keyOf(j))).length;
   $('table').innerHTML = '<table><thead><tr><th class="check-cell"><input type="checkbox" id="allRows" aria-label="全选本页"></th>' +
-    '<th class="job-cell">岗位 / 公司</th><th class="salary-cell">薪资待遇</th><th class="area-cell">工作地点</th><th class="exp-cell">' + (tracker ? '更新时间' : '经验 / 学历') + '</th><th class="type-cell">' + (tracker ? '当前状态' : '招聘类型') + '</th><th class="action-cell">操作</th></tr></thead><tbody>' +
+    '<th class="job-cell">岗位 / 公司</th><th class="salary-cell">薪资待遇</th><th class="area-cell">工作地点</th><th class="exp-cell">经验 / 学历</th><th class="type-cell">招聘类型</th><th class="action-cell">操作</th></tr></thead><tbody>' +
     state.chunk.map(row).join('') + '</tbody></table>';
   $('allRows').checked = count === state.chunk.length;
   $('allRows').indeterminate = count > 0 && count < state.chunk.length;
@@ -455,7 +450,7 @@ async function navigate(view, batchId) {
   if (state.view === 'ai' && view !== 'ai') aiPanel.leave();
   state.view = view;
   if (view === 'guide') openGuide(batchId);
-  else if (['greetings','followups','tasks','ai'].includes(view)) window.history.replaceState(null, '', '#' + view);
+  else if (['greetings','followups','tasks','ai','tracker'].includes(view)) window.history.replaceState(null, '', '#' + view);
   else if (location.hash) window.history.replaceState(null, '', location.pathname + location.search);
   resetPage();
   const jobs = view === 'jobs';
@@ -473,7 +468,8 @@ async function navigate(view, batchId) {
   $('searchOptions').hidden = !jobs;
   $('applyOpen').hidden = !jobs;
   $('applyRun').hidden = true;
-  $('results').hidden = !['jobs','tracker','favorites'].includes(view);
+  $('results').hidden = !['jobs','favorites'].includes(view);
+  $('workbench').hidden = $('wbActions').hidden = view !== 'tracker';
   $('history').hidden = view !== 'history';
   $('resume').hidden = view !== 'resume';
   $('ai').hidden = view !== 'ai';
@@ -507,11 +503,8 @@ async function navigate(view, batchId) {
     resumeCount();
   }
   if (view === 'history') renderHistory();
-  if (view === 'tracker') {
-    $('table').innerHTML = '';
-    state.history = (await api('history')).jobs;
-  }
-  if (view === 'tracker' || view === 'favorites') display();
+  if (view === 'tracker') await workbench.open();
+  if (view === 'favorites') display();
   if (jobs) {
     await selectBatch(batchId || state.source, !!batchId);
     await applicationPanel.open();
@@ -563,6 +556,7 @@ function wireTags(field) {
   }
 }
 function wire() {
+  workbench = createWorkbench({api, toast, alertUser, listen, click, modal, closeDialog, esc, emblem, starred, toggleFavorite, progressText});
   imagePanel = createImagePanel({ api, click, listen, modal, closeDialog, toast });
   aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });
   applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,clearDialog:feedback.clearDialog,
@@ -691,7 +685,7 @@ async function init() {
   initialConnection = refreshConnection().catch(onError);
   const section = guideSection(location.hash);
   if (section) await navigate('guide',section);
-  else await navigate(['#greetings','#followups','#tasks','#ai'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
+  else await navigate(['#greetings','#followups','#tasks','#ai','#tracker'].includes(location.hash) ? location.hash.slice(1) : 'jobs');
   if (data.damaged) alertUser('偏好文件无法读取，已暂停保存偏好。请检查 preferences.json。');
 }
 init().catch(onError);

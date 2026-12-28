@@ -23,6 +23,9 @@ import { classifyFailure, diagnosticScope, failure, identify, record, readDiagno
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/workbench.js', ['workbench.js', 'text/javascript']],
+  ['/workbench.css', ['workbench.css', 'text/css']],
+  ['/workbench-list.js', ['workbench-list.js', 'text/javascript']],
   ['/feedback.js', ['feedback.js', 'text/javascript']],
   ['/updates.js', ['updates.js', 'text/javascript']],
   ['/release-notes.js', ['release-notes.js', 'text/javascript']],
@@ -48,6 +51,7 @@ const assets = new Map([
   ['/greetings.css', ['greetings.css', 'text/css']],
   ['/followups.js', ['followups.js', 'text/javascript']],
   ['/core/followup-plan.mjs', ['../core/followup-plan.mjs', 'text/javascript']],
+  ['/core/workbench-model.mjs', ['../core/workbench-model.mjs', 'text/javascript']],
   ['/followups.css', ['followups.css', 'text/css']],
   ['/icons.js', ['icons.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],

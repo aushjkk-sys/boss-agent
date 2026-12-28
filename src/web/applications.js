@@ -180,7 +180,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     $('applyBar').max = entries.length;
     $('applyBar').value = completed.length;
     $('applyCurrent').textContent = reason || (paused ? (working ? '正在处理当前岗位，后续岗位已暂停' : '继续后从未处理的岗位开始') :
-      current ? [current.title,current.company].filter(Boolean).join(' · ') : '本轮名单已处理完毕，可在投递记录中查看。');
+      current ? [current.title,current.company].filter(Boolean).join(' · ') : '本轮名单已处理完毕，可在投递工作台中查看。');
     $('applyEntries').innerHTML = entries.map((e,i) =>
       '<div class="apply-entry"><span class="apply-index">' + String(i + 1).padStart(2,'0') + '</span><div>' +
       esc(e.title) + '<span class="apply-meta"> · ' + esc(e.company) + '</span>' +

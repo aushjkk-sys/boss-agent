@@ -1,0 +1,72 @@
+#wbOverview { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; margin-bottom:18px }
+#wbOverview button { display:grid; gap:7px; padding:15px 19px 14px; border-radius:12px; background:white; border:1px solid var(--border); text-align:left; justify-content:stretch; color:#65778a }
+#wbOverview button:hover { border-color:#a1d6cb }
+#wbOverview button[aria-pressed=true] { border-color:#52bfae; background:#effbf7; box-shadow:0 0 0 1px #bce5de inset; color:var(--teal-deep) }
+#wbOverview span,.wb-tools,.wb-more,.wb-more label,.wb-search,.wb-summary,#wbPager,.wb-log li>div,.wb-breakdown { display:flex; align-items:center }
+#wbOverview span { gap:7px; font-size:14px }
+#wbOverview b { font-size:26px; color:var(--ink); line-height:1.25; font-variant-numeric:tabular-nums }
+#wbOverview button[aria-pressed=true] b { color:var(--teal-deep) }
+#wbOverview [data-scope=offers] svg { color:var(--teal) }
+#wbOverview [data-scope=interviews] svg { color:#8655c5 }
+#wbOverview [data-scope=failed] svg { color:#bf6859 }
+.wb-list { overflow:hidden }
+.wb-tools,.wb-more { padding:17px 21px; gap:12px; flex-wrap:wrap; font-size:14px; color:#576b7d }
+.wb-more { padding-top:0 }
+.wb-more label { gap:9px }
+.wb-tools button,.wb-more button { min-height:35px; padding:0 4px }
+.wb-tools button:hover,#wbMore.wb-highlight,#wbMore[aria-expanded=true],#wbReset,.wb-link { color:var(--teal-deep) }
+.wb-search,#workbench select,.wb-more input,#wbForm :is(input,select,textarea) { background:white; border:1px solid #dae3e8; border-radius:8px; padding:7px 11px; min-height:37px; color:#344a5e; font-size:14px; line-height:1.5 }
+#workbench select,#wbForm select { appearance:auto; cursor:pointer; max-width:155px; padding-right:6px }
+#workbench select:focus,.wb-search:focus-within,.wb-more input:focus,#wbForm :is(input,select,textarea):focus { outline:none; border-color:#32b4a2; box-shadow:0 0 0 3px #00a58c12 }
+.wb-search { flex:1; min-width:225px; gap:9px; color:var(--muted) }
+.wb-search input { width:100%; color:var(--ink) }
+#wbExport { margin-left:auto }
+#wbList { overflow:auto }
+#wbList table { min-width:875px }
+#wbList th:nth-child(2) { width:27% }
+#wbList th:nth-child(3) { width:13% }
+#wbList th:nth-child(4) { width:13% }
+#wbList th:nth-child(6) { width:14% }
+#wbList th:last-child { width:124px }
+#wbList td { height:76px }
+#wbList small,#wbList .wb-small { display:block; margin-top:4px; color:#748697; font-size:12px }
+#wbList .wb-reason,#wbList .wb-due { color:#a75524 }
+#wbList .wb-time { color:#06786e; font-weight:500 }
+.wb-badge { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:6px; padding:4px 9px; line-height:1.4; font-weight:500; font-size:13px; vertical-align:middle }
+.wb-badge.green { color:#067766; background:#e2f7f0 }
+.wb-badge.purple { color:#7450b5; background:#f2edfc }
+.wb-badge.red { color:#b44646; background:#fff0ee }
+.wb-badge.blue { color:#3865be; background:#ebf2ff }
+.wb-badge.gray { color:#566b80; background:#edf1f4 }
+.wb-badge.orange { color:#995812; background:#fff4e0 }
+#wbPager { padding:16px 22px; justify-content:space-between; font-size:14px; color:var(--muted) }
+#dialog.drawer:has(#wbForm) { width:min(610px,100vw) }
+.wb-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px 16px }
+.wb-grid label { display:grid; min-width:0; gap:5px; font-size:14px; font-weight:500; color:#435669 }
+#wbForm :is(input,select,textarea) { width:100%; max-width:100%; min-height:39px; font-weight:400; color:var(--ink) }
+#wbForm textarea { resize:vertical; min-height:85px }
+.wb-wide { grid-column:1/-1 }
+#wbHint,.wb-receipt { color:var(--muted); font-size:13px; margin-top:12px; line-height:1.6 }
+.wb-receipt { color:var(--teal-deep); margin:0 0 13px }
+.wb-summary { gap:15px; justify-content:space-between; margin-bottom:20px; border-bottom:1px solid var(--line); padding-bottom:15px; line-height:1.5 }
+.wb-summary .job-copy span { display:block; color:var(--muted); margin-top:4px; font-size:13px }
+.wb-archive { margin-right:auto; padding:7px 0; color:#68788a }
+.wb-log { border-top:1px solid var(--line); margin-top:20px; padding-top:16px }
+.wb-log ol { padding-left:10px; list-style:none; margin-bottom:0 }
+.wb-log li { position:relative; border-left:1px solid #d6e6e3; padding:0 0 17px 20px; font-size:14px }
+.wb-log li:before { content:''; position:absolute; left:-5px; top:8px; width:9px; height:9px; border-radius:50%; background:#bfd4d2; box-shadow:0 0 0 3px white }
+.wb-log li:first-child:before { background:var(--teal); box-shadow:0 0 0 3px var(--mint) }
+.wb-log li:last-child { border-color:transparent }
+.wb-log li>div,.wb-breakdown { justify-content:space-between; gap:12px }
+.wb-log time { font-size:12px; color:var(--muted) }
+#dialogBody .wb-log p,#dialogBody .wb-report p { font-size:14px; line-height:1.6; margin-top:5px; color:#637486; white-space:pre-wrap }
+.wb-numbers { display:grid; grid-template-columns:repeat(3,1fr); gap:15px; background:#f2f9f8; padding:14px 18px; border-radius:10px; margin:16px 0; color:#4d6d6b; font-size:13px }
+.wb-numbers b { display:block; font-size:23px; color:var(--teal-deep) }
+.wb-breakdown { border-bottom:1px solid var(--line); padding:9px 2px; font-size:14px }
+@media (max-width:1200px) {
+  #wbOverview { gap:7px }
+  #wbOverview button { padding:13px 10px }
+  .wb-tools { gap:8px; padding-inline:15px }
+  .wb-search { min-width:190px }
+  #workbench select { max-width:128px }
+}

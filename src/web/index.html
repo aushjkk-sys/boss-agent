@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/greetings.css">
   <link rel="stylesheet" href="/followups.css">
   <link rel="stylesheet" href="/applications.css">
+  <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/tasks.css">
   <link rel="stylesheet" href="/guide.css">
   <link rel="stylesheet" href="/resume-image.css">
@@ -27,7 +28,7 @@
       <button data-view="tasks"><i data-icon="grid"></i>任务中心<span id="taskActive" class="side-count" hidden>运行中</span></button>
       <button data-view="favorites"><i data-icon="bookmark"></i>我的收藏<span id="favoriteCount" class="side-count">0</span></button>
       <button data-view="history"><i data-icon="history"></i>搜索历史</button>
-      <button data-view="tracker"><i data-icon="send"></i>投递记录</button>
+      <button data-view="tracker"><i data-icon="briefcase"></i>投递工作台</button>
       <button data-view="followups"><i data-icon="followups"></i>HR 跟进<span id="followActive" class="side-count" hidden>运行中</span></button>
       <div class="nav-label">个人管理</div>
       <button data-view="resume"><i data-icon="file"></i>我的简历</button>
@@ -84,6 +85,11 @@
       </div>
       <div class="page-heading">
         <h1 id="title">岗位筛选</h1>
+        <div id="wbActions" class="actions" hidden>
+          <button class="btn" id="wbReload"><i data-icon="refresh" data-size="16"></i>刷新</button>
+          <button class="btn" id="wbStats"><i data-icon="layers" data-size="16"></i>投递分析</button>
+          <button class="btn primary" id="wbAdd"><i data-icon="plus" data-size="17"></i>手动添加</button>
+        </div>
         <div id="guideActions" class="actions" hidden><button class="btn primary" data-view="tasks"><i data-icon="grid" data-size="16"></i>打开任务中心</button></div>
         <div id="taskActions" class="actions" hidden><button class="btn primary" id="taskNew"><i data-icon="plus" data-size="16"></i>新建任务</button></div>
         <div id="followActions" class="actions" hidden>
@@ -257,6 +263,28 @@
         <div id="resultNote" class="notice" hidden></div>
         <div id="table"></div>
         <div id="pager"></div>
+      </section>
+      <section id="workbench" aria-label="投递工作台" hidden>
+        <div id="wbOverview" aria-label="按进度查看"></div>
+        <div class="panel wb-list">
+          <div class="wb-tools">
+            <label class="wb-search"><i data-icon="search" data-size="17"></i><input id="wbQuery" type="search" aria-label="搜索投递记录" placeholder="搜索公司、岗位、备注或原因"></label>
+            <select id="wbChannel" aria-label="投递渠道"></select>
+            <select id="wbStage" aria-label="当前进度"></select>
+            <select id="wbSort" aria-label="记录排序"><option value="updated">最近更新</option><option value="next">按下次安排</option><option value="applied">最近投递</option><option value="oldest">最早投递</option></select>
+            <button id="wbMore" aria-expanded="false" aria-controls="wbExtra"><i data-icon="tune" data-size="16"></i>更多筛选</button>
+            <button id="wbExport" title="导出 CSV，可用 Excel 打开"><i data-icon="export" data-size="16"></i><span id="wbExportLabel">导出</span></button>
+          </div>
+          <div class="wb-more" id="wbExtra" hidden>
+            <label>投递日期 <input type="date" id="wbFrom" aria-label="起始投递日期"></label>
+            <label>至 <input type="date" id="wbUntil" aria-label="结束投递日期"></label>
+            <select id="wbType" aria-label="岗位性质"></select>
+            <select id="wbOrigin" aria-label="记录来源"><option value="">全部来源</option><option value="boss">BOSS 自动收录</option><option value="manual">手动添加</option></select>
+            <button id="wbReset">重置筛选</button>
+          </div>
+          <div id="wbList" aria-live="polite"></div>
+          <div id="wbPager"></div>
+        </div>
       </section>
       <section id="tasks" aria-label="自动海投任务" hidden>
         <button class="panel fu-task-link" id="followTaskLink" data-view="followups" data-detail="latest">

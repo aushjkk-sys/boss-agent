@@ -8,7 +8,7 @@
 
 1. **列表搜索（支持每日增量去重）**：
    - 首次采集：`boss_search({ queries: [...], cities: [...], pages: 1 })`
-   - 次日/日常增量刷新：`boss_search({ queries: [...], cities: [...], pages: 1, onlyNew: true })` → 自动跳过 `~/.dsh-boss-job/tracker.json` 里已记录过的岗位，并在返回里标明 `freshCount` 和 `skippedSeenCount`。
+   - 次日/日常增量刷新使用 `boss_search({ queries: [...], cities: [...], pages: 1, onlyNew: true })`，自动跳过本机岗位库里已记录过的岗位，并在返回里标明 `freshCount` 和 `skippedSeenCount`。请使用当前仓库的 `boss_track` 查询，迁移后旧 `tracker.json` 只保留升级时的内容。
    - CLI 等价命令：`dsh-boss-job search --queries "词A,词B" --cities "城市A,城市B" --pages 1 --only-new`
 2. **硬筛**：
    - MCP：`boss_filter({ input: "<search 返回的 file>" })` → 返回 `file`（`filtered.json`）与保留/剔除摘要。

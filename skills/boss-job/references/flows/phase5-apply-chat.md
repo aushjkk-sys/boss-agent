@@ -17,7 +17,7 @@
 ### 第 1 步：只读预演（必跑）
 调用 `boss_apply_plan({ input: "<report.json 路径>", minScore: 3.5 })`。
 工具会自动完成：
-- 对照 `tracker.json` 跳过已经投过（`applied`）、约面中（`interview`）或忽略（`ignored`）的岗位；
+- 使用当前仓库的 `boss_track` 核对岗位状态，跳过已投（`applied`）、约面中（`interview`）、已忽略（`ignored`）及待核实（`pending`）的岗位。迁移后不要使用旧 `tracker.json` 判断能否再次发送。
 - 剔除低于 `minScore` 的岗位；
 - 默认列出全部符合条件的岗位。用户要求限制本次数量时传 `limit`，今日统计不截断名单。
 - 查看每条 `greetingSource` 和 `greetingNote`。平台模式不追加消息。模板模式固定为该岗位选一条。AI 模式使用报告里的 `greeting` 或在授权后由用户选定的外部服务生成，缺少文案时使用备用模板。

@@ -8,7 +8,7 @@
 
 ## Run this fork
 
-Use Node.js 20 or newer and Chrome or Edge. Run the following commands to start the local dashboard. If you already cloned the source, run the last command from the repository root.
+We recommend Node.js 24 and Chrome or Edge. Node.js 20 can still use an existing JSON profile. Run the following commands to start the local dashboard. If you already cloned the source, run the last command from the repository root.
 
 ```sh
 git clone https://gitee.com/cccrobin/boss-agent.git
@@ -17,6 +17,14 @@ npm run web
 ```
 
 Open the [guide](http://127.0.0.1:3721/#guide) or the [task center](http://127.0.0.1:3721/#tasks). Sign in with the dedicated browser and check your online profile. For bulk applications, we recommend **AI 只提关键词** (AI keyword extraction only). Open [AI settings](http://127.0.0.1:3721/#ai) first, then click **用 AI 提取一次** in the task center and check the suggested roles and hiring types. Choose **不用 AI** to use local rules without a model. Preview one job with a platform greeting before scaling up. Confirming the plan contacts real recruiters. The dashboard can run without an AI host.
+
+## Local storage in this fork
+
+The dashboard, CLI and MCP share the data directory at `~/.dsh-boss-job/` or `BOSS_JOB_HOME`. Use a separate directory for each account. With built-in SQLite available, the first read of old records or the first save automatically migrates tracked jobs, delivery receipts, manual applications, interview timelines, tasks, follow-up history and duplicate-send protection to `boss-agent.sqlite`. Settings, résumé files, snapshots, reports and logs keep their existing formats.
+
+Close older instances before upgrading. Check **使用说明 → 排查日志** for the active storage mode and initial import counts. Original files remain as an unchanged snapshot. Runtimes without SQLite can continue using an unmigrated JSON profile. After migration, use a SQLite-capable runtime for every entry point. The program blocks operations if an existing database becomes unavailable.
+
+For a backup or a move, stop the service, agent and dedicated browser, then copy the entire data directory including `boss-agent.sqlite.ready`. Before resuming, reconcile any messages sent since the backup. Avoid running pre-migration versions against that directory.
 
 ## Features inherited from boss-job-agent v0.8.1
 
@@ -38,7 +46,7 @@ Open the version button and select **版本历史** to browse the fork's Chinese
 
 ### Background follow-ups in v1.2.0
 
-Choose **全部会话** to load older conversations. The dashboard reads all available pages, removes duplicate recruiters and lets you review the recipients and messages together. Confirm once to run the approved list in the local Node.js service. Keep the computer, service and dedicated browser running. You can close the dashboard. Open **任务中心** or **HR 跟进** to see progress. After a service restart, check the original account and choose **继续** to resume. The latest plan and progress are stored under `chats/followup-task/`.
+Choose **全部会话** to load older conversations. The dashboard reads all available pages, removes duplicate recruiters and lets you review the recipients and messages together. Confirm once to run the approved list in the local Node.js service. Keep the computer, service and dedicated browser running. You can close the dashboard. Open **任务中心** or **HR 跟进** to see progress. After a service restart, check the original account and choose **继续** to resume. The latest plan and progress stay in your local data directory.
 
 The December 27, 2026 live test read 253 conversations across three pages. One launch sent a single message to each of three selected recruiters on pages 2 and 3 in 34.024 seconds. The dashboard was closed after the first confirmation. Server history matched all three messages. A separate accelerated simulation processed 1,000 mock conversations in one run with zero duplicates.
 
@@ -172,7 +180,7 @@ Select **本次每家公司只投一个岗位** for one contact per company with
 
 Click **核对并启动** to review the search scope and greeting settings. **确认启动海投** authorizes real first contacts for future matches in that scope. Sending a résumé image requires a separate opt-in for that task. Custom greetings require the platform's automatic greeting to be off. Keep Node.js and the dedicated browser running. You can close the dashboard, reopen it to view the latest 100 events, pause, resume or stop. A contact already in progress may finish when paused.
 
-Progress is saved in `tasks/` under the local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or uncertain result stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
+Progress is saved in your local data directory. After a service restart, explicitly resume with the same session and settings. Only one task can run per data directory. Prior contacts are skipped. A platform limit, verification prompt, session change or uncertain result stops the worker. Unconfirmed contacts stay pending for manual review and are never retried automatically.
 
 AI is optional. Open **AI 配置** to paste a DeepSeek API key, enter a custom HTTPS base URL, key and model ID, or choose a local service. The endpoint must support non-streaming OpenAI-compatible Chat Completions. Preserve any required path such as `/v1`. Loopback services can use HTTP and omit the key. **测试连接** sends a short test message. Click **保存配置** to apply the settings immediately.
 

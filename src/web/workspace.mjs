@@ -317,7 +317,7 @@ export function createWorkspace(env) {
       const prefs = validatePrefs(data);
       if (!id) return [];
       const { meta, jobs } = get(id);
-      const states = loadTracker(env).jobs;
+      const states = loadTracker(env,{ids:[...jobs.keys()]}).jobs;
       return [...jobs.values()].map(job => {
         const { analysis, ...item } = job;
         const types = typeHints(job, prefs);

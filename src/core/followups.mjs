@@ -314,13 +314,13 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         ...(progress ? {onProgress:data => Object.assign(progress,data),cancelled:() => progress.cancelled} : {}) });
       check(!progress?.cancelled, '已取消同步，未发送消息');
       check(identity && Array.isArray(items), '请先登录 BOSS');
-      const tracker = loadTracker(env, { warn: fail });
       const bosses = new Map(), jobs = new Map();
       for (const item of items) {
         bosses.set(item.bossId, (bosses.get(item.bossId) || 0) + 1);
         jobs.set(item.jobId, (jobs.get(item.jobId) || 0) + 1);
       }
       const visible = all === true ? items : items.slice(0,50);
+      const tracker = loadTracker(env,{ids:visible.map(item=>item.jobId),warn:fail});
       await migrateRounds(env,visible,checkedLegacy,()=>progress?.cancelled);
       check(!progress?.cancelled, '已取消同步，未发送消息');
       const list = withDatabase(env,()=>visible.map(e => {

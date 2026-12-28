@@ -118,18 +118,19 @@ function isoNow(now) {
 
 function readLegacy(env, { warn = () => {} } = {}) {
   const file = trackerFile(env);
+  let parsed;
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || !parsed.jobs || typeof parsed.jobs !== 'object' || Array.isArray(parsed.jobs)) {
-      warn('追踪文件缺少有效的 jobs 映射');
-      return clone(DEFAULT_TRACKER);
-    }
-    return { version: parsed.version || 1, jobs: parsed.jobs };
+    parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch (err) {
     if (err && err.code === 'ENOENT') return clone(DEFAULT_TRACKER);
-    warn(`追踪文件损坏，已重置为空：${err.message}`);
+    warn('无法读取 tracker.json，原文件已保留，请检查格式和权限');
     return clone(DEFAULT_TRACKER);
   }
+  if (!parsed?.jobs || typeof parsed.jobs !== 'object' || Array.isArray(parsed.jobs) || (parsed.version && parsed.version !== 1)) {
+    warn('追踪文件格式不受支持，原文件已保留');
+    return clone(DEFAULT_TRACKER);
+  }
+  return {version:parsed.version || 1,jobs:parsed.jobs};
 }
 
 function writeLegacy(tracker, env) {
@@ -144,10 +145,15 @@ const strict = message => { throw new Error(message); };
 const upsertJob = 'INSERT INTO jobs(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body';
 
 export function loadTracker(env = process.env, options) {
-  return withDatabase(env, db => db ? {
-    version:1,
-    jobs:Object.fromEntries(db.prepare('SELECT id,body FROM jobs').all().map(row => [row.id, JSON.parse(row.body)])),
-  } : readLegacy(env, options));
+  return withDatabase(env, db => {
+    // Legacy recruiter dedup needs all rows. SQLite can resolve the same
+    // cross-job lookup using jobs_recruiter, even for a one-page preview.
+    if (!db) return readLegacy(env,options);
+    const rows = options?.ids
+      ? db.prepare('SELECT id,body FROM jobs WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(options.ids))
+      : db.prepare('SELECT id,body FROM jobs').all();
+    return {version:1,jobs:Object.fromEntries(rows.map(row=>[row.id,JSON.parse(row.body)]))};
+  });
 }
 
 export function trackedJob(env, id) {
@@ -220,6 +226,7 @@ export function recordSeen(jobs = [], env = process.env, { now = Date.now(), war
       const isNew = !prev;
       const status = prev?.status || 'seen';
       const next = {
+        ...prev,
         id,
         status,
         title: job.title || prev?.title || '',

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { databaseFile, withDatabase, StorageError } from '../src/core/database.mjs';
+import { migrations } from '../src/core/storage-migrations.mjs';
 import { contactState, loadTracker, markJobStatus, recordSeen, recruiterKey, reserveContact, reserveGreetingPart,
   trackedJob, trackedHistory } from '../src/core/tracker.mjs';
 import { imageAttempted } from '../src/core/resume-image.mjs';
@@ -86,6 +87,8 @@ sqlite('旧岗位完整迁入，重复启动不覆盖新状态，不改写旧文
   assert.deepEqual(loadTracker(env),legacy);
   assert.equal(trackedHistory(env).length,4);
   assert.equal(recordSeen([{id:'c'},{id:'f'},{id:'f'}],env).freshCount,1);
+  recordSeen([{id:'b',title:'更新岗位'}],env);
+  assert.deepEqual(Object.keys(loadTracker(env,{ids:['b','b','missing']}).jobs),['b']);
   assert.equal(markJobStatus(['b'],'interview',{env}).file,databaseFile(env));
   assert.equal(trackedJob(env,'b').extra,'历史字段');
   assert.equal(trackedJob(env,'b').status,'interview');
@@ -246,4 +249,43 @@ sqlite('跟进日志缺失、截断、跳号或 HR 历史损坏时保留拦截�
     assert.throws(()=>followupHistory(env,item),/损坏/);
     assert.deepEqual(loadTracker(env),legacy);
   }
+});
+
+sqlite('多阶段升级只执行尚未完成的迁移，后续目录无法读取时整批回滚并可重试',t=>{
+  const env=fixture(t),home=env.BOSS_JOB_HOME;
+  const db = new native.DatabaseSync(databaseFile(env));
+  try {
+    db.exec('PRAGMA application_id=0x424a4f42; PRAGMA user_version=1;');
+    db.exec('CREATE TABLE migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, counts TEXT NOT NULL)');
+    migrations[0](db,home);
+    db.prepare('INSERT INTO migrations VALUES (1,?,?)').run('original','{"jobs":0}');
+    db.prepare('INSERT INTO jobs(id,body) VALUES (?,?)').run('a',JSON.stringify({id:'a',status:'interview'}));
+  } finally { db.close(); }
+  writeFileSync(databaseFile(env)+'.ready','boss-agent.sqlite\n');
+  writeFileSync(join(home,'tracker.json'),JSON.stringify(legacy));
+  const contacts = join(home,'first-contacts');
+  mkdirSync(contacts);
+  writeFileSync(join(contacts,digest('job:a')),'');
+  const bad=join(home,'tasks');
+  writeFileSync(bad,'file where a directory was expected');
+  assert.throws(()=>loadTracker(env));
+  const check = new native.DatabaseSync(databaseFile(env));
+  try {
+    assert.equal(check.prepare('PRAGMA user_version').get().user_version,1);
+    assert.equal(check.prepare("SELECT name FROM sqlite_master WHERE name='first_contacts'").get(),undefined);
+  } finally { check.close(); }
+  rmSync(bad);
+  assert.deepEqual(loadTracker(env).jobs,{a:{id:'a',status:'interview'}});
+  assert.equal(contactState({id:'a'},env).attempted,true);
+  withDatabase(env,db=>{
+    assert.equal(db.prepare('SELECT applied_at FROM migrations WHERE version=1').get().applied_at,'original');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM migrations').get().n,migrations.length);
+  });
+});
+
+test('旧岗位库损坏时拒绝增量写入，不清空原文件',t=>{
+  const env=fixture(t),path=join(env.BOSS_JOB_HOME,'tracker.json');
+  writeFileSync(path,'{broken');
+  assert.throws(()=>recordSeen([{id:'a'}],env),/tracker.json/);
+  assert.equal(readFileSync(path,'utf8'),'{broken');
 });

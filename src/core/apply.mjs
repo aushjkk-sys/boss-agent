@@ -61,7 +61,7 @@ function planBatch({
   if (!preselected && !prefs) prefs = loadPrefs(env, { warn: message => { throw new Error(message); } });
   const policy = matchingPolicy(matching, prefs);
   const usage = getDailyUsage(env, now);
-  const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
+  const tracker = loadTracker(env, {ids:(jobs || []).map(job=>String(job?.id || '').trim()),warn:message=>{throw new Error(message);}});
   const settings = taskSettings || loadGreetingSettings(env);
   const model = usesModelApi(settings) ? aiStatus(env) : null;
   const effectiveMinScore = minScore !== null && minScore !== undefined ? Number(minScore) : usage.minScore;

@@ -1,6 +1,6 @@
 {
   "name": "dsh-boss-job",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "description": "AI-assisted Boss直聘 job screening, resume-matched scoring, HTML shortlist, safeguarded auto-greeting & AI recruiter chat agent: Skill + MCP + CLI for Claude Code, Cursor, Codex & DSH",
   "type": "module",
   "main": "./src/index.mjs",

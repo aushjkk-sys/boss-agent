@@ -12,7 +12,7 @@ import { typeMode, typeReason } from './job-types.js';
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
 export const cityKey = city => normalize(city).replace(/市$/, '');
-export const companyKey = normalize;
+export { companyKey } from '../core/company.mjs';
 function unique(list, key = normalize) {
   const seen = new Set();
   return list.filter(s => !seen.has(key(s)) && seen.add(key(s)));

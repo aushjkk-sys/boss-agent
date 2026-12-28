@@ -20,6 +20,18 @@ function originTag(who) {
 }
 const outcomes = { waiting:'待发送', sending:'正在核对', sent:'发送成功', skipped:'已跳过', pending:'待核实', failed:'失败' };
 
+// Input is already ordered and filtered for eligibility. Keys are issued by
+// the server so list selection and the final preview use the same company rule.
+export function pickContacts(rows, { onePerCompany = false, preferred } = {}) {
+  if (!onePerCompany) return rows;
+  const byCompany = new Map();
+  for (const item of rows) {
+    if (!item.companyKey) continue;
+    if (!byCompany.has(item.companyKey) || preferred?.has(item.key)) byCompany.set(item.companyKey,item);
+  }
+  return [...byCompany.values()];
+}
+
 export function createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, navigate, outcome }) {
   const call = (name, data) => api('followups/' + name, data);
   let config, settings, list = [], filter = 'all', syncedAt = 0, focus = 0;
@@ -61,6 +73,10 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   const chosen = new Set();
   const selected = () => list.filter(e => chosen.has(e.key));
+  function replaceSelection(rows) {
+    chosen.clear();
+    for (const e of rows) chosen.add(e.key);
+  }
   const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
   const matchesOrigin = e => settings.initiator === 'any' || (initiatorChecked && e.initiator === settings.initiator);
   const onlyImage = () => $('followImage').value === 'only';
@@ -115,7 +131,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     }
     $('followCheckInitiator').hidden = initiatorChecked || checkingInitiator || settings?.initiator !== 'any';
     $('followFields').disabled = busy;
-    $('followExcludeFollowed').disabled = busy || !config;
+    $('followExcludeFollowed').disabled = $('followOnePerCompany').disabled = busy || !config;
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
     $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || !canAI();
     $('followClear').disabled = busy || !chosen.size;
@@ -134,6 +150,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     }
     const rows = filtered();
     const available = rows.filter(e => !eligibility(e).hint);
+    const candidates = pickContacts(available,settings);
     const picked = available.filter(e => chosen.has(e.key)).length;
     const note = $('followOriginHint');
     note.hidden = !checkingInitiator && !initiatorChecked && settings.initiator === 'any';
@@ -145,9 +162,9 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     } else note.textContent = '发起人尚未核实，请重新同步。';
     $('followTotal').textContent = rows.length + ' 位';
     $('followExcludedCount').textContent = syncedAt ? '本机记录 ' + list.filter(e => e.followed).length + ' 位' : '';
-    $('followAll').disabled = busy || !available.length;
-    $('followAll').checked = !!available.length && picked === available.length;
-    $('followAll').indeterminate = picked > 0 && picked < available.length;
+    $('followAll').disabled = busy || !candidates.length;
+    $('followAll').checked = !!candidates.length && picked === candidates.length;
+    $('followAll').indeterminate = picked > 0 && picked < candidates.length;
     $('followRows').innerHTML = rows.map(e => {
       const { group, label, hint } = eligibility(e);
       const name = e.bossName || '未知招聘者';
@@ -170,6 +187,8 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
         list.length ? '没有符合筛选条件的会话' : '暂时没有会话') +
       '</strong><span>' + (!syncedAt ? '登录 BOSS 后同步最近的聊天。' : '可调整筛选条件或重新同步。') + '</span></div>';
     const hints = [];
+    if (settings.onePerCompany && available.length) hints.push('按公司显示名去重，可选 ' + candidates.length +
+      ' 家。勾选同公司的其他 HR 会替换原选择。');
     if (filter === 'never') {
       hints.push(settings.initiator === 'hr' ? 'HR 先发的会话不属于「从未回复」，可切换到「全部」。' :
         '仅显示 HR 从未回复的会话。职位卡片和平台 PK 提示不算回复。');
@@ -206,6 +225,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
   function renderForm() {
     $('followExcludeFollowed').checked = !!settings.excludeFollowed;
+    $('followOnePerCompany').checked = !!settings.onePerCompany;
     $('followHours').value = settings.waitHours;
     $('followInterval').value = settings.intervalSeconds;
     for (const input of $('followModes').querySelectorAll('input')) input.checked = settings.mode === input.value;
@@ -279,6 +299,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       const eligible = data.entries.filter(e => !e.reason).length;
       const body = '<div class="fu-review"><strong>' + originLabel(data.initiator) + ' · ' + (filter === 'never' ? '从未回复 · ' : '') +
         (data.excludeFollowed ? '排除已跟进 · ' : '') +
+        (data.onePerCompany ? '每家公司 1 位 · ' : '') +
         (imageOnly ? '仅图片' : modes[settings.mode]) + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认一次后，后台会向以下真实会话发送消息。关闭管理台仍会继续。' : '本次没有可发送的消息。') + '</p></div>' +
@@ -477,6 +498,13 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     settings.excludeFollowed = e.target.checked;
     renderList();
   });
+  listen($('followOnePerCompany'),'change', e => {
+    settings.onePerCompany = e.target.checked;
+    const before = chosen.size;
+    replaceSelection(pickContacts(selected(), settings));
+    if (chosen.size < before) toast('已按列表顺序保留每家公司第一位，移除 ' + (before - chosen.size) + ' 位');
+    renderList();
+  });
   click('followInitiator', async e => {
     const button = e.target.closest('button');
     if (!button || busy || !config || job) return;
@@ -501,12 +529,22 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   listen($('followRows'),'change',e => {
     const key = e.target.dataset.contact;
     if (!key || busy) return;
+    if (e.target.checked && settings.onePerCompany) {
+      const item = list.find(row => row.key === key);
+      const previous = selected().find(row => row.companyKey === item?.companyKey);
+      if (previous) {
+        chosen.delete(previous.key);
+        toast('已替换同公司原先选中的 HR');
+      }
+    }
     e.target.checked ? chosen.add(key) : chosen.delete(key);
     renderList();
     $('followRows').querySelector('[data-contact="' + key + '"]')?.focus({ preventScroll:true });
   });
   listen($('followAll'),'change',e => {
-    for (const item of filtered()) if (!eligibility(item).hint) e.target.checked ? chosen.add(item.key) : chosen.delete(item.key);
+    const rows = filtered().filter(item => !eligibility(item).hint);
+    if (e.target.checked) replaceSelection(pickContacts(rows, { ...settings, preferred:chosen }));
+    else for (const item of rows) chosen.delete(item.key);
     renderList();
   });
   click('followClear', () => { chosen.clear(); renderList(); });

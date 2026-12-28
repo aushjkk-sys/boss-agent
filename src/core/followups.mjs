@@ -7,6 +7,7 @@ import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey } from './tracker.mjs';
+import { companyKey } from './company.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
 import { imageId, imageAttempted, requireImage, ResumeImageError } from './resume-image.mjs';
@@ -31,19 +32,20 @@ const minute = 60000;
 
 export function followupSettings(input) {
   check(modes.includes(input?.mode), '请选择跟进方式');
-  const { mode, intervalSeconds, waitHours, initiator = 'any', excludeFollowed = false } = input;
+  const { mode, intervalSeconds, waitHours, initiator = 'any', excludeFollowed = false, onePerCompany = false } = input;
   check(typeof excludeFollowed === 'boolean', '排除已跟进选项无效');
+  check(typeof onePerCompany === 'boolean', '每家公司限选一位的选项无效');
   check(['any','me','hr'].includes(initiator), '请选择有效的会话发起人');
   check(between(waitHours, 0, 720), '等待时长应为 0～720 小时的整数');
   check(between(intervalSeconds, 3, 60), '消息间隔应为 3～60 秒的整数');
   const { templates } = validateGreetingSettings({ mode: 'template', templates: input.templates });
   check(templates.length <= 3 && (mode !== 'sequence' || templates.length >= 2), '请保留 1～3 条模板，组合模式至少需要两条');
-  return { mode, waitHours, intervalSeconds, templates, initiator, excludeFollowed };
+  return { mode, waitHours, intervalSeconds, templates, initiator, excludeFollowed, onePerCompany };
 }
 
 // Disabled filters must not invalidate a paused task from an older version.
-function configVersion({ excludeFollowed, ...settings }) {
-  return settingsVersion({ ...settings, ...(excludeFollowed && { excludeFollowed }) });
+function configVersion({ excludeFollowed, onePerCompany, ...settings }) {
+  return settingsVersion({ ...settings, ...(excludeFollowed && { excludeFollowed }), ...(onePerCompany && { onePerCompany }) });
 }
 
 function read(file, fallback) {
@@ -96,7 +98,7 @@ function counts(env, now) {
 
 function publicItem(item) {
   const { key, bossName, company, bossTitle, title, city, time, direction, reason, followed } = item;
-  return { key, bossName, company, bossTitle, title, city, time, direction, reason, followed,
+  return { key, bossName, company, companyKey:companyKey(company), bossTitle, title, city, time, direction, reason, followed,
     sourcePage:item.sourcePage, replyHistory: item.replyHistory, initiator:item.initiator, lastMsg: item.lastMsg.slice(0, 300) };
 }
 function dueReason(item, settings, now, includeReplies) {
@@ -290,6 +292,11 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     const byKey = new Map(snapshot.list.map(i => [i.key,i]));
     const selected = keys.map(key => byKey.get(key));
     check(selected.every(Boolean), '会话选择已失效，请重新同步');
+    if (settings.onePerCompany) {
+      const companies = selected.map(e => companyKey(e.company));
+      check(companies.every(Boolean) && new Set(companies).size === selected.length,
+        '每家公司限选一位，请检查重复或缺少公司名称的会话');
+    }
     if (settings.initiator !== 'any') check(selected.every(e => e.initiator === settings.initiator),
       '名单包含发起人不符或无法核实的会话，请重新核对谁先打招呼');
     check(typeof neverRepliedOnly === 'boolean', '跟进筛选无效，请重新同步');
@@ -328,7 +335,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       plan = { token, entries, settings, picture, background, pages:snapshot.pages, identity: snapshot.identity,
         day: dateKey(now()), version: configVersion(load()), until: now() + 10 * minute };
       return { token, count, quota: q, background, intervalSeconds: settings.intervalSeconds, imageId:picture, initiator:settings.initiator,
-        excludeFollowed:settings.excludeFollowed,
+        excludeFollowed:settings.excludeFollowed, onePerCompany:settings.onePerCompany,
         entries: entries.map(e => ({ ...publicItem(e.item), messages: e.messages, hasImage:!!picture && !e.reason, reason: e.reason })) };
     } finally { working = false; }
   }

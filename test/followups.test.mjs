@@ -70,7 +70,8 @@ const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEA
 test('排除已跟进可保存，兼容旧方案指纹，不因换模板或只发图片而重复入选', async t => {
   const { service, plan, begin, env } = setup(t);
   const { settings, version } = service.config();
-  const { excludeFollowed, ...legacy } = settings;
+  const { excludeFollowed, onePerCompany, ...legacy } = settings;
+  assert.equal(onePerCompany,false);
   assert.equal(excludeFollowed,false);
   assert.equal(version,settingsVersion(legacy));
   assert.throws(() => followupSettings({...settings,excludeFollowed:'false'}),/排除已跟进/);
@@ -83,6 +84,26 @@ test('排除已跟进可保存，兼容旧方案指纹，不因换模板或只�
   assert.match((await plan()).entries[0].reason,/已有.*跟进/);
   assert.equal((await plan({}, {imageId:picture(env),imageOnly:true})).token,null);
   assert.equal((await plan({excludeFollowed:false})).count,1);
+});
+
+test('每家公司限一位按后端公司名校验，兼容全角、空格和英文大小写，允许同一人发组合',async t => {
+  const items = ['ＡＢ 科技','ab科技','AB科技杭州','星河'].map((company,i) => ({...conversation(raw(i+1)),company}));
+  const {service,plan,advance,sent} = setup(t,items);
+  const cfg = service.config();
+  assert.throws(() => followupSettings({...cfg.settings,onePerCompany:1}),/每家公司/);
+  assert.equal((await plan()).count,4);
+  const settings = {...cfg.settings,onePerCompany:true,mode:'sequence'};
+  assert.equal(service.save({...cfg,settings}).settings.onePerCompany,true);
+  const {items:rows} = await service.sync();
+  assert.deepEqual(rows.map(e=>e.companyKey),['ab科技','ab科技','ab科技杭州','星河']);
+  const keys = rows.map(e=>e.key);
+  await assert.rejects(service.preview({keys,settings,onePerCompany:false}),/每家公司/);
+  const p = await service.preview({keys:keys.slice(1),settings});
+  assert.equal(p.onePerCompany,true);
+  assert.equal(p.count,6);
+  let r = service.start({token:p.token,confirm:true,keys});
+  for (let i=0;i<6;i++) { r = await service.next(r); advance(10000); }
+  assert.deepEqual(sent.map(e=>e[0]),['ab科技','ab科技','AB科技杭州','AB科技杭州','星河','星河']);
 });
 
 test('排除已跟进只允许继续本轮文字和图片，图片记录也会拦截下一轮', async t => {

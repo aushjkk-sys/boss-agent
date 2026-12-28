@@ -374,7 +374,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '</b><span class="tc-badge" data-status="' + esc(t.state) + '">' + titles[t.state] +
       '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>').join('') ||
       '<div class="tc-empty">' + icon('history',22) + '<p>还没有任务记录</p><small>启动后可在这里查看进度、复用条件</small></div>');
-    alertUser(data.damaged ? '有 ' + data.damaged + ' 份任务记录无法读取，请核实本机任务文件。' : null,'task-files');
+    alertUser(data.damaged ? '有 ' + data.damaged + ' 份任务记录无法读取，请到「使用说明 → 排查日志」检查本机存储状态。' : null,'task-files');
     alertUser(data.defaults.settingsError,'task-settings');
     outcome('task','自动海投',editing ? null : data.task,true);
   }

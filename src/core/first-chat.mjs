@@ -61,6 +61,21 @@ function matches(item, job) {
     item.bossName === job.bossName && companyNames(job).includes(item.company) && !!item.bossTitle;
 }
 
+// Keep every failed check, including when the message IDs happen to agree.
+// The diagnostics can explain the decision without copying the conversation.
+function receiptIssues(row, receipt, target, text, clickedAt) {
+  const issues = {};
+  if (row.uid !== target.uid) issues.uid = '招聘者编号变化';
+  if (row.reason) issues.state = row.reason;
+  if (row.direction !== 'outgoing') issues.direction = '消息方向不符';
+  if (row.mid !== receipt.mid) issues.mid = '消息编号不同';
+  if (row.lastMsg !== text) issues.summary = '消息列表摘要与发送内容不同';
+  if (!Number.isSafeInteger(row.time)) issues.time = '消息时间缺失';
+  else if (row.time < clickedAt - 5000) issues.time = '消息时间比点击时间早超过 5 秒';
+  else if (row.time > Date.now() + 5000) issues.time = '消息时间比本机时间晚超过 5 秒';
+  return issues;
+}
+
 // This path is entered only before the first message, after a single verified
 // contact click. All subsequent reads refer to the same two IDs and the same
 // browser tab. Neither an ambiguous result nor a timeout triggers another send.
@@ -205,10 +220,15 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
         if (receipt.status !== 'confirmed') changed();
         const row = await inbox();
         if (!row || row.mid === first.previous.at(-1)?.mid || (!row.mid && !row.lastMsg)) continue;
-        if (row.uid !== target.uid || row.reason || row.direction !== 'outgoing' || row.mid !== receipt.mid ||
-            row.lastMsg !== text || row.time < clickedAt - 5000 || row.time > Date.now() + 5000) {
-          record('greeting.inbox','warn',{step,mid:row.mid,receipt:receipt.mid,direction:row.direction,result:'mismatch'});
-          changed('聊天页回执与消息列表不一致');
+        const issues = receiptIssues(row,receipt,target,text,clickedAt);
+        const fields = Object.keys(issues);
+        if (fields.length) {
+          const reason = Object.values(issues).join('、');
+          record('greeting.inbox','warn',{step,mid:row.mid,receipt:receipt.mid,direction:row.direction,result:'mismatch',
+            reason,mismatchFields:fields.join(','),expectedUid:target.uid,actualUid:row.uid,
+            expectedLength:text.length,inboxLength:row.lastMsg.length,clickTime:clickedAt,messageTime:row.time,
+            deltaMs:Number.isSafeInteger(row.time) ? row.time-clickedAt : undefined});
+          changed('聊天页回执与消息列表不一致（' + reason + '）');
         }
         await verify();
         first.previous.push({mid:row.mid,time:row.time,self:row.self,text});

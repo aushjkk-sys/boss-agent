@@ -136,6 +136,34 @@ test('单条模板共用独立聊天页，而且没有详情页沟通按钮也�
   assert.equal(f.messages.length,1);
 });
 
+test('首聊回执逐项记录招聘者、消息编号、摘要和时间差，保留同号冲突的实际原因',async t=>{
+  for (const [fields,change] of [
+    ['uid',r=>{ r.uid=r.lastMessageInfo.toId=99; }],
+    ['mid',r=>{ r.lastMessageInfo.msgId=333; }],
+    ['summary,time',r=>{ r.lastMsg=r.lastMessageInfo.showText='摘要'; r.lastTS=r.lastMessageInfo.msgTime-=9000; }],
+  ]) {
+    const f=setup(t,{list:(source,n)=>{
+      const copy=structuredClone(source);
+      if (n) change(copy);
+      return [copy];
+    }});
+    await f.run();
+    const row=f.diagnostics().find(r=>r.stage==='greeting.inbox'&&r.result==='mismatch');
+    assert.equal(row.mismatchFields,fields);
+    assert.equal(row.expectedUid,17);
+    assert.equal(row.actualUid,fields==='uid'?99:17);
+    assert.equal(row.mid===row.receipt,fields!=='mid');
+    assert.ok(row.reason);
+    if (fields.includes('summary')) {
+      assert.match(row.reason,/摘要.*早超过 5 秒/);
+      assert.ok(row.deltaMs < -5000);
+      assert.equal(row.deltaMs,row.messageTime-row.clickTime);
+      assert.ok(row.expectedLength>row.inboxLength);
+    }
+    assert.doesNotMatch(JSON.stringify(row),/secret-never-log|您好，我对/);
+  }
+});
+
 test('模拟勾选图片时，只有全部文字核实成功才交给图片流程，未开始与发送失败独立记录',async t=>{
   for (const mode of ['template','sequence']) {
     for (const success of [true,false]) {

@@ -11,6 +11,8 @@ import { contactState, loadTracker, markJobStatus, recordSeen, recruiterKey, res
 import { imageAttempted } from '../src/core/resume-image.mjs';
 import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
 import { createTaskStore } from '../src/web/task-store.mjs';
+import { createFollowupStore } from '../src/core/followup-store.mjs';
+import { followupHistory } from '../src/core/followups.mjs';
 
 const native = process.getBuiltinModule?.('node:sqlite');
 const sqlite = native ? test : test.skip;
@@ -193,4 +195,55 @@ sqlite('迁移海投任务后保留冻结名单和统计，服务中断只读恢
   store.write({...items[0],state:'done'});
   assert.equal(createTaskStore(env,Date.now).read(task.id).state,'done');
   assert.equal(readFileSync(join(dir,task.id+'.json'),'utf8'),JSON.stringify(task));
+});
+
+function oldQueue(env, suffix = '') {
+  const dir = join(env.BOSS_JOB_HOME,'chats','followup-task');
+  mkdirSync(dir,{recursive:true});
+  const task = {schema:1,background:true,id:randomUUID(),identity:'local',settings:{},rev:0,state:'running',
+    entries:[{item:{key:'a'},messages:['一','二'],total:2,status:'waiting',confirmed:0}]};
+  const event = {rev:1,state:'running',index:0,entry:{key:'a',status:'waiting',confirmed:1,latest:{mid:'first'}}};
+  const raw = JSON.stringify(event)+'\n'+suffix;
+  const journal = join(dir,task.id+'.jsonl');
+  writeFileSync(join(dir,'queue.json'),JSON.stringify(task));
+  writeFileSync(journal,raw);
+  return {task,raw,journal};
+}
+
+sqlite('旧跟进名单和进度一起恢复，拒绝过期写入，换任务后旧事件不会混入',t=>{
+  const env = fixture(t), {task,raw,journal} = oldQueue(env);
+  const store = createFollowupStore(env), restored = store.read();
+  assert.equal(restored.rev,1);
+  assert.equal(restored.state,'paused');
+  assert.equal(restored.entries[0].confirmed,1);
+  assert.equal(restored.entries[0].item.mid,'first');
+  const stale = structuredClone(restored);
+  restored.entries[0].status='sending';
+  store.save(restored,restored.entries[0]);
+  assert.throws(()=>store.save(stale),/进度已变化/);
+  assert.equal(store.read().state,'stopped');
+  assert.equal(store.read().entries[0].status,'pending');
+  const next = {...task,id:randomUUID(),ticket:'not-persistent',token:'not-persistent'};
+  store.create(next,store.read());
+  assert.equal(store.read().rev,0);
+  assert.equal(store.read().ticket,undefined);
+  assert.equal(store.read().token,undefined);
+  assert.throws(()=>store.save(restored),/进度已变化/);
+  withDatabase(env,db=>assert.equal(db.prepare('SELECT count(*) AS n FROM followup_steps').get().n,0));
+  assert.equal(readFileSync(journal,'utf8'),raw);
+});
+
+sqlite('跟进日志缺失、截断、跳号或 HR 历史损坏时保留拦截，不影响读取岗位',t=>{
+  for (const tail of [null,'{','{"rev":3,"state":"running"}\n']) {
+    const env = fixture(t), {journal} = oldQueue(env,tail || '');
+    if (tail===null) rmSync(journal);
+    const item={bossId:'test'};
+    const dir=join(env.BOSS_JOB_HOME,'chats','followups');
+    mkdirSync(dir);
+    writeFileSync(join(dir,recruiterKey(item)+'.json'),'{');
+    writeFileSync(join(env.BOSS_JOB_HOME,'tracker.json'),JSON.stringify(legacy));
+    assert.throws(()=>createFollowupStore(env).read(),/损坏/);
+    assert.throws(()=>followupHistory(env,item),/损坏/);
+    assert.deepEqual(loadTracker(env),legacy);
+  }
 });

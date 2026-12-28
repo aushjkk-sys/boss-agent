@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileS
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { dataDir } from './paths.mjs';
+import { withDatabase } from './database.mjs';
 import { applyOwner } from './apply-lock.mjs';
 import { FollowupError } from './followup-page.mjs';
 
@@ -11,18 +12,33 @@ export function createFollowupStore(env) {
   const dir = join(dataDir(env),'chats','followup-task');
   const file = join(dir,'queue.json');
   const events = id => join(dir,id + '.jsonl');
-  const invalid = () => { throw new FollowupError('跟进任务记录损坏，请检查 chats/followup-task，禁止自动补发'); };
+  const invalid = () => { throw new FollowupError('跟进任务记录损坏，请核实本地数据和原会话，禁止自动补发'); };
   function read(locked = false) {
-    let raw;
-    try { raw = readFileSync(file,'utf8'); }
-    catch (err) { if (err.code === 'ENOENT') return null; invalid(); }
+    // Read the frozen queue and its progress in one consistent snapshot.
+    const stored = withDatabase(env,db=>{
+      if (db) return db.prepare(`SELECT q.id,q.body,q.rev,
+        (SELECT json_group_array(body) FROM
+          (SELECT body FROM followup_steps WHERE task_id=q.id ORDER BY rev)) AS steps
+        FROM followup_queue q WHERE slot=1`).get();
+      try { return {body:readFileSync(file,'utf8')}; }
+      catch (err) { if (err.code === 'ENOENT') return null; invalid(); }
+    });
+    if (!stored) return null;
     try {
-      const task = JSON.parse(raw);
+      const task = JSON.parse(stored.body);
       if (task.schema !== 1 || !task.background || !/^[a-f0-9-]{36}$/.test(task.id) ||
+          !Number.isSafeInteger(task.rev) || task.rev<0 ||
           !Array.isArray(task.entries) || !task.entries.length || !task.identity || !task.settings) invalid();
-      const lines = readFileSync(events(task.id),'utf8');
-      if (lines && !lines.endsWith('\n')) invalid();
-      for (const line of lines.split('\n')) {
+      let lines;
+      if (stored.steps !== undefined) {
+        if (task.id !== stored.id || stored.rev < 0) invalid();
+        lines = JSON.parse(stored.steps);
+      } else {
+        const journal = readFileSync(events(task.id),'utf8');
+        if (journal && !journal.endsWith('\n')) invalid();
+        lines = journal.split('\n');
+      }
+      for (const line of lines) {
         if (!line) continue;
         const {rev,state,reason,issue,nextAt,updated,index,entry,processingMs = 0} = JSON.parse(line);
         if (rev !== task.rev + 1 || !['running','paused','done','stopped'].includes(state)) invalid();
@@ -37,6 +53,7 @@ export function createFollowupStore(env) {
         }
         Object.assign(task,{rev,state,reason,issue,nextAt,updated,processingMs});
       }
+      if (stored.rev !== undefined && task.rev !== stored.rev) invalid();
       const owner = locked ? null : applyOwner(env);
       if (owner?.followupId === task.id && !owner.dead) {
         task.external = true;
@@ -56,11 +73,20 @@ export function createFollowupStore(env) {
     } catch { invalid(); }
   }
   function create(task, previous) {
+    const {ticket,token,...queue} = task;
+    withDatabase(env,db=>{
+      if (!db) return createLegacy(queue,previous);
+      const current = db.prepare('SELECT id,rev FROM followup_queue WHERE slot=1').get();
+      if (current?.id !== previous?.id || current?.rev !== previous?.rev) invalid();
+      db.exec('DELETE FROM followup_queue');
+      db.prepare('INSERT INTO followup_queue VALUES (1,?,?,?)').run(queue.id,JSON.stringify(queue),queue.rev);
+    },{write:true});
+  }
+  function createLegacy(queue, previous) {
     mkdirSync(dir,{recursive:true});
     const temp = file + '.' + randomUUID() + '.tmp';
-    const {ticket,token,...queue} = task;
     try {
-      writeFileSync(events(task.id),'',{flag:'wx',mode:0o600});
+      writeFileSync(events(queue.id),'',{flag:'wx',mode:0o600});
       writeFileSync(temp,JSON.stringify(queue),{flag:'wx',mode:0o600});
       renameSync(temp,file);
     } finally { rmSync(temp,{force:true}); }
@@ -78,7 +104,12 @@ export function createFollowupStore(env) {
       event.entry = {key,status:entry.status,confirmed:entry.confirmed,reason:entry.reason,
         latest:entry.confirmed ? {mid,lastMsg,time,direction,sourcePage} : undefined};
     }
-    appendFileSync(events(task.id),JSON.stringify(event)+'\n',{mode:0o600,flush:true});
+    withDatabase(env,db=>{
+      if (!db) return appendFileSync(events(task.id),JSON.stringify(event)+'\n',{mode:0o600,flush:true});
+      const changed = db.prepare('UPDATE followup_queue SET rev=? WHERE id=? AND rev=?').run(event.rev,task.id,task.rev);
+      if (!changed.changes) throw new FollowupError('跟进进度已变化，请刷新管理台核实');
+      db.prepare('INSERT INTO followup_steps VALUES (?,?,?)').run(task.id,event.rev,JSON.stringify(event));
+    },{write:true});
     task.rev = event.rev;
   }
   return {read,create,save};

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWeb } from '../src/web/server.mjs';
 import { createFollowups } from '../src/core/followups.mjs';
 import { createFollowupStore } from '../src/core/followup-store.mjs';
+import { withDatabase } from '../src/core/database.mjs';
 import { pickContacts } from '../src/web/followups.js';
 import { applyOwner } from '../src/core/apply-lock.mjs';
 import { inboxPageExpression } from '../src/core/chat.mjs';
@@ -139,7 +140,7 @@ test('暂停可释放锁，服务重启从上次已确认的组合消息后继�
   assert.deepEqual(f.sent.map(e=>e.time-epoch),[0,10000,20000,30000]);
   assert.equal(b.status({runId}).state,'done');
   assert.equal(b.config().activeRunId,null);
-  const queue = JSON.parse(readFileSync(join(f.env.BOSS_JOB_HOME,'chats','followup-task','queue.json')));
+  const queue = createFollowupStore(f.env).read(true);
   assert.ok(!queue.token && !queue.ticket);
 });
 
@@ -308,7 +309,10 @@ test('进度日志损坏时不从头运行，任务摘要可单独报告问题',
   const {runId} = a.start(await f.plan(a));
   await f.step();
   a.close();
-  appendFileSync(join(f.env.BOSS_JOB_HOME,'chats','followup-task',runId+'.jsonl'),'{');
+  withDatabase(f.env,db=>{
+    if (db) db.prepare('DELETE FROM followup_steps WHERE task_id=? AND rev=(SELECT max(rev) FROM followup_steps)').run(runId);
+    else appendFileSync(join(f.env.BOSS_JOB_HOME,'chats','followup-task',runId+'.jsonl'),'{');
+  });
   const b = createFollowups(f.options);
   assert.equal(b.summary().state,'damaged');
   assert.throws(()=>b.config(),/损坏/);

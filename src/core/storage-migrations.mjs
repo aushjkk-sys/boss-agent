@@ -108,5 +108,32 @@ function followups(db, home) {
   return {followups:count};
 }
 
+function followupQueue(db, home) {
+  db.exec(`
+    CREATE TABLE followup_queue (
+      slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL UNIQUE, body TEXT NOT NULL, rev INTEGER NOT NULL
+    );
+    CREATE TABLE followup_steps (
+      task_id TEXT NOT NULL REFERENCES followup_queue(id) ON DELETE CASCADE, rev INTEGER NOT NULL, body TEXT NOT NULL,
+      PRIMARY KEY(task_id,rev)
+    ) WITHOUT ROWID;
+  `);
+  const dir = join(home,'chats','followup-task');
+  const raw = optionalFile(join(dir,'queue.json'));
+  if (raw === null) return {queue:0,steps:0};
+  let task;
+  try { task = JSON.parse(raw); } catch { /* A broken queue stays blocked. */ }
+  const id = /^[a-f0-9-]{36}$/.test(task?.id) ? task.id : '';
+  const journal = id ? optionalFile(join(dir,id+'.jsonl')) : null;
+  const steps = journal?.split('\n').filter(Boolean) || [];
+  // A torn final line or a missing journal can hide an attempted send.
+  // Persist the damaged state instead of resuming from the last readable line.
+  const damaged = journal === null || (journal.length > 0 && !journal.endsWith('\n')) || !Number.isSafeInteger(task?.rev);
+  db.prepare('INSERT INTO followup_queue VALUES (1,?,?,?)').run(id,raw,damaged ? -1 : task.rev+steps.length);
+  const insert = db.prepare('INSERT INTO followup_steps VALUES (?,?,?)');
+  steps.forEach((line,i)=>insert.run(id,(damaged ? 0 : task.rev)+i+1,line));
+  return {queue:1,steps:steps.length,damaged};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs, workbench, attempts, tasks, followups];
+export const migrations = [jobs, workbench, attempts, tasks, followups, followupQueue];

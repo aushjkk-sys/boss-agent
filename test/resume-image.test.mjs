@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { imageAttempted, reserveImage, resumeImage, saveResumeImage, requireImage, removeResumeImage, stageResumeFile } from '../src/core/resume-image.mjs';
 import { startWeb } from '../src/web/server.mjs';
+import { withDatabase } from '../src/core/database.mjs';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 function home(t) {
@@ -55,7 +56,8 @@ test('同一招聘者跨入口按图片内容去重，未确认和已确认记�
   assert.throws(()=>reserveImage(env,item,id),/不会重复/);
   assert.equal(imageAttempted(env,{bossId:'other'},id),false);
   const dir = join(env.BOSS_JOB_HOME,'image-attempts');
-  const content = readFileSync(join(dir,readdirSync(dir)[0]),'utf8');
+  const content = withDatabase(env,db=>db ? db.prepare('SELECT body FROM image_attempts').get().body :
+    readFileSync(join(dir,readdirSync(dir)[0]),'utf8'));
   assert.doesNotMatch(content,/private-|base64|iVBOR/);
   assert.equal(JSON.parse(content).state,'confirmed');
 });

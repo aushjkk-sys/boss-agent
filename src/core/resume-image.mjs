@@ -3,6 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
 import { dirname, join, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { dataDir } from './paths.mjs';
+import { withDatabase } from './database.mjs';
 import { recruiterKey } from './tracker.mjs';
 
 export const IMAGE_LIMIT = 5 * 1024 * 1024;
@@ -146,23 +147,38 @@ export function stageResumeFile(env, id) {
 
 // A single recruiter/image marker is shared by first contacts and follow-ups.
 // An interrupted transfer remains reserved even when the receipt never arrived.
-function marker(env, item, id) {
+function markerKey(item, id) {
   const key = recruiterKey(item);
   if (!key || !imageId(id)) fail('无法确认图片简历的收件人');
-  return join(dataDir(env),'image-attempts',digest(key + ':' + id) + '.json');
+  return digest(key + ':' + id);
 }
+const markerFile = (env,key) => join(dataDir(env),'image-attempts',key + '.json');
 export function imageAttempted(env, item, id) {
-  return existsSync(marker(env,item,id));
+  const key = markerKey(item,id);
+  return withDatabase(env,db=>db ? !!db.prepare('SELECT 1 FROM image_attempts WHERE id=?').get(key) : existsSync(markerFile(env,key)));
 }
 export function reserveImage(env, item, id) {
   requireImage(env,id);
-  const file = marker(env,item,id);
-  mkdirSync(dirname(file),{recursive:true});
-  try {
-    writeFileSync(file,JSON.stringify({state:'pending',at:Date.now()}),{flag:'wx',mode:0o600});
-  } catch (err) {
-    if (err.code === 'EEXIST') fail('已向该招聘者尝试发送这张图片，不会重复发送');
-    fail('无法记录图片简历发送状态');
-  }
-  return () => replaceFile(file,JSON.stringify({state:'confirmed',at:Date.now()}));
+  const key = markerKey(item,id);
+  const duplicate = '已向该招聘者尝试发送这张图片，不会重复发送';
+  const payload = state => JSON.stringify({state,at:Date.now()});
+  return withDatabase(env,db=>{
+    if (db) {
+      const inserted = db.prepare('INSERT INTO image_attempts VALUES (?,?) ON CONFLICT(id) DO NOTHING').run(key,payload('pending'));
+      if (!inserted.changes) fail(duplicate);
+      return () => withDatabase(env,connection=>{
+        if (!connection?.prepare('UPDATE image_attempts SET body=? WHERE id=?').run(payload('confirmed'),key).changes) {
+          fail('无法核实图片简历发送状态');
+        }
+      },{write:true});
+    }
+    const file = markerFile(env,key);
+    mkdirSync(dirname(file),{recursive:true});
+    try { writeFileSync(file,payload('pending'),{flag:'wx',mode:0o600}); }
+    catch (err) {
+      if (err.code === 'EEXIST') fail(duplicate);
+      fail('无法记录图片简历发送状态');
+    }
+    return () => replaceFile(file,payload('confirmed'));
+  },{write:true});
 }

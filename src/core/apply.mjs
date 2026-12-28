@@ -13,7 +13,8 @@ import { attachAfterContact } from './application-image.mjs';
 import { requireImage } from './resume-image.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 export { withApplyLock } from './apply-lock.mjs';
-import { loadTracker, markJobStatus, alreadyAttempted, reserveContact, recruiterKey } from './tracker.mjs';
+import { loadTracker, markJobStatus, alreadyAttempted, contactState, reserveContact, recruiterKey } from './tracker.mjs';
+import { withDatabase } from './database.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { exclusionReasons } from './exclusions.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
@@ -34,16 +35,16 @@ function normalizeThreshold(scores, minScore) {
 
 /**
  * Pure + local-state dry-run planner: decides which jobs are eligible to greet,
- * deduplicates against tracker.json, enforces minScore and any explicit per-run limit.
+ * deduplicates against the tracker, enforces minScore and any explicit per-run limit.
  */
 export function planApply(options) {
-  return planBatch(options, false);
+  return withDatabase(options.env,()=>planBatch(options, false));
 }
 
 // The Web workspace has already filtered these cards. Keep this entry point
 // separate so no CLI/MCP argument can bypass the scored or broad matching rules.
 export function planSelectedJobs({ jobs, greetings, limit, env, now, settings }) {
-  return planBatch({ jobs, greetings, limit, env, now }, true, settings);
+  return withDatabase(env,()=>planBatch({ jobs, greetings, limit, env, now }, true, settings));
 }
 
 function planBatch({
@@ -206,9 +207,8 @@ async function executeApproved({
       if (item.greetingVersion && item.greetingVersion !== settingsVersion(settings)) throw new Error('招呼语设置已变化，请重新预演');
       if (item.apiVersion && item.apiVersion !== apiVersion) throw new Error('AI 设置已变化，请重新预演');
       if (!/^[\w~-]+$/.test(id) || Object.hasOwn(Object.prototype, id) || !job.title) throw new Error('岗位信息无效');
-      const tracker = loadTracker(env, { warn });
-      const tracked = tracker.jobs[id];
-      if ((tracked && tracked.status !== 'seen') || alreadyAttempted(job, tracker, env)) {
+      const {tracked,attempted} = contactState(job,env);
+      if ((tracked && tracked.status !== 'seen') || attempted) {
         record('apply.dedup','skip',{reason:'已沟通或待核实'});
         results.push({ id, status: 'skipped', reason: '已沟通或待核实' });
         continue;

@@ -25,48 +25,79 @@ export function contactRecruiterKey(job, env) {
 
 // A later status import or a concurrent search must not erase a first-contact attempt.
 // Store no message content or raw recruiter identifier in these exclusive markers.
-function contactFiles(job, tracker, env) {
-  const keys = new Set([digest('job:' + job.id), recruiterKey(job), tracker.jobs[job.id]?.recruiterKey]);
-  return [...keys].filter(k => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k))
-    .map(k => join(dataDir(env), 'first-contacts', k));
+function contactKeys(job, previous) {
+  const keys = new Set([digest('job:' + job.id), recruiterKey(job), previous?.recruiterKey]);
+  return [...keys].filter(k => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k));
+}
+
+const contactFile = (env,key) => join(dataDir(env),'first-contacts',key);
+function attempted(db, env, job, previous, legacy) {
+  const keys = contactKeys(job,previous);
+  const recruiters = new Set([recruiterKey(job),previous?.recruiterKey].filter(Boolean));
+  if (db) {
+    const marker = db.prepare('SELECT 1 FROM first_contacts WHERE id=?');
+    if (keys.some(k=>marker.get(k))) return true;
+    const known = db.prepare("SELECT 1 FROM jobs WHERE recruiter=? AND status IN ('pending','applied','interview') LIMIT 1");
+    return [...recruiters].some(k=>known.get(k));
+  }
+  if (keys.some(k=>existsSync(contactFile(env,k)))) return true;
+  return recruiters.size > 0 && Object.values(legacy.jobs).some(row =>
+    recruiters.has(row?.recruiterKey) && ['pending','applied','interview'].includes(row.status));
 }
 
 export function alreadyAttempted(job, tracker, env) {
-  if (contactFiles(job, tracker, env).some(path => existsSync(path))) return true;
-  const keys = new Set([recruiterKey(job), tracker.jobs[job.id]?.recruiterKey].filter(Boolean));
-  return keys.size > 0 && Object.values(tracker.jobs).some(previous =>
-    keys.has(previous?.recruiterKey) && ['pending', 'applied', 'interview'].includes(previous.status));
+  return withDatabase(env,db=>attempted(db,env,job,tracker.jobs[job.id],tracker));
+}
+
+export function contactState(job,env) {
+  return withDatabase(env,db=>{
+    const legacy = db ? null : readLegacy(env,{warn:strict});
+    const tracked = db ? trackedJob(env,job.id) : legacy.jobs[job.id];
+    return {tracked,attempted:attempted(db,env,job,tracked,legacy)};
+  });
 }
 
 export function reserveContact(job, env, now, messageCount) {
-  const warn = message => { throw new Error(message); };
-  const tracker = loadTracker(env, { warn });
-  const previous = tracker.jobs[job.id];
-  if ((previous && previous.status !== 'seen') || alreadyAttempted(job, tracker, env)) {
-    throw new Error('本岗位或招聘者已有沟通记录，已拦截重复发送');
-  }
-  const paths = contactFiles(job, tracker, env);
-  mkdirSync(dirname(paths[0]), { recursive: true });
-  for (const path of paths) writeFileSync(path, isoNow(now), { flag: 'wx', mode: 0o600 });
-  markJobStatus([job.id], 'pending', { env, now, warn, job, note: '首次沟通结果待核实，勿重复联系',
-    ...(messageCount ? { greetingProgress: { confirmed: 0, total: messageCount } } : {}) });
+  return withDatabase(env,db=>{
+    const {tracked,attempted} = contactState(job,env);
+    if ((tracked && tracked.status !== 'seen') || attempted) {
+      throw new Error('本岗位或招聘者已有沟通记录，已拦截重复发送');
+    }
+    const keys = contactKeys(job,tracked);
+    if (db) {
+      const insert = db.prepare('INSERT INTO first_contacts VALUES (?,?)');
+      for (const key of keys) insert.run(key,isoNow(now));
+    } else {
+      mkdirSync(dirname(contactFile(env,keys[0])), {recursive:true});
+      for (const key of keys) writeFileSync(contactFile(env,key),isoNow(now),{flag:'wx',mode:0o600});
+    }
+    markJobStatus([job.id], 'pending', { env, now, warn:strict, job, note:'首次沟通结果待核实，勿重复联系',
+      ...(messageCount ? { greetingProgress:{confirmed:0,total:messageCount} } : {}) });
+  },{write:true});
 }
 
 // A sequence belongs to an already reserved first contact. Even after a crash,
 // an attempted part must never be replayed. Do not persist the message body.
 export function reserveGreetingPart(job, text, env) {
-  const tracker = loadTracker(env, { warn: message => { throw new Error(message); } });
-  const [marker] = contactFiles(job, tracker, env);
-  if (tracker.jobs[job.id]?.status !== 'pending' || !existsSync(marker)) {
-    throw new Error('本次首次沟通记录已变化，停止组合发送');
-  }
-  const key = digest('part:' + job.id + ':' + text.normalize('NFKC').replace(/\s/g, ''));
-  try {
-    writeFileSync(join(dirname(marker), key), isoNow(), { flag: 'wx', mode: 0o600 });
-  } catch (err) {
-    if (err.code === 'EEXIST') throw new Error('这条消息已经尝试发送，禁止重复发送');
-    throw err;
-  }
+  return withDatabase(env,db=>{
+    const tracked = trackedJob(env,job.id);
+    const [id] = contactKeys(job,tracked);
+    const reserved = db ? db.prepare('SELECT 1 FROM first_contacts WHERE id=?').get(id) : existsSync(contactFile(env,id));
+    if (tracked?.status !== 'pending' || !reserved) throw new Error('本次首次沟通记录已变化，停止组合发送');
+    const key = digest('part:' + job.id + ':' + text.normalize('NFKC').replace(/\s/g, ''));
+    const duplicate = '这条消息已经尝试发送，禁止重复发送';
+    if (db) {
+      if (!db.prepare('INSERT INTO first_contacts VALUES (?,?) ON CONFLICT(id) DO NOTHING').run(key,isoNow()).changes) {
+        throw new Error(duplicate);
+      }
+      return;
+    }
+    try { writeFileSync(contactFile(env,key),isoNow(),{flag:'wx',mode:0o600}); }
+    catch (err) {
+      if (err.code === 'EEXIST') throw new Error(duplicate);
+      throw err;
+    }
+  },{write:true});
 }
 
 export const VALID_STATUSES = ['seen', 'applied', 'ignored', 'interview', 'pending'];

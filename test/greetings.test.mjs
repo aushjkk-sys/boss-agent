@@ -8,6 +8,7 @@ import { GREETING_DEFAULTS, validateGreetingSettings, saveGreetingSettings, load
   chooseGreeting, prepareGreeting, generateGreeting, cleanDraft } from '../src/core/greetings.mjs';
 import { SETTINGS_EXPR, sendInitialGreeting } from '../src/core/greeting-guard.mjs';
 import { saveResume } from '../src/core/resume.mjs';
+import { withDatabase } from '../src/core/database.mjs';
 import { alreadyAttempted, contactRecruiterKey, loadTracker, markJobStatus, recordSeen, reserveContact,
   reserveGreetingPart, importStatuses } from '../src/core/tracker.mjs';
 import { contactJob } from '../src/core/auto-contact.mjs';
@@ -513,9 +514,12 @@ test('已有会话不点击，第二条回执不明时不补发，逐条标记�
   assert.equal(getDailyUsage(f.env).greets, 1);
   assert.throws(() => reserveGreetingPart(f.item, '  ' + f.sent[1], f.env), /重复/);
   const dir = join(f.env.BOSS_JOB_HOME, 'first-contacts');
-  for (const file of readdirSync(dir)) {
-    assert.match(file, /^[0-9a-f]{64}$/);
-    assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /您好|团队/);
+  const markers = withDatabase(f.env,db => db ? db.prepare('SELECT * FROM first_contacts').all() :
+    readdirSync(dir).map(id=>({id,attempted_at:readFileSync(join(dir,id),'utf8')})));
+  assert.ok(markers.length>=3);
+  for (const row of markers) {
+    assert.match(row.id, /^[0-9a-f]{64}$/);
+    assert.doesNotMatch(row.attempted_at, /您好|团队/);
   }
   await f.run();
   assert.equal(f.sent.length, 2);

@@ -1,16 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { databaseFile, withDatabase, StorageError } from '../src/core/database.mjs';
-import { loadTracker, markJobStatus, recordSeen, trackedJob, trackedHistory } from '../src/core/tracker.mjs';
+import { contactState, loadTracker, markJobStatus, recordSeen, recruiterKey, reserveContact, reserveGreetingPart,
+  trackedJob, trackedHistory } from '../src/core/tracker.mjs';
+import { imageAttempted } from '../src/core/resume-image.mjs';
 import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
 
 const native = process.getBuiltinModule?.('node:sqlite');
 const sqlite = native ? test : test.skip;
+const digest = value => createHash('sha256').update(value).digest('hex');
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(),'boss-storage-'));
   t.after(() => rmSync(home,{recursive:true,force:true}));
@@ -120,4 +123,52 @@ sqlite('数据库丢失、截断、损坏或版本过高时不读旧备份，不
     assert.throws(()=>loadTracker(env),StorageError);
     assert.throws(()=>markJobStatus(['x'],'applied',{env}),StorageError);
   }
+});
+
+sqlite('旧版岗位、HR、组合消息与图片标记分别迁移，空文件也拦截，导入状态后不重发',t=>{
+  const env = fixture(t), home = env.BOSS_JOB_HOME;
+  const job = {id:'a',bossId:'hr-a'}, image = digest('file');
+  const contacts = join(home,'first-contacts'), images = join(home,'image-attempts');
+  mkdirSync(contacts);
+  mkdirSync(images);
+  for (const key of [digest('job:a'),recruiterKey(job),digest('part:a:您好')]) writeFileSync(join(contacts,key),'');
+  const pic = join(images,digest(recruiterKey(job)+':'+image)+'.json');
+  writeFileSync(pic,'{');
+  writeFileSync(join(home,'tracker.json'),JSON.stringify(legacy));
+  assert.throws(()=>reserveGreetingPart(job,' 您 好 ',env),/禁止重复/);
+  markJobStatus(['a'],'seen',{env});
+  assert.equal(contactState({id:'a'},env).attempted,true);
+  assert.equal(contactState({...job,id:'other'},env).attempted,true);
+  assert.throws(()=>reserveContact(job,env),/拦截/);
+  assert.equal(imageAttempted(env,job,image),true);
+  assert.equal(imageAttempted(env,job,digest('other')),false);
+  assert.equal(readFileSync(pic,'utf8'),'{');
+});
+
+sqlite('跨进程并发初始化和预留同一招聘者，只能有一次成功，失败方不留下孤立记录', async t=>{
+  const env = fixture(t);
+  const run = id => new Promise((resolve,reject)=>{
+    const child = spawn(process.execPath,['--input-type=module','-e',
+      "import {reserveContact} from './src/core/tracker.mjs';"+
+      "try{reserveContact({id:process.argv[1],bossId:'shared'},process.env)}catch(e){if(!/拦截/.test(e.message))throw e;process.exitCode=2}",id],
+    {cwd:new URL('../',import.meta.url),env:{...process.env,...env}});
+    let err = '';
+    child.stderr.on('data',data=>{err+=data;});
+    child.on('error',reject);
+    child.on('close',code=>[0,2].includes(code) ? resolve(code) : reject(Error(err)));
+  });
+  assert.deepEqual((await Promise.all(['x','y'].map(run))).sort(),[0,2]);
+  const rows = Object.values(loadTracker(env).jobs);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].status,'pending');
+  withDatabase(env,db=>assert.equal(db.prepare('SELECT count(*) AS n FROM first_contacts').get().n,2));
+});
+
+sqlite('首次沟通创建待核实记录失败时，岗位和招聘者预留一起回滚',t=>{
+  const env = fixture(t), job = {id:'a',bossId:'hr'};
+  recordSeen([job],env);
+  withDatabase(env,db=>db.exec("CREATE TRIGGER stop_job BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'test'); END"));
+  assert.throws(()=>reserveContact(job,env),StorageError);
+  assert.equal(contactState(job,env).attempted,false);
+  assert.equal(trackedJob(env,job.id).status,'seen');
 });

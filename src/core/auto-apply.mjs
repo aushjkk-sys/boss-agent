@@ -10,7 +10,7 @@ import { EXCLUSION_KEYS } from './exclusions.mjs';
 import { planMatching, broadDecision, filterPrefs, matchingPolicy } from './matching.mjs';
 import { loadCandidateProfile } from './resume.mjs';
 import { dateKey, getDailyUsage, randomApplyDelayMs, recordGreetUsage } from './safety.mjs';
-import { alreadyAttempted, loadTracker, markJobStatus, reserveContact } from './tracker.mjs';
+import { contactState, markJobStatus, reserveContact } from './tracker.mjs';
 import { loadGreetingSettings, prepareGreeting, usesModelApi } from './greetings.mjs';
 import { aiStatus } from './ai-config.mjs';
 
@@ -20,11 +20,12 @@ const ttl = 30 * 60 * 1000;
 const matchingFields = ['id', 'title', 'company', 'city', 'area', 'salary', 'salaryMin', 'salaryMax',
   'degree', 'exp', 'companySize', 'companyIndustry', 'tags', 'activeText', 'bossOnline', 'jd'];
 
-function eligible(job, prefs, tracker, env) {
+function eligible(job, prefs, env) {
+  const {tracked,attempted} = contactState(job,env);
   if (!text(job.jd) || !text(job.title) || !text(job.company)) return '缺少完整 JD、岗位或公司';
   if (job.valid === false || (job.trackStatus && job.trackStatus !== 'seen')) return '岗位失效或已处理';
-  if (tracker.jobs[job.id] && tracker.jobs[job.id].status !== 'seen') return '本地已处理或待核实';
-  if (alreadyAttempted(job, tracker, env)) return '本岗位或招聘者已有沟通尝试';
+  if (tracked && tracked.status !== 'seen') return '本地已处理或待核实';
+  if (attempted) return '本岗位或招聘者已有沟通尝试';
   if ((prefs.salary?.floor != null || prefs.salary?.ceiling != null) && !Number.isFinite(salaryMinFrom(job))) return '薪资未知';
   if (prefs.experienceMonths != null && requirementMonths(job.exp) == null) return '经验要求未知';
   if (prefs.activeDays > 0 && job.bossOnline !== true && parseActiveDays(job.activeText) == null) return '活跃度未知';
@@ -94,7 +95,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
       const job = run.jobs[run.index];
       let reason;
       try {
-        reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }), env);
+        reason = eligible(job, run.prefs, env);
       } catch (error) {
         return summary(error.message);
       }
@@ -111,7 +112,7 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
     const quota = getDailyUsage(env, now(), { warn: fail });
     if (!run.matching && (!Number.isFinite(quota.minScore) || quota.minScore > run.minScore)) fail('本地最低分已变化或无效');
     const job = run.jobs[run.index];
-    const reason = eligible(job, run.prefs, loadTracker(env, { warn: fail }), env);
+    const reason = eligible(job, run.prefs, env);
     if (reason) fail(reason);
   }
 

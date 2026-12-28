@@ -83,5 +83,16 @@ function workbench(db, home) {
   return {workbench:count,events:eventCount};
 }
 
+function attempts(db, home) {
+  db.exec('CREATE TABLE first_contacts (id TEXT PRIMARY KEY, attempted_at TEXT NOT NULL);' +
+    'CREATE TABLE image_attempts (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
+  const contact = db.prepare('INSERT INTO first_contacts VALUES (?,?)');
+  const image = db.prepare('INSERT INTO image_attempts VALUES (?,?)');
+  // Even a zero-byte marker means an attempt may have reached the platform.
+  const contacts = importDirectory(join(home,'first-contacts'),new RegExp('^('+digest+')$'),(key,raw)=>contact.run(key,raw));
+  const images = importDirectory(join(home,'image-attempts'),new RegExp('^('+digest+')[.]json$'),(key,raw)=>image.run(key,raw));
+  return {contacts,images};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs, workbench];
+export const migrations = [jobs, workbench, attempts];

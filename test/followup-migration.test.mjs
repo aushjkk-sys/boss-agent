@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createFollowups } from '../src/core/followups.mjs';
+import { createFollowups, followupHistory } from '../src/core/followups.mjs';
 import { recoverRounds } from '../src/core/followup-rounds.mjs';
 import { recruiterKey } from '../src/core/tracker.mjs';
 
@@ -50,7 +50,8 @@ test('首次同步只升级有证据的 HR，跨文件核对，原日志过期�
     const {items:rows} = await service.sync();
     assert.deepEqual(rows.map(r=>r.nextRound),[2,null,null,null,1]);
     assert.deepEqual(rows.map(r=>r.roundState),['ready','unknown','pending','partial','ready']);
-    assert.equal(JSON.parse(readFileSync(file(0))).rounds,1);
+    assert.equal(followupHistory(options.env,items[0]).rounds,1);
+    if (process.getBuiltinModule?.('node:sqlite')) assert.deepEqual(JSON.parse(readFileSync(file(0))),legacy(2));
     assert.deepEqual(JSON.parse(readFileSync(file(1))),legacy(1));
     const p = await service.preview({keys:rows.map(e=>e.key),settings:service.config().settings});
     assert.equal(p.count,2);

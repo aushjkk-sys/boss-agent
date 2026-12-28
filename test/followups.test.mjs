@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInNewContext } from 'node:vm';
-import { createFollowups, followupSettings } from '../src/core/followups.mjs';
+import { createFollowups, followupSettings, followupHistory, saveFollowupHistory } from '../src/core/followups.mjs';
 import { withDatabase } from '../src/core/database.mjs';
 import { withVerifiedCard } from '../src/core/chat.mjs';
 import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { chatExpression, conversation, expectLatest, FollowupSkip } from '../src/core/followup-page.mjs';
 import { generateFollowup, settingsVersion } from '../src/core/greetings.mjs';
 import { recordReplyUsage, getDailyUsage } from '../src/core/safety.mjs';
-import { replyLogFile, trackerFile } from '../src/core/paths.mjs';
-import { recruiterKey } from '../src/core/tracker.mjs';
+import { replyLogFile } from '../src/core/paths.mjs';
+import { markJobStatus, recruiterKey } from '../src/core/tracker.mjs';
 import { listWorkbench, saveWorkbench, workbenchBlock } from '../src/core/workbench.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
@@ -94,7 +94,7 @@ test('首次沟通不计轮次，组合加图整轮计一次，换任务和重�
   assert.equal(row.completedRounds,2);
   assert.equal(row.nextRound,3);
   assert.equal(row.roundState,'ready');
-  const log = JSON.parse(readFileSync(join(env.BOSS_JOB_HOME,'chats','followups',recruiterKey(items[0])+'.json')));
+  const log = followupHistory(env,items[0]);
   assert.equal(log.picture,true);
   assert.equal(log.hashes.length,3);
   assert.equal(log.attempt,undefined);
@@ -142,7 +142,7 @@ test('排除已跟进可保存，兼容旧方案指纹，不因换模板或只�
 });
 
 test('按下一轮筛选，第四轮以上保留实际数字，保存方案和重启后仍生效',async t=>{
-  const {service,options,items,home,advance} = setup(t);
+  const {service,options,items,env,advance} = setup(t);
   const cfg = service.config();
   const settings = {...cfg.settings,round:'2',roundPlans:{'2':{mode:'fixed',waitHours:48,templates:['二次跟进']}}};
   for (const bad of [{round:2},{round:'5'},{excludeFollowed:true},{roundPlans:[]},{roundPlans:{all:{}}},
@@ -168,8 +168,7 @@ test('按下一轮筛选，第四轮以上保留实际数字，保存方案和�
   }
   const row = (await service.sync()).items[0];
   const p = await service.preview({keys:[row.key],settings:{...settings,round:'4+',templates:['最后一轮']}});
-  const file = join(home,'chats','followups',recruiterKey(items[0])+'.json');
-  writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file)),rounds:6}));
+  saveFollowupHistory(env,items[0],{...followupHistory(env,items[0]),rounds:6});
   const result = await service.next(service.start({token:p.token,confirm:true}));
   assert.equal(result.entries[0].status,'skipped');
   assert.match(result.entries[0].reason,/已变化/);
@@ -242,11 +241,7 @@ test('同步或预览后其他任务留下跟进记录，预览或实际发送�
   for (const when of ['sync','preview','reserve']) {
     let inject;
     const f = setup(t,undefined,{deliver:async ({reserve}) => { inject(); reserve(); assert.fail('不应发送'); }});
-    const file = join(f.home,'chats','followups',recruiterKey(f.items[0])+'.json');
-    inject = () => {
-      mkdirSync(dirname(file),{recursive:true});
-      writeFileSync(file,JSON.stringify({hashes:['a'.repeat(64)],pending:false}));
-    };
+    inject = () => saveFollowupHistory(f.env,f.items[0],{hashes:['a'.repeat(64)],pending:false});
     const {items} = await f.service.sync();
     if (when === 'sync') inject();
     const p = await f.service.preview({keys:[items[0].key],settings:{...f.service.config().settings,excludeFollowed:true}});
@@ -361,7 +356,7 @@ test('方向只能由匹配的消息标识确定，未读、敏感、未知或�
 });
 
 test('预览和确认不发消息，组合按人逐条执行，重复请求、最短间隔和暂停均受约束', async t => {
-  const { service:f, plan, sent, advance, home } = setup(t, [1,2].map(i => conversation(raw(i))));
+  const { service:f, plan, sent, advance, env } = setup(t, [1,2].map(i => conversation(raw(i))));
   const p = await plan({ mode:'sequence', templates:['想了解{公司}的招聘进度。','还需要补充材料吗？'], intervalSeconds:3 });
   assert.equal(p.count, 4);
   assert.throws(() => f.start({ token:p.token, confirm:'true' }));
@@ -383,8 +378,7 @@ test('预览和确认不发消息，组合按人逐条执行，重复请求、�
   assert.deepEqual(sent, [['公司1','想了解公司1的招聘进度。'],['公司1','还需要补充材料吗？'],
     ['公司2','想了解公司2的招聘进度。'],['公司2','还需要补充材料吗？']]);
   assert.equal((await plan({ waitHours:0, templates:['想了解 {公司} 的招聘进度。'] })).count, 0);
-  const file = join(home, 'chats', 'followups', recruiterKey(conversation(raw(1))) + '.json');
-  const log = JSON.parse(readFileSync(file));
+  const log = followupHistory(env,conversation(raw(1)));
   assert.equal(log.hashes.length, 2);
   assert.equal(log.pending, false);
   assert.ok(!JSON.stringify(log).includes('公司1'));
@@ -457,7 +451,7 @@ test('预览后有新消息或本地已标记面试时跳过，不能在请求�
   const { items, service, begin, sent, env } = setup(t, [1,2,3].map(i => conversation(raw(i))));
   const r = await begin({ templates:['请问{公司}目前还在招聘吗？'] });
   items[0] = conversation(raw(1, { incoming:true, text:'好的' }));
-  writeFileSync(trackerFile(env), JSON.stringify({ jobs:{ 'job-2':{ status:'interview' } } }));
+  markJobStatus(['job-2'],'interview',{env});
   const first = await service.next(r);
   const second = await service.next(first);
   const last = await service.next({ ...second, text:'其他内容', company:'另一家公司' });

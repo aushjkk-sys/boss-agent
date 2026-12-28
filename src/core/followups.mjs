@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dataDir, replyLogFile } from './paths.mjs';
+import { StorageError, withDatabase } from './database.mjs';
 import { aiStatus } from './ai-config.mjs';
 import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
 import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart, recoverRounds } from './followup-rounds.mjs';
 import { matchesRound, planFor, roundGroups } from './followup-plan.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
-import { loadTracker, recruiterKey } from './tracker.mjs';
+import { loadTracker, recruiterKey, trackedJob } from './tracker.mjs';
 import { workbenchBlock } from './workbench.mjs';
 import { companyKey } from './company.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
@@ -29,7 +30,7 @@ const logFile = (env, item) => join(dataDir(env), 'chats', 'followups', recruite
 const fail = message => { throw new FollowupError(message); };
 const check = (ok, message) => { if (!ok) fail(message); };
 const between = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
-const safeMessage = err => err instanceof FollowupError || err instanceof ResumeImageError
+const safeMessage = err => err instanceof FollowupError || err instanceof ResumeImageError || err instanceof StorageError
   ? err.message : '浏览器或本地记录异常，请核实原会话';
 const minute = 60000;
 
@@ -82,8 +83,21 @@ function write(file, data) {
     renameSync(tmp, file);
   } finally { rmSync(tmp, { force: true }); }
 }
-function history(env, item) {
-  const log = read(logFile(env, item), { pending: false, hashes: [] });
+export function saveFollowupHistory(env,item,log) {
+  withDatabase(env,db=>{
+    if (!db) return write(logFile(env,item),log);
+    db.prepare('INSERT INTO followup_history VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body')
+      .run(recruiterKey(item),JSON.stringify(log));
+  },{write:true});
+}
+export function followupHistory(env, item) {
+  const log = withDatabase(env,db=>{
+    const empty = {pending:false,hashes:[]};
+    if (!db) return read(logFile(env,item),empty);
+    const row = db.prepare('SELECT body FROM followup_history WHERE id=?').get(recruiterKey(item));
+    try { return row ? JSON.parse(row.body) : empty; }
+    catch { fail('本地跟进记录损坏，请核实原会话和备份，已拦截发送'); }
+  });
   check(typeof log?.pending === 'boolean' && Array.isArray(log.hashes) &&
     log.hashes.every(h => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)), '跟进记录异常，请核实');
   check(log.rounds === undefined || (Number.isSafeInteger(log.rounds) && log.rounds >= 0 &&
@@ -110,13 +124,15 @@ function sameProgress(log, runId, entry) {
 
 async function migrateRounds(env, items, checked, cancelled) {
   const legacy = new Map();
-  for (const item of items) {
-    if (!item.bossId) continue;
-    const log = history(env,item);
-    if (roundInfo(log).roundState !== 'unknown') continue;
-    const key = recruiterKey(item), version = settingsVersion(log);
-    if (checked.get(key) !== version) legacy.set(key,{item,log,version,receipts:[]});
-  }
+  withDatabase(env,()=>{
+    for (const item of items) {
+      if (!item.bossId) continue;
+      const log = followupHistory(env,item);
+      if (roundInfo(log).roundState !== 'unknown') continue;
+      const key = recruiterKey(item), version = settingsVersion(log);
+      if (checked.get(key) !== version) legacy.set(key,{item,log,version,receipts:[]});
+    }
+  });
   if (!legacy.size) return;
   try {
     for await (const row of followupReceipts(env,cancelled)) legacy.get(recruiterKey(row))?.receipts.push(row);
@@ -126,15 +142,15 @@ async function migrateRounds(env, items, checked, cancelled) {
   }
   if (cancelled()) return;
   let upgraded = 0;
-  await withApplyLock(env, () => {
+  await withApplyLock(env, () => withDatabase(env,()=>{
     for (const [key,{item,log,version,receipts}] of legacy) {
       const updated = recoverRounds(log,receipts);
       if (!updated) { checked.set(key,version); continue; }
-      if (settingsVersion(history(env,item)) !== version) continue;
-      write(logFile(env,item),updated);
+      if (settingsVersion(followupHistory(env,item)) !== version) continue;
+      saveFollowupHistory(env,item,updated);
       upgraded++;
     }
-  });
+  },{write:true}));
   record('followup.migration','ok',{total:legacy.size,count:upgraded});
 }
 function previousReplies(env) {
@@ -307,9 +323,9 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const visible = all === true ? items : items.slice(0,50);
       await migrateRounds(env,visible,checkedLegacy,()=>progress?.cancelled);
       check(!progress?.cancelled, '已取消同步，未发送消息');
-      const list = visible.map(e => {
+      const list = withDatabase(env,()=>visible.map(e => {
         const job = tracker.jobs[e.jobId];
-        const log = e.bossId ? history(env, e) : null;
+        const log = e.bossId ? followupHistory(env, e) : null;
         let reason = e.reason;
         if (bosses.get(e.bossId) !== 1 || jobs.get(e.jobId) !== 1) reason = '会话身份不唯一';
         if (job?.recruiterKey && job.recruiterKey !== recruiterKey(e)) reason = '招聘者与投递记录不一致';
@@ -319,7 +335,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: hasFollowup(log),
           ...roundInfo(log), historyVersion:settingsVersion(log) };
-      });
+      }));
       snapshot = { identity, list, all:all === true, pages:pages ?? Number(!!list.length), until: now() + 30 * minute };
       record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true,
         counts:checkInitiator === true ? Object.fromEntries(['me','hr','unknown'].map(who =>
@@ -392,7 +408,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         const effective = planFor(settings,item);
         let reason = dueReason(item, effective, now(), includeReplies === true) || workbenchBlock(env,item.jobId);
         let messages = [];
-        const log = !reason && history(env,item);
+        const log = !reason && followupHistory(env,item);
         if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(log))) {
           reason = '本机已有该 HR 的跟进记录，已排除';
         }
@@ -498,18 +514,18 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
     identifyJob(expected);
     record('followup.preflight','start');
     let reserved = false;
-    const verify = () => {
+    const verify = () => withDatabase(env,()=>{
       expire();
       check(run.state === 'running' && run.ticket === current, '任务已暂停或停止');
       check(run.version === configVersion(load()), '跟进设置已变化，请重新预览');
       requireImage(env,run.picture);
       counts(env, now());
-      const job = loadTracker(env, { warn: fail }).jobs[expected.jobId];
+      const job = trackedJob(env,expected.jobId);
       if (['pending', 'ignored', 'interview'].includes(job?.status) ||
           (job?.recruiterKey && job.recruiterKey !== recruiterKey(expected))) throw new FollowupSkip('本地投递记录已变化');
       const blocked = workbenchBlock(env,expected.jobId);
       if (blocked) throw new FollowupSkip(blocked);
-      const log = history(env, expected);
+      const log = followupHistory(env, expected);
       if (imageStep && reserved) return log; // Only this in-flight image may confirm its own dialog.
       if (!matchesRound(expected,run.settings.round) || !sameProgress(log,run.id,entry) ||
           (run.settings.excludeFollowed && (log.picture || log.hashes.length !== entry.confirmed))) {
@@ -519,7 +535,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const reason = duplicate(expected, entry.messages.slice(entry.confirmed), log, previousReplies(env));
       if (reason) throw new FollowupSkip(reason);
       return log;
-    };
+    });
     entry.status = 'sending';
     entry.reason = '';
     try {
@@ -529,23 +545,28 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
         const latest = imageStep ? await sendPicture({...common, id:run.picture, verify, now, deliver,
           onReserve() {
             reserved = true;
-            write(logFile(env,expected),reservePart(history(env,expected),run.id,entry,now()));
+            saveFollowupHistory(env,expected,reservePart(followupHistory(env,expected),run.id,entry,now()));
             if (run.background) checkpoint(entry);
           }}) : await deliver({ ...common,
           parts: entry.messages.slice(entry.confirmed), text, reserve() {
             check(!reserved, '重复发送已拦截');
-            const log = verify();
-            write(logFile(env, expected), reservePart(log,run.id,entry,now(),fingerprint(text)));
-            reserved = true;
-            if (run.background) checkpoint(entry);
+            withDatabase(env,()=>{
+              const log = verify();
+              saveFollowupHistory(env,expected,reservePart(log,run.id,entry,now(),fingerprint(text)));
+              reserved = true;
+              if (run.background) checkpoint(entry);
+            },{write:true});
             recordReplyUsage(1, env, now());
           } });
         check(reserved && latest && sameThread(latest, expected) && latest.mid && latest.mid !== expected.mid &&
           latest.direction === 'outgoing' && !latest.reason && (imageStep || latest.lastMsg === text), '发送结果未确认，请到原会话核实');
-        const log = history(env, expected);
-        check(log.pending && log.attempt?.runId === run.id && log.attempt.confirmed === entry.confirmed &&
-          log.attempt.total === entry.total, '本地跟进进度已变化，请核实原会话');
-        write(logFile(env, expected), confirmPart(log));
+        const log = withDatabase(env,()=>{
+          const currentLog = followupHistory(env,expected);
+          check(currentLog.pending && currentLog.attempt?.runId === run.id && currentLog.attempt.confirmed === entry.confirmed &&
+            currentLog.attempt.total === entry.total, '本地跟进进度已变化，请核实原会话');
+          saveFollowupHistory(env,expected,confirmPart(currentLog));
+          return currentLog;
+        },{write:true});
         entry.item = { ...expected, ...latest, key: expected.key, title: expected.title, city: expected.city };
         entry.confirmed++;
         run.processingMs = (run.processingMs || 0) + Math.max(0,now()-started);

@@ -2,6 +2,7 @@ import { deliverFollowup, FollowupError, FollowupSkip, imageMessage, sameThread 
 import { deliveryImage, imageAttempted, requireImage, reserveImage } from './resume-image.mjs';
 import { recordReplyUsage } from './safety.mjs';
 import { record } from './diagnostics.mjs';
+import { withDatabase } from './database.mjs';
 
 // Called under the same application lock as the associated text. The image is
 // read only when needed, and its bytes never enter a job, log or task record.
@@ -20,9 +21,11 @@ export async function sendPicture({ env, identity, expected, id, verify, onReser
   const latest = await deliver({env, identity, expected, image, parts:[], text:'', neverRepliedOnly, initiator, verifyImage,
     reserve() {
       if (confirm) throw new FollowupError('重复发送已拦截');
-      verifyImage();
-      confirm = reserveImage(env,expected,id);
-      onReserve();
+      withDatabase(env,()=>{
+        verifyImage();
+        confirm = reserveImage(env,expected,id);
+        onReserve();
+      },{write:true});
       record('image.reserved','ok',{attempted:true});
       recordReplyUsage(1,env,now());
     }});

@@ -101,5 +101,12 @@ function tasks(db, home) {
   return {tasks:count};
 }
 
+function followups(db, home) {
+  db.exec('CREATE TABLE followup_history (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
+  const insert = db.prepare('INSERT INTO followup_history VALUES (?,?)');
+  const count = importDirectory(join(home,'chats','followups'),new RegExp('^('+digest+')[.]json$'),(id,raw)=>insert.run(id,raw));
+  return {followups:count};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs, workbench, attempts, tasks];
+export const migrations = [jobs, workbench, attempts, tasks, followups];

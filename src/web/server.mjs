@@ -21,7 +21,7 @@ import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs 
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
 import { exceptionStatus, ExceptionSettingsError, saveExceptionSettings, reviewExceptions } from '../core/task-exceptions.mjs';
-import { classifyFailure, diagnosticScope, failure, identify, record, readDiagnostics } from '../core/diagnostics.mjs';
+import { classifyFailure, diagnosticScope, failure, identify, record, readDiagnostics, readExceptionLog, readRetainedTrace } from '../core/diagnostics.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -199,6 +199,17 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         applications.running() };
       case '/api/exceptions/save': return saveExceptionSettings(env,data);
       case '/api/exceptions/review': return reviewExceptions(env,data);
+      case '/api/exceptions/log': {
+        const {days,kind,outcome,query,page} = data;
+        check(days === undefined || [1,7,14].includes(days),'请选择今天、近 7 天或近 14 天');
+        check(kind === undefined || ['','tasks','applications','followups'].includes(kind),'任务类型无效');
+        check(outcome === undefined || ['','continue','threshold','critical'].includes(outcome),'异常处理结果无效');
+        check(query === undefined || (typeof query === 'string' && query.length <= 200),'搜索内容最多 200 个字符');
+        check(page === undefined || (Number.isSafeInteger(page) && page > 0 && Number.isSafeInteger(page*20)),'页码无效');
+        // Never acknowledge exceptions which arrived while the files were being read.
+        const status = exceptionStatus(env);
+        return {...await readExceptionLog(env,{days,kind,outcome,query,page}),status};
+      }
       case '/api/ai/config': return { ...aiStatus(env), defaults:AI_DEFAULTS };
       case '/api/ai/test': {
         check(!testing, '正在测试 AI 连接，请稍候');
@@ -221,6 +232,10 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const {trace,runId,limit,errorsOnly} = data;
         for (const id of [trace,runId]) check(id === undefined || (typeof id === 'string' && /^[a-f0-9-]{1,64}$/.test(id)), '诊断编号无效');
         check(limit === undefined || (Number.isInteger(limit) && limit > 0 && limit <= 250), '读取条数应为 1 到 250');
+        if (data.retained === true) {
+          check(typeof trace === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(trace),'请指定完整的操作编号');
+          return readRetainedTrace(env,trace,limit);
+        }
         return {...readDiagnostics(env,{trace,runId,limit,errorsOnly:errorsOnly===true}),storage:storageStatus(env)};
       }
       case '/api/tasks/list': return { ...tasks.list(data), followup:followups.summary() };
@@ -415,7 +430,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         if (result?.warning) record('warning','warn',{reason:result.warning});
         return result;
       };
-      const result = operation === 'diagnostics' ? await run() :
+      const result = ['diagnostics','exceptions/log'].includes(operation) ? await run() :
         await diagnosticScope(env,'web',operation,run,{quiet});
       if (result === undefined) return json(404, { error: '接口不存在' });
       return json(200, result);

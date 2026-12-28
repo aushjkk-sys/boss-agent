@@ -42,9 +42,9 @@ function pick(details) {
   return output;
 }
 
-function firstDay(now) {
+function firstDay(now, days = retentionDays) {
   const date = new Date(now);
-  date.setDate(date.getDate() - retentionDays + 1);
+  date.setDate(date.getDate() - days + 1);
   return dateKey(date);
 }
 
@@ -219,10 +219,84 @@ function readTail(file, budget) {
   } finally { closeSync(fd); }
 }
 
-export function readDiagnostics(env = process.env, { limit = 60, trace, runId, errorsOnly = false } = {}) {
+function logResult(env) {
   const dir = folder(env);
-  const result = {dir, retentionDays, version, node:process.version, platform:process.platform, records:[],
+  return {dir, retentionDays, version, node:process.version, platform:process.platform, records:[],
     skipped:0, truncated:false, writeError:writeErrors.get(dir) || ''};
+}
+
+function validRecord(item) {
+  return item?.schema === 1 && ['trace','at','source','operation','stage','status'].every(k=>typeof item[k]==='string');
+}
+
+// A task may write megabytes of normal progress between two exceptions. Stream
+// only on demand, and parse only candidates, without blocking the task worker.
+async function scanRetained(result, days, needle, visit) {
+  const {dir} = result;
+  const now = Date.now(), from = firstDay(now,days), to = dateKey(now);
+  try {
+    if (!lstatSync(dir).isDirectory()) throw new Error('日志目录不是普通目录');
+    for (const name of readdirSync(dir).sort()) {
+      const day = name.match(filePattern)?.[1];
+      if (!day || day < from || day > to) continue;
+      const file = join(dir,name);
+      if (unsafeFile(file)) continue;
+      const stream = createReadStream(file,{encoding:'utf8'});
+      try {
+        for await (const line of createInterface({input:stream,crlfDelay:Infinity})) {
+          if (!line.includes(needle)) continue;
+          let row;
+          try { row = JSON.parse(line); } catch { result.skipped++; continue; }
+          if (!validRecord(row)) { result.skipped++; continue; }
+          visit(row);
+        }
+      } finally { stream.destroy(); }
+    }
+  } catch (err) { if (err.code !== 'ENOENT') result.readError = err.message; }
+}
+
+export async function readExceptionLog(env, {days=retentionDays,kind='',outcome='',query='',page=1} = {}) {
+  const result = logResult(env), pageSize = 20;
+  const counts = {all:0,continue:0,threshold:0,critical:0};
+  const search = query.trim().toLowerCase();
+  const recent = [], capacity = page * pageSize;
+  let matches = 0;
+  await scanRetained(result,days,'task.exception',row=>{
+    if (row.stage !== 'task.exception' || row.status !== 'info' ||
+        !['continue','threshold','critical'].includes(row.result)) return;
+    const type = row.source === 'task' ? 'tasks' : row.operation === 'followups/next' ? 'followups' :
+      row.operation === 'applications/next' ? 'applications' : '';
+    if (!type || (kind && kind !== type)) return;
+    const {at,trace,taskId,runId,company,title,bossName,jobId,bossId,reason,count,total} = row;
+    if (search && ![company,title,bossName,reason,jobId,bossId,taskId,runId,trace]
+        .some(value=>String(value ?? '').toLowerCase().includes(search))) return;
+    counts.all++;
+    counts[row.result]++;
+    if (outcome && outcome !== row.result) return;
+    // Keep the requested window of summaries. Raw text, stacks and receipts
+    // are loaded only when a user opens that operation.
+    recent[matches++ % capacity] = {at,trace,taskId,runId,company,title,bossName,jobId,bossId,reason,count,total,
+      kind:type,outcome:row.result};
+  });
+  const current = Math.min(page,Math.max(1,Math.ceil(matches/pageSize)));
+  const end = matches - (current-1)*pageSize;
+  for (let i=end-1;i>=Math.max(0,end-pageSize);i--) result.records.push(recent[i%capacity]);
+  return {...result,counts,matches,page:current,pageSize};
+}
+
+export async function readRetainedTrace(env, trace, limit=250) {
+  const result = logResult(env);
+  await scanRetained(result,retentionDays,trace,row=>{
+    if (row.trace !== trace) return;
+    if (result.records.length === limit) { result.truncated = true; result.records.shift(); }
+    result.records.push(row);
+  });
+  result.records.reverse();
+  return result;
+}
+
+export function readDiagnostics(env = process.env, { limit = 60, trace, runId, errorsOnly = false } = {}) {
+  const result = logResult(env), {dir} = result;
   let budget = 4 * 1024 * 1024;
   const max = Math.max(1,Math.min(250,Number.isInteger(limit) ? limit : 60));
   try {
@@ -235,7 +309,7 @@ export function readDiagnostics(env = process.env, { limit = 60, trace, runId, e
         if (!lines[i]) continue;
         let item;
         try { item=JSON.parse(lines[i]); } catch { result.skipped++; continue; }
-        if (item?.schema !== 1 || !['trace','at','source','operation','stage','status'].every(k=>typeof item[k]==='string')) {
+        if (!validRecord(item)) {
           result.skipped++; continue;
         }
         if ((trace && !item.trace.startsWith(trace)) || (runId && runId !== item.runId && runId !== item.taskId) ||

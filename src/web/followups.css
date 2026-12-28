@@ -87,6 +87,10 @@
 .fu-compose { display:grid; gap:var(--fu-gap); position:sticky; top:14px }
 .fu-box,.follow-progress { padding:20px 22px }
 #followFields { margin:17px 0; border:0; min-width:0; padding:0 }
+.fu-plan { padding:10px 12px; margin:0 0 14px; background:#f4f7fa; border-radius:8px }
+.fu-plan label { display:flex; align-items:center; gap:7px; color:var(--teal-deep); cursor:pointer; margin-bottom:5px }
+.fu-plan p,#followPlanWarning { font-size:12px; line-height:1.65; color:var(--muted) }
+#followPlanWarning { color:#99501e; margin:-4px 0 10px }
 .fu-after { flex-wrap:wrap; gap:7px; font-size:14px }
 #followHours { padding:5px; width:57px; border:1px solid var(--border); border-radius:7px; text-align:center; background:white }
 .fu-allow { margin:12px 0 20px }

@@ -793,8 +793,12 @@
           </section>
           <div class="fu-compose">
             <section class="panel fu-box">
-              <div class="fu-between"><h2>跟进方案</h2><button id="followSave"><i data-icon="save" data-size="15"></i>保存方案</button></div>
+              <div class="fu-between"><h2 id="followPlanTitle">通用跟进方案</h2><button id="followSave"><i data-icon="save" data-size="15"></i>保存方案</button></div>
               <fieldset id="followFields">
+                <div class="fu-plan">
+                  <label id="followRoundToggle" hidden><input type="checkbox" id="followRoundCustom"><strong id="followRoundCustomLabel">本轮单独设置</strong></label>
+                  <p id="followPlanHint"></p>
+                </div>
                 <label class="fu-after">我发出消息后，HR 未回复满 <input id="followHours" type="number" required min="0" max="720" step="1" aria-label="未回复小时数"> 小时</label>
                 <label class="fu-allow"><input type="checkbox" id="followReplies">允许选择已读的普通 HR 回复</label>
                 <div class="field fu-image"><label for="followImage">本次图片简历</label>
@@ -821,6 +825,7 @@
                 </div>
               </fieldset>
               <div class="fu-between fu-quota"><span id="followQuota"></span><span id="followEstimate"></span></div>
+              <p id="followPlanWarning" role="status" hidden></p>
               <button class="btn primary" id="followPreview" disabled><i data-icon="message" data-size="17"></i><span>预览跟进消息</span></button>
               <p class="fu-note">预览不会发送。确认一次后，本机后台会处理整份名单。关闭管理台仍会继续，请保持本地服务和专用浏览器运行。</p>
             </section>

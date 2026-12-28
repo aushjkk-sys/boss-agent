@@ -2,7 +2,7 @@ import { icon } from './icons.js';
 import { followupNotice } from './mode-notices.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
-import { matchesRound, roundGroup } from '../core/followup-plan.mjs';
+import { matchesRound, planFor, roundGroup, roundGroups } from '../core/followup-plan.mjs';
 
 const $ = id => document.getElementById(id);
 const formatTime = t => new Date(t).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
@@ -32,6 +32,28 @@ const roundHints = {
 export function roundLabel(item) {
   return {pending:'回执待核实',partial:'部分发送',unknown:'轮次未知'}[item.roundState] ||
     (item.nextRound ? roundNames[item.nextRound] || '第 ' + item.nextRound + ' 轮' : '轮次未知');
+}
+
+export function suggestedPlan(round, settings) {
+  const later = {
+    '2':[48,'您好，请问这个岗位目前还有面试机会吗？如果需要补充材料，我可以再提供。'],
+    '3':[72,'您好，想再确认一下{岗位}的招聘进度，方便时烦请告知，谢谢。'],
+    '4+':[96,'您好，想请问{岗位}的招聘是否已经结束？谢谢您的时间。'],
+  }[round];
+  return later ? {mode:'fixed',waitHours:later[0],templates:[later[1]]} :
+    {mode:settings.mode,waitHours:settings.waitHours,templates:[...settings.templates]};
+}
+
+export function messageEstimate(settings, rows, image) {
+  let total = 0, ai = false;
+  for (const item of rows) {
+    const plan = planFor(settings,item);
+    if (image) total++;
+    if (image === 'only') continue;
+    total += plan.mode === 'sequence' ? plan.templates.length : 1;
+    if (plan.mode === 'ai') ai = true;
+  }
+  return { total, ai };
 }
 
 // Input is already ordered and filtered for eligibility. Keys are issued by
@@ -87,6 +109,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     },blocked ? 3000 : 10000);
   }
   const chosen = new Set();
+  const disabledPlans = new Map();
   const selected = () => list.filter(e => chosen.has(e.key));
   function replaceSelection(rows) {
     chosen.clear();
@@ -95,21 +118,29 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   const neverReplied = e => e.direction === 'outgoing' && e.replyHistory === 'never';
   const matchesOrigin = e => settings.initiator === 'any' || (initiatorChecked && e.initiator === settings.initiator);
   const onlyImage = () => $('followImage').value === 'only';
-  const count = () => chosen.size * (onlyImage() ? 1 :
-    (settings.mode === 'sequence' ? settings.templates.length : 1) + Number(!!$('followImage').value));
-  const canAI = () => onlyImage() || settings.mode !== 'ai' || config.aiAvailable;
-  const valid = () => ['followHours','followInterval'].every(id => $(id).value && $(id).checkValidity()) &&
-    (onlyImage() || (settings.templates.every(t => t.trim()) && (settings.mode !== 'sequence' || settings.templates.length >= 2)));
+  const editing = () => settings.roundPlans?.[settings.round] || settings;
+  const estimate = () => messageEstimate(settings,selected(),$('followImage').value);
+  function invalidPlan() {
+    for (const [key,plan] of Object.entries({all:settings,...settings.roundPlans})) {
+      const name = key === 'all' ? '通用方案' : roundNames[key] + '独立方案';
+      if (!Number.isInteger(plan.waitHours) || plan.waitHours < 0 || plan.waitHours > 720) return name + '的等待时间应为 0～720 小时。';
+      if (!onlyImage() && (plan.templates.some(t => !t.trim()) || (plan.mode === 'sequence' && plan.templates.length < 2)))
+        return '请补全' + name + '的文案，组合发送至少需要两条。';
+    }
+    return '';
+  }
+  const valid = () => !invalidPlan() && ['followHours','followInterval'].every(id => $(id).value && $(id).checkValidity());
   function eligibility(item) {
     if (item.reason) return { group:'manual', label:'需人工', hint:item.reason };
+    const {mode,waitHours} = planFor(settings,item);
     if (item.direction === 'incoming') {
-      const allowed = $('followReplies').checked && (onlyImage() || settings.mode !== 'ai');
+      const allowed = $('followReplies').checked && (onlyImage() || mode !== 'ai');
       return { group:'incoming', label:'已回复', hint:allowed ? '' : '请先查看回复，普通回复可手动开启选择' };
     }
-    if (!Number.isInteger(settings.waitHours) || settings.waitHours < 0 || settings.waitHours > 720) {
+    if (!Number.isInteger(waitHours) || waitHours < 0 || waitHours > 720) {
       return { group:'waiting', label:'等待中', hint:'请填写有效时长' };
     }
-    const left = item.time + settings.waitHours * 3600000 - Date.now();
+    const left = item.time + waitHours * 3600000 - Date.now();
     if (left > 0) {
       const duration = left >= 3600000 ? Math.ceil(left / 3600000) + ' 小时' : Math.ceil(left / 60000) + ' 分钟';
       return { group:'waiting', label:'等待中', hint:'还需 ' + duration };
@@ -164,14 +195,18 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     $('followOnePerCompany').disabled = busy || !config;
     $('followExcludeFollowed').disabled = busy || !config || (!!settings?.round && settings.round !== '1');
     $('followSave').disabled = busy || onlyImage() || !config || !valid() || JSON.stringify(settings) === JSON.stringify(config.settings);
-    $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || !canAI();
+    const {total,ai} = config ? estimate() : {};
+    $('followPreview').disabled = busy || !!blocked || !chosen.size || !config || !valid() || (ai && !config.aiAvailable);
     $('followClear').disabled = busy || !chosen.size;
     $('followChosen').textContent = '已选 ' + chosen.size + ' 位';
     if (!config) return;
-    $('followEstimate').textContent = '预计 ' + count() + ' 条';
+    $('followEstimate').textContent = '预计 ' + total + ' 条';
+    const warning = invalidPlan() || (ai ? (config.aiAvailable ? '已选名单包含 AI 方案，生成预览时会调用模型。' : '已选名单包含 AI 方案，请先完成 AI 配置。') : '');
+    $('followPlanWarning').hidden = !warning;
+    $('followPlanWarning').textContent = warning;
     $('followQuota').textContent = '今日回复与跟进尝试 ' + config.quota.used + ' 条';
     $('followPreview').querySelector('span').textContent = busy ? '正在处理…' :
-      (onlyImage() ? '预览图片简历' : settings.mode === 'ai' ? '生成并预览' : '预览跟进消息') + (chosen.size ? ' · ' + chosen.size + ' 位' : '');
+      (onlyImage() ? '预览图片简历' : ai ? 'AI 生成并预览' : '预览跟进消息') + (chosen.size ? ' · ' + chosen.size + ' 位' : '');
   }
   function renderList() {
     if (!config) return;
@@ -236,7 +271,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     buttons();
   }
   function renderTemplates() {
-    const { mode, templates } = settings;
+    const { mode, templates } = editing();
     const ai = mode === 'ai';
     $('followModes').hidden = onlyImage();
     $('followAiLink').hidden = !ai || onlyImage();
@@ -257,11 +292,23 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     focus = 0;
   }
   function renderForm() {
+    const current = settings.round;
+    const specific = roundGroups.includes(current);
+    const custom = editing() !== settings;
+    $('followPlanTitle').textContent = custom ? roundNames[current] + '跟进方案' : '通用跟进方案';
+    $('followRoundToggle').hidden = !specific;
+    $('followRoundCustom').checked = custom;
+    $('followRoundCustomLabel').textContent = specific ? '为' + roundNames[current] + '单独设置' : '';
+    const overrides = roundGroups.filter(k=>settings.roundPlans?.[k]).map(k=>roundNames[k]);
+    $('followPlanHint').textContent = custom ? '仅调整本轮的等待时间、发送方式和文案。取消勾选后恢复通用方案。' :
+      specific ? '当前使用通用方案。直接编辑会影响所有未单独设置的轮次。' :
+      overrides.length ? overrides.join('、') + '使用独立方案，其余轮次沿用下方设置。' :
+      '所有轮次共用下方设置。选择左侧具体轮次，可单独设置等待时间和文案。';
     $('followExcludeFollowed').checked = !!settings.excludeFollowed;
     $('followOnePerCompany').checked = !!settings.onePerCompany;
-    $('followHours').value = settings.waitHours;
+    $('followHours').value = editing().waitHours;
     $('followInterval').value = settings.intervalSeconds;
-    for (const input of $('followModes').querySelectorAll('input')) input.checked = settings.mode === input.value;
+    for (const input of $('followModes').querySelectorAll('input')) input.checked = editing().mode === input.value;
     renderTemplates();
     renderList();
   }
@@ -325,7 +372,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
   }
 
   async function preview() {
-    if (busy || !chosen.size || !valid() || !canAI()) return;
+    if (busy || !chosen.size || !valid() || (estimate().ai && !config.aiAvailable)) return;
     busy = true;
     renderList();
     alertUser();
@@ -333,20 +380,22 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       const image = await chosenImage(api,!!$('followImage').value);
       const imageOnly = onlyImage();
       const data = await call('preview', { background:true, apiVersion:config.apiVersion, keys:selected().map(e => e.key), settings, imageId:image?.id, imageOnly,
-        neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:!imageOnly && settings.mode === 'ai' });
+        neverRepliedOnly:filter === 'never', includeReplies:$('followReplies').checked, generateAI:estimate().ai });
       if (!visible) return;
       const eligible = data.entries.filter(e => !e.reason).length;
       const body = '<div class="fu-review"><strong>' + originLabel(data.initiator) + ' · ' + (filter === 'never' ? '从未回复 · ' : '') +
         (data.round === 'all' ? '全部轮次' : roundNames[data.round]) + ' · ' +
         (data.excludeFollowed ? '排除已跟进 · ' : '') +
         (data.onePerCompany ? '每家公司 1 位 · ' : '') +
-        (imageOnly ? '仅图片' : modes[settings.mode]) + ' · ' + eligible + ' 位 HR · ' +
+        (imageOnly ? '仅图片' : [...new Set(data.entries.map(e=>modes[e.mode]))].join(' / ')) + ' · ' + eligible + ' 位 HR · ' +
         data.count + ' 条消息</strong><p>最短间隔 ' + data.intervalSeconds + ' 秒，跳过 ' +
         (data.entries.length - eligible) + ' 位。' + (data.count ? '确认一次后，后台会向以下真实会话发送消息。关闭管理台仍会继续。' : '本次没有可发送的消息。') + '</p></div>' +
         imageReview(eligible ? image : null,'每位可发送的招聘者将收到一张图片，请核对隐私信息。') +
         data.entries.map(e => '<section class="fu-review-row"><span class="fu-round-tag">' + esc(roundLabel(e)) + '</span>' +
           (e.sourcePage ? '<span class="fu-page">第 ' + e.sourcePage + ' 页</span>' : '') + originTag(e.initiator) + '<strong>' + esc(e.bossName) + '</strong> · ' +
-          esc([e.company,e.title].filter(Boolean).join(' · ')) + '<p>' + (e.direction === 'incoming' ? 'HR：' : '我：') + esc(e.lastMsg) + '</p>' +
+          esc([e.company,e.title].filter(Boolean).join(' · ')) + '<p>' + (imageOnly ? '仅图片' : modes[e.mode]) +
+          (e.direction === 'outgoing' ? ' · 等待至少 ' + e.waitHours + ' 小时' : '') + '</p><p>' +
+          (e.direction === 'incoming' ? 'HR：' : '我：') + esc(e.lastMsg) + '</p>' +
           (e.reason ? '<div class="fu-skip">跳过 · ' + esc(e.reason) + '</div>' :
             e.messages.map(msg => '<div class="fu-bubble">' + esc(msg) + '</div>').join('') +
             (e.hasImage ? '<div class="fu-bubble">图片简历 × 1</div>' : '')) + '</section>').join('');
@@ -530,6 +579,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     buttons();
     try {
       config = await call('save', { settings, version:config.version });
+      disabledPlans.clear();
       settings = structuredClone(config.settings);
       alertUser();
       renderForm();
@@ -537,6 +587,20 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     } finally { busy = false; renderList(); }
   });
   listen($('followSearch'), 'input', renderList);
+  listen($('followRoundCustom'),'change',e => {
+    const round = settings.round;
+    if (!roundGroups.includes(round)) return;
+    if (e.target.checked) {
+      settings.roundPlans ??= {};
+      settings.roundPlans[round] = disabledPlans.get(round) || suggestedPlan(round,settings);
+      disabledPlans.delete(round);
+    } else {
+      disabledPlans.set(round,editing());
+      delete settings.roundPlans[round];
+      if (!Object.keys(settings.roundPlans).length) delete settings.roundPlans;
+    }
+    renderForm();
+  });
   click('followRounds',e => {
     const round = e.target.closest('[data-round]')?.dataset.round;
     if (!round || busy || !settings || job || round === (settings.round || 'all')) return;
@@ -626,23 +690,24 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     toast($('followImage').value ? '图片仅对本轮生效。请在预览中核对图片和收件人。' : '本轮只发送文字');
   });
   for (const [id, key] of [['followHours','waitHours'],['followInterval','intervalSeconds']]) {
-    listen($(id),'input',() => { settings[key] = $(id).valueAsNumber; renderList(); });
+    listen($(id),'input',() => { (key === 'waitHours' ? editing() : settings)[key] = $(id).valueAsNumber; renderList(); });
   }
   listen($('followModes'),'change',e => {
-    settings.mode = e.target.value;
-    toast(followupNotice(settings.mode,config.aiAvailable,config.modelLabel));
-    if (settings.mode === 'ai' || settings.mode === 'fixed') {
-      settings.templates = settings.templates.filter((text, i) => text.trim() || (!i && settings.mode === 'fixed'));
-      if (!settings.templates.length) settings.templates = [...config.settings.templates];
+    const plan = editing();
+    plan.mode = e.target.value;
+    toast(followupNotice(plan.mode,config.aiAvailable,config.modelLabel));
+    if (plan.mode === 'ai' || plan.mode === 'fixed') {
+      plan.templates = plan.templates.filter((text, i) => text.trim() || (!i && plan.mode === 'fixed'));
+      if (!plan.templates.length) plan.templates = [...config.settings.templates];
     }
-    if (settings.mode === 'sequence' && settings.templates.length < 2) settings.templates.push('');
+    if (plan.mode === 'sequence' && plan.templates.length < 2) plan.templates.push('');
     renderTemplates();
     renderList();
   });
   listen($('followTemplates'),'focusin', e => { if (e.target.matches('textarea')) focus = Number(e.target.dataset.copy); });
   listen($('followTemplates'),'input',e => {
     const field = e.target;
-    settings.templates[Number(field.dataset.copy)] = field.value;
+    editing().templates[Number(field.dataset.copy)] = field.value;
     field.parentElement.querySelector('.fu-length').textContent = [...field.value].length + '/200';
     buttons();
   });
@@ -651,15 +716,15 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
     if (!action) return;
     const i = Number(action.closest('.fu-template').querySelector('textarea').dataset.copy);
     const to = i + (action.dataset.move === 'up' ? -1 : 1);
-    const list = settings.templates;
+    const list = editing().templates;
     if (action.dataset.move === 'remove') list.splice(i, 1);
     else [list[i], list[to]] = [list[to], list[i]];
     renderTemplates();
     buttons();
   });
   click('followAdd', () => {
-    if (settings.templates.length >= 3) return;
-    settings.templates.push('');
+    if (editing().templates.length >= 3) return;
+    editing().templates.push('');
     renderTemplates();
     $('followTemplates').lastElementChild.querySelector('textarea').focus();
     buttons();

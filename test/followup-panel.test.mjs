@@ -1,7 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickContacts, roundLabel } from '../src/web/followups.js';
-import { matchesRound, roundGroup } from '../src/core/followup-plan.mjs';
+import { pickContacts, roundLabel, suggestedPlan, messageEstimate } from '../src/web/followups.js';
+import { matchesRound, planFor, roundGroup } from '../src/core/followup-plan.mjs';
+
+test('独立方案与通用文案分离，混选按实际发送方式计算条数，纯图片不触发 AI',()=>{
+  const settings = {mode:'fixed',templates:['通用'],waitHours:24};
+  const first = suggestedPlan('1',settings);
+  first.templates[0] = '首次';
+  assert.equal(settings.templates[0],'通用');
+  assert.deepEqual(['1','2','3','4+'].map(key=>suggestedPlan(key,settings).waitHours),[24,48,72,96]);
+  settings.roundPlans = {'2':{...suggestedPlan('2',settings),mode:'sequence',templates:['甲','乙','丙']},
+    '4+':{...suggestedPlan('4+',settings),mode:'ai'}};
+  const items = [1,2,3,7].map(nextRound=>({nextRound}));
+  assert.deepEqual(items.map(e=>planFor(settings,e).waitHours),[24,48,24,96]);
+  assert.deepEqual(messageEstimate(settings,items.slice(0,2),''),{total:4,ai:false});
+  assert.deepEqual(messageEstimate(settings,items,'append'),{total:10,ai:true});
+  assert.deepEqual(messageEstimate(settings,items,'only'),{total:4,ai:false});
+});
 
 test('跟进标签表示本次轮次，四轮以上显示确切数字，不确定的记录全部归入核实区',()=>{
   const items = [1,2,3,4,12].map(nextRound=>({nextRound,roundState:'ready'}))

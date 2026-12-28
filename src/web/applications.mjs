@@ -349,5 +349,5 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     }
     return status({ runId });
   }
-  return { preview, start, status, control, next };
+  return { preview, start, status, control, next, running:() => { expire(); return working || run?.state === 'running'; } };
 }

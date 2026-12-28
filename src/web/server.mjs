@@ -20,6 +20,7 @@ import { FollowupError } from '../core/followup-page.mjs';
 import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
+import { exceptionStatus, ExceptionSettingsError, saveExceptionSettings, reviewExceptions } from '../core/task-exceptions.mjs';
 import { classifyFailure, diagnosticScope, failure, identify, record, readDiagnostics } from '../core/diagnostics.mjs';
 
 const assets = new Map([
@@ -90,7 +91,7 @@ function browserError(error) {
 
 export function publicError(err) {
   if (err instanceof StorageError) return {status:500,code:'filesystem',error:err.message};
-  if (err instanceof InputError || err instanceof WorkbenchError || err instanceof UpdateError || err instanceof AiConfigError ||
+  if (err instanceof InputError || err instanceof ExceptionSettingsError || err instanceof WorkbenchError || err instanceof UpdateError || err instanceof AiConfigError ||
       err instanceof GreetingError || err instanceof FollowupError || err instanceof ResumeImageError) {
     const code = err instanceof AiConfigError ? 'ai' : classifyFailure(err.message);
     return {status:400,error:err.message,code:code === 'exception' ? 'input' : code};
@@ -193,6 +194,10 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (busy || tasks.active() || applications.status().activeRunId) throw new InputError('专用浏览器正忙，请先结束其他操作');
     }
     switch (route) {
+      case '/api/exceptions': return { ...exceptionStatus(env), running:tasks.active() || followups.running() ||
+        applications.running() };
+      case '/api/exceptions/save': return saveExceptionSettings(env,data);
+      case '/api/exceptions/review': return reviewExceptions(env,data);
       case '/api/ai/config': return { ...aiStatus(env), defaults:AI_DEFAULTS };
       case '/api/ai/test': {
         check(!testing, '正在测试 AI 连接，请稍候');
@@ -384,7 +389,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
       const quiet = ['state','updates/status','updates/notes','updates/whats-new','tasks/list','applications/status','followups/status','followups/config','followups/availability','followups/scan-status','history',
-        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config','workbench'].includes(operation);
+        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config','workbench','exceptions'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
         const body = await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined);

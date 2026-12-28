@@ -13,11 +13,12 @@ import { saveGreetingSettings } from '../src/core/greetings.mjs';
 import { PAGE_RISK_EXPR } from '../src/core/safety.mjs';
 import { loadTracker } from '../src/core/tracker.mjs';
 import { saveResumeImage } from '../src/core/resume-image.mjs';
+import { createTaskCenter } from '../src/web/task-center.mjs';
 
 const job = {id:'job1',bossId:'boss1',bossName:'王先生',title:'Agent 实习生',company:'甲乙',city:'杭州'};
-const url = buildDetailUrl(job.id);
 const templates = ['您好，我对{岗位}感兴趣。','想了解团队负责的项目。'];
-const setup = (t,opts={}) => {
+const setup = (t,opts={},posting=job) => {
+  const job=posting, url=buildDetailUrl(job.id);
   const env = {BOSS_JOB_HOME:mkdtempSync(join(tmpdir(),'boss-first-chat-'))};
   t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
   const mode = opts.mode || 'sequence';
@@ -109,13 +110,59 @@ const setup = (t,opts={}) => {
       return {...expected,mid:'501',lastMsg:'[图片]',imageSaved:true};
     },
   } : null;
+  const contact=(item,options)=>contactJob(item,{...options,inspect,evaluate,wait,
+    probe:async()=>opts.probe?.(messages.length) || 'off'});
   const run=()=>diagnosticScope(env,'web','applications/next',()=>executeApply({
-    cdp,port:123,env,candidates:selected,jobs:[job],picture,getIdentity:async()=>'account',
-    contact:(item,options)=>contactJob(item,{...options,inspect,evaluate,wait,
-      probe:async()=>opts.probe?.(messages.length) || 'off'}),
+    cdp,port:123,env,candidates:selected,jobs:[job],picture,getIdentity:async()=>'account',contact,
   }));
-  return {env,actions,messages,run,editor,diagnostics:()=>readDiagnostics(env,{limit:150}).records};
+  return {env,actions,messages,run,editor,contact,cdp,diagnostics:()=>readDiagnostics(env,{limit:150}).records};
 };
+
+test('任务中心一次启动串联模拟聊天页，首岗待核实后下一岗补查通过，剩余名额不超投',async t=>{
+  const next={...job,id:'job2',bossId:'boss2',company:'丙丁',bossName:'陈女士'};
+  const extra={...job,id:'job3',bossId:'boss3',company:'戊己',bossName:'王女士'};
+  const first=setup(t,{mid:423200102395904,summary:()=> '摘要',afterSend:()=>({messages:[]})});
+  const second=setup(t,{mid:523200102395904,summary:()=> '摘要'},next);
+  const steps=[], bindings=[];
+  let clock=Date.now();
+  const center=createTaskCenter({env:first.env,now:()=>clock,random:()=>0,getIdentity:async()=>'account',
+    schedule:(fn,ms)=>{steps.push({fn,ms});return ()=>{};},
+    connect:async(_,pageId)=>{
+      bindings.push(pageId);
+      const mock=bindings.length<3?first:second;
+      return {pageId:'original',port:123,cdp:{...mock.cdp,close(){}}};
+    },
+    resolve:async()=>({resolved:[{name:'杭州',code:'hz'}],unknown:[]}),
+    search:async()=>({jobs:[job,next,extra],hasMore:false}),
+    detail:async(_,card)=>({...card,jd:'Agent 开发'}),
+    contact:(card,options)=>(card.id===job.id?first:second).contact(card,options),
+  });
+  try {
+    const plan=await center.preview({name:'首聊回放',mode:'sequence',limit:2,
+      prefs:{directions:['Agent'],cities:['杭州'],jobTypes:[]}});
+    const {id}=await diagnosticScope(first.env,'web','tasks/start',()=>center.start({token:plan.token,confirm:true}));
+    while (steps.length) {
+      assert.ok(bindings.length<4);
+      const {fn,ms}=steps.shift();
+      clock+=ms;
+      await fn();
+    }
+    const done=center.list({id}).task;
+    assert.deepEqual(bindings,[undefined,'original','original'],done.reason);
+    assert.equal(done.counts.sent,1,done.reason);
+    assert.equal(done.counts.pending,1);
+    assert.equal(done.counts.attempted,2);
+    assert.match(done.reason,/待核实/);
+    assert.deepEqual(first.actions,['detail','contact','您好，我对Agent 实习生感兴趣。']);
+    assert.deepEqual(second.actions,['detail','contact','您好，我对Agent 实习生感兴趣。',templates[1]]);
+    const recorded=loadTracker(first.env).jobs;
+    assert.deepEqual([recorded.job1.status,recorded.job2.status,recorded.job3.status],['pending','applied','seen']);
+    const trace=readDiagnostics(first.env,{runId:id,limit:200}).records;
+    assert.equal(trace.filter(r=>r.stage==='task.created').length,1);
+    assert.equal(trace.filter(r=>r.stage==='task.resumed').length,0);
+    assert.equal(trace.filter(r=>r.stage==='greeting.clicked').length,3);
+  } finally {center.close();}
+});
 
 test('独立聊天页与仅新建空会话两种首聊路径都只点一次沟通，按顺序核实两次发出记录',async t=>{
   for (const opts of [{},{noRow:true},{fromDetail:true}]) {

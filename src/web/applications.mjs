@@ -32,6 +32,7 @@ export const safeReason = reason => {
   if (/AI 判断/.test(text)) return 'AI 判断失败，未投递该岗位，任务已停止';
   if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
   if (/安全验证|频繁操作|操作频繁|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
+  if (/标签页有未发送的草稿/.test(text)) return 'BOSS 聊天页有未发送的草稿，已停止。请先处理原会话中的草稿';
   if (/原 BOSS 标签页|CDP socket closed/.test(text)) return '原 BOSS 标签页已关闭、跳转或断开连接，已停止。请检查专用浏览器和投递记录';
   if (/当前聊天已变化|原会话不再处于选中状态|当前打开的聊天与岗位或招聘者不符/.test(text)) return '选中的聊天已变化，已停止。请检查原会话，勿重复发送';
   if (/登录|账号|身份/.test(text)) return '登录已失效或账号已切换，请重新登录并预览';

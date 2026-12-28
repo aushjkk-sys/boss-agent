@@ -135,6 +135,27 @@ test('短暂上限提示消失后仍停止，下一岗和下一页的导航前�
   await assert.rejects(checkLateNotice(b.cdp,b.env,b.evaluate,async()=>{}),/上限/);
 });
 
+test('两岗之间留在独立聊天页时保留手动草稿，核对晚到的上限、登录和验证提示',async t=>{
+  const b=browser(t);
+  const editor={textContent:'我的草稿',querySelector:()=>null};
+  const context={location:new URL('https://www.zhipin.com/web/geek/chat'),
+    document:{body:{innerText:''},querySelector:s=>s.includes('#chat-input')?editor:null,querySelectorAll:()=>[]}};
+  const probe=async()=>runInNewContext(PAGE_RISK_EXPR,context);
+  const check=()=>checkLateNotice(b.cdp,b.env,probe,async()=>{});
+  assert.equal((await probe()).hasChatDraft,true);
+  await assert.rejects(check(),/草稿/);
+  assert.equal(editor.textContent,'我的草稿');
+  editor.textContent='';
+  await check();
+  for (const [text,reason] of [['今日沟通机会已经用完了',/上限/],['安全验证',/验证/],['请先登录',/登录/]]) {
+    context.document.body.innerText=text;
+    await assert.rejects(check(),reason);
+  }
+  await assert.rejects(checkLateNotice(b.cdp,b.env,async()=>({href:context.location.href,
+    live:[{text:'新的弹窗',modal:true,labels:['确认']}]}),async()=>{}),{message:PAUSE_REASON});
+  assert.deepEqual(b.clicks,[]);
+});
+
 test('两岗间晚到的提醒也记录，过期观察器不掩盖仍可见的上限',async t=>{
   const b=browser(t);
   b.show('今天已主动沟通83次');

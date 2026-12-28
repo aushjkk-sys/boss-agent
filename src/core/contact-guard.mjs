@@ -110,7 +110,17 @@ export async function checkLateNotice(cdp,env,evaluate,wait,onNotice) {
   const page = await evaluate(cdp,PAGE_RISK_EXPR,{timeoutMs:3000});
   if (!URL.canParse(page?.href)) return;
   const url = new URL(page.href);
-  if (url.origin !== 'https://www.zhipin.com' || !url.pathname.startsWith('/job_detail/')) return;
+  if (url.origin !== 'https://www.zhipin.com') return;
+  if (url.pathname === '/web/geek/chat') {
+    // A first chat can remain open for the whole inter-job delay. Do not
+    // navigate over a new draft, verification prompt or late limit notice.
+    const guard = contactGuard({cdp,env,url:url.origin+url.pathname,evaluate,wait,onNotice,
+      verify:()=>halt(PAUSE_REASON)});
+    await guard.check(page);
+    if (page.hasChatDraft) halt('原 BOSS 标签页有未发送的草稿，已停止');
+    return;
+  }
+  if (!url.pathname.startsWith('/job_detail/')) return;
   const risk = detectRiskState(page.watching ? page : {live:page.live});
   if (!page.watching && !risk.risk) return;
   const pending = page.live?.some(n => n.modal && !n.receipt);

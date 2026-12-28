@@ -99,7 +99,10 @@ function readPage(read) {
   const watching = tracker?.path === location.pathname && !!tracker && Date.now() - tracker.started < 180000;
   const live = read().map(n => n.info);
   const history = watching ? [...tracker.seen.values()].filter(old => !live.some(n => n.text === old.text)) : [];
+  const editor = location.pathname === '/web/geek/chat' &&
+    document.querySelector('.chat-conversation .chat-editor #chat-input[contenteditable="true"]');
   return { href:location.href, body:document.body?.innerText?.slice(0,600) || '', live, history, watching,
+    hasChatDraft:!!(editor && (editor.textContent || editor.querySelector('img,video,a'))),
     observedSince:watching ? tracker.started : null };
 }
 export const NOTICE_PAGE_EXPR = '(' + readPage + ')(' + noticeNodes + ')';

@@ -298,7 +298,11 @@ export async function prepareFirstChat({ cdp, job, fromDetail, evaluate, wait, v
         await checkBubble(text,receipt);
         first.previous.push(message);
         onVerifiedGreeting?.({bossId:target.bossId,jobId:target.jobId,uid:target.uid,mid:row.mid,
-          time:row.time,summary:row.lastMsg,text});
+          time:row.time,summary:row.lastMsg,text,
+          async verifyPage() {
+            await check();
+            if ((await run('inspect')).status !== 'ready') changed('追加图片前当前聊天已变化或有草稿');
+          }});
         record('greeting.inbox','ok',{step,mid:row.mid,direction:row.direction});
         return;
       }

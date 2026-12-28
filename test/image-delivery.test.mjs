@@ -89,6 +89,12 @@ test('图片只交给当前会话的图片控件，禁用、草稿和重复触�
   assert.equal(run('image-arm').status,'draft');
   editor.textContent = '';
   assert.equal(run('image-check').status,'enabled');
+  const checked={...item,lastMsg:'短摘要',verifiedText:item.lastMsg};
+  const verifyPrior=()=>runInNewContext(chatExpression(checked,'image-check',[],'',{type:'image/png'}),ctx).status;
+  assert.equal(verifyPrior(),'enabled');
+  log[0]=row(item.mid,checked.lastMsg);
+  assert.equal(verifyPrior(),'changed');
+  log[0]=row(item.mid,item.lastMsg);
   assert.equal(run('image-arm').status,'blocked');
   connected = false;
   assert.equal(run('image-choose').status,'offline');

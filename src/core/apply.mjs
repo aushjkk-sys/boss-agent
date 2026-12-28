@@ -253,6 +253,7 @@ async function executeApproved({
       imageStarted = !!(!old && picture && !stopReason);
       const attachment = imageStarted ? await attachAfterContact({
         ...picture, env, job, draft, startedAt, now:time, identity, verify, verifiedGreeting,
+        isPageOpen:() => !cdp?.closed,
       }) : null;
       results.push({ id, title, company, status, customGreetingSent,
         ...(stopReason ? { stopReason } : {}),

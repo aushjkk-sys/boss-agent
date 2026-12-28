@@ -101,7 +101,7 @@ const setup = (t,opts={},posting=job) => {
   };
   const picture=opts.picture ? {
     id:saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id,
-    wait:async()=>{},
+    wait:async()=>opts.beforePicture?.({view,editor,cdp}),
     inbox:async()=>({identity:'account',items:[{...conversation(source),...opts.pictureChange}]}),
     deliver:async({reserve,expected})=>{
       reserve();
@@ -241,6 +241,23 @@ test('补查确认后若最新消息已替换，即使摘要相同也不能追�
     const result=await f.run();
     assert.equal(result.results[0].attachment.status,'skipped');
     assert.equal(f.actions.includes('image'),false);
+  }
+});
+
+test('文字确认后等待发图时，原标签页关闭、选中其他聊天或新建草稿会拦截图片',async t=>{
+  for (const beforePicture of [
+    ({cdp})=>{cdp.closed=true;},
+    ({view})=>{view.boss.encryptBossId='other';},
+    ({editor})=>{editor.textContent='手动输入';},
+  ]) {
+    const f=setup(t,{picture:true,beforePicture});
+    const result=await f.run();
+    assert.equal(result.aborted,true);
+    assert.equal(result.greetedCount,1);
+    assert.equal(result.results[0].attachment.status,'failed');
+    assert.match(result.abortReason,/原 BOSS 标签页/);
+    assert.equal(f.actions.includes('image'),false);
+    assert.equal(loadTracker(f.env).jobs[job.id].status,'applied');
   }
 });
 

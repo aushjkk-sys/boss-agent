@@ -350,7 +350,8 @@ function inChat(target, phase, parts, text, picture, first) {
     if (first) return current() && prefixMatches(log) &&
       root.dataset.bossFirstChat === firstTag(first.previous.length);
     const last = log.at(-1);
-    const matchesBody = target.lastIsImage ? own(last) && photo(last) : matchesPrevious(body(last));
+    const matchesBody = target.verifiedText ? body(last) === target.verifiedText :
+      target.lastIsImage ? own(last) && photo(last) : matchesPrevious(body(last));
     return current() && last?.dataset.mid === target.mid && matchesBody &&
       (target.direction === 'outgoing' ? own(last) : last.classList.contains('item-friend')) &&
       !log.some(row => own(row) && parts.some(part => clean(body(row)) === clean(part)));

@@ -8,10 +8,11 @@ import { failure, record } from './diagnostics.mjs';
 // The first contact has already been confirmed and recorded. A failed picture
 // must never turn it into a retryable application or an unconfirmed greeting.
 export async function attachAfterContact({ env, job, draft, startedAt, now, identity, verify, id, verifiedGreeting,
-  canSend = () => true, accountKey = value => value, inbox = readFollowupInbox, deliver, wait = sleep }) {
+  canSend = () => true, isPageOpen = () => true, accountKey = value => value, inbox = readFollowupInbox, deliver, wait = sleep }) {
   let reserved = false;
   const guard = () => {
     if (!canSend()) throw new FollowupSkip('任务已暂停或停止，未发送图片');
+    if (!isPageOpen()) throw new FollowupError('原 BOSS 标签页已关闭，未发送图片，任务已停止');
     verify();
   };
   try {
@@ -48,6 +49,13 @@ export async function attachAfterContact({ env, job, draft, startedAt, now, iden
       !Number.isSafeInteger(target.time) || target.time < startedAt - 5000 || target.time > now() + 5000 ?
         '最新消息不在本次沟通时间内' : lastText && lastText !== target.lastMsg ? '最新消息与本次招呼语不一致' : '';
     if (mismatch) throw new FollowupSkip(mismatch + '，未发送图片');
+    if (matchesProof) {
+      try { await proof.verifyPage(); }
+      catch (err) {
+        failure('image.originalPage',err,{attempted:false});
+        throw new FollowupError('无法核实原 BOSS 标签页或聊天状态，未发送图片，任务已停止');
+      }
+    }
     record('image.matched','ok',{mid:target.mid,direction:target.direction});
     const expected = {...target,title:job.title,...(matchesProof ? {verifiedText:lastText} : {})};
     await sendPicture({env,identity:account,expected,id,verify:guard,now,deliver,

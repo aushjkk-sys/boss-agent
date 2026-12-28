@@ -68,6 +68,7 @@
         <span id="section">工作台</span><span class="slash">/</span><b id="crumb">岗位筛选</b>
       </div>
       <div class="account">
+        <button id="exceptionSettings" type="button" title="设置单次任务停止次数和累计异常提醒"><i data-icon="tune" data-size="15"></i>异常设置</button>
         <button id="versionButton" type="button" aria-label="版本与更新" title="版本与更新"><span id="versionLabel">版本</span></button>
         <button id="connect"><span id="dot"></span><span id="connection">正在检测</span></button>
         <button class="icon-btn" id="check" aria-label="刷新连接状态" title="刷新连接状态"><i data-icon="refresh" data-size="16"></i></button>
@@ -426,6 +427,7 @@
             <div class="diag-folder"><code id="diagDir">正在读取日志目录…</code><button class="guide-link" id="diagPath" disabled><i data-icon="copy" data-size="15"></i>复制目录</button></div>
             <p id="diagMeta"></p>
             <p id="diagStorage" role="status"></p>
+            <div class="exception-status" id="diagExceptions" hidden><span></span><button class="notice-action" type="button">标为已查看</button></div>
             <p class="guide-note">报错时，可直接点右上角或确认窗口内的「查看日志」。关闭日志即可回到原来的表单。关闭提醒后，也可从任务进度里的「查看本次日志」重新打开。</p>
             <p class="guide-note">看到「文字已确认 1/2 条」，请继续看第 2 条是否已尝试。未收到确认时先核对 BOSS 原会话，勿补发。「图片未启动发送」表示还没进入发图流程。只有图片待核实时，请勿重新投递。</p>
             <p class="diag-warning" id="diagWarning" role="status" hidden></p>

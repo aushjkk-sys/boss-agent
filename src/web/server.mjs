@@ -45,6 +45,7 @@ const assets = new Map([
   ['/guide.css', ['guide.css', 'text/css']],
   ['/mode-notices.js', ['mode-notices.js', 'text/javascript']],
   ['/tasks.js', ['tasks.js', 'text/javascript']],
+  ['/task-exceptions.js', ['task-exceptions.js', 'text/javascript']],
   ['/task-keywords.js', ['task-keywords.js', 'text/javascript']],
   ['/job-types.js', ['job-types.js', 'text/javascript']],
   ['/tasks.css', ['tasks.css', 'text/css']],

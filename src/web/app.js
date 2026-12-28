@@ -4,6 +4,7 @@ import { createFollowupPanel } from './followups.js';
 import { createApplicationPanel } from './applications.js';
 import { createWorkbench } from './workbench.js';
 import { createTaskPanel } from './tasks.js';
+import { createExceptionNotices, wireExceptionSettings } from './task-exceptions.js';
 import { guideSection, openGuide, wireGuide } from './guide.js';
 import { activityPicker } from './activity.js';
 import { exclusionEditor } from './exclusions.js';
@@ -22,7 +23,7 @@ const split = text => [...new Set(text.split(/[,，、;；\n]/).map(s => s.trim(
 const fmt = time => new Date(time).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
 const names = { jobs:'岗位筛选', tasks:'任务中心', favorites:'我的收藏', tracker:'投递工作台', history:'搜索历史', prefs:'偏好设置', resume:'我的简历', greetings:'招呼语设置', followups:'HR 跟进', guide:'使用说明', ai:'AI 配置' };
 let greetingPanel, followupPanel, applicationPanel, taskPanel, imagePanel, diagnostics, aiPanel, workbench;
-let initialConnection;
+let initialConnection, exceptionPanel;
 const statuses = { applied:'已投递', ignored:'已忽略', pending:'待核实', interview:'面试中', seen:'已浏览' };
 const sourceNames = { demo:'本地回测', report:'筛选报告', search:'BOSS 搜索' };
 const exclusions = exclusionEditor($('exclusions'), split);
@@ -41,9 +42,11 @@ try {
 const openTrace = createTraceViewer(requestApi);
 const feedback = createFeedback({navigate,login:()=>login(true),openTrace});
 const {alertUser,onError} = feedback;
+const exceptionNotices = createExceptionNotices({api:requestApi,alertUser});
 async function api(route, data) {
   const payload = await requestApi(route,data);
   feedback.resolved(route);
+  exceptionNotices.watch(route,payload);
   return payload;
 }
 let toastTimer;
@@ -481,7 +484,10 @@ async function navigate(view, batchId) {
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
-  if (view === 'guide' && batchId === 'logs') await diagnostics.open();
+  if (view === 'guide' && batchId === 'logs') {
+    api('exceptions').then(exceptionPanel.logStatus).catch(()=>{ $('diagExceptions').hidden = true; });
+    await diagnostics.open();
+  }
   if (view === 'ai') await aiPanel.open();
   if (view === 'greetings') await greetingPanel.open(batchId);
   if (view === 'followups') {
@@ -556,6 +562,7 @@ function wireTags(field) {
   }
 }
 function wire() {
+  exceptionPanel = wireExceptionSettings({api,toast,click,listen,modal,closeDialog,clear:exceptionNotices.clear});
   workbench = createWorkbench({api, toast, alertUser, listen, click, modal, closeDialog, esc, emblem, starred, toggleFavorite, progressText});
   imagePanel = createImagePanel({ api, click, listen, modal, closeDialog, toast });
   aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });

@@ -2,6 +2,7 @@ import { icon } from './icons.js';
 import { followupNotice } from './mode-notices.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
+import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 import { matchesRound, planFor, roundGroup, roundGroups } from '../core/followup-plan.mjs';
 
 const $ = id => document.getElementById(id);
@@ -399,7 +400,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
           (e.reason ? '<div class="fu-skip">跳过 · ' + esc(e.reason) + '</div>' :
             e.messages.map(msg => '<div class="fu-bubble">' + esc(msg) + '</div>').join('') +
             (e.hasImage ? '<div class="fu-bubble">图片简历 × 1</div>' : '')) + '</section>').join('');
-      modal('确认跟进名单', body, '<button class="btn" id="cancelFollow">返回编辑</button>' +
+      modal('确认跟进名单', exceptionPreview(data.policy) + body, '<button class="btn" id="cancelFollow">返回编辑</button>' +
         (data.token ? '<button class="btn primary" id="confirmFollow">确认后台发送 ' + data.count + ' 条</button>' : ''));
       click('cancelFollow', closeDialog);
       if (data.token) click('confirmFollow', async () => {
@@ -451,7 +452,7 @@ export function createFollowupPanel({ api, toast, alertUser, listen, click, moda
       (samples ? Math.ceil(messages * job.processingMs / sent / 1000) : 0);
     const estimate = duration(seconds > 60 ? Math.ceil(seconds/60)*60 : seconds);
     $('followTally').textContent = '已发 ' + sent + ' 条 · 完成 ' + n('sent') + ' 位 · 跳过 ' + n('skipped') +
-      ' 位 · 失败 ' + n('failed') + ' 位 · 待核实 ' + n('pending') + ' 位';
+      ' 位 · 失败 ' + n('failed') + ' 位 · 待核实 ' + n('pending') + ' 位' + (exceptionSummary(job) ? ' · ' + exceptionSummary(job) : '');
     $('followBar').max = job.entries.length;
     $('followBar').value = job.entries.length - left;
     $('followRemaining').textContent = '名单共 ' + job.entries.length + ' 位 · ' + (job.state === 'stopped' ? '未执行 ' : '剩余 ') + left +

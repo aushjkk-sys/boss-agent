@@ -6,6 +6,7 @@ import { activityPicker, activityLabel } from './activity.js';
 import { exclusions, exclusionEditor } from './exclusions.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
+import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成' };
@@ -350,6 +351,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '<div class="tc-row tc-current"><span role="status">' + esc(text) + '</span><small>已查 ' + c.pages +
       ' 页 · ' + esc(progress.detail) + '</small></div>' +
       (typeStats ? '<div class="tc-current">' + esc(typeStats) + '</div>' : '') +
+      (exceptionSummary(task) ? '<div class="tc-current">' + esc(exceptionSummary(task)) + '</div>' : '') +
       (c.pictures ? '<div class="tc-current">图片简历 · 已发 ' + esc(c.pictures.sent) + ' · 跳过 ' +
         esc(c.pictures.skipped) + ' · 待核实 ' + esc(c.pictures.pending) + ' · 失败 ' + esc(c.pictures.failed) +
         (c.pictures.notStarted ? ' · 未启动 ' + esc(c.pictures.notStarted) : '') + '</div>' : ''));
@@ -470,7 +472,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       const copy = preview.templates.length ? '<h3>' + (preview.mode === 'sequence' ?
         '组合发送 · 每条至少间隔 ' + preview.interval + ' 秒' : preview.mode === 'ai' ? '备用模板' : '模板库 · 每岗随机选一条') +
         '</h3><ol class="tc-templates">' + preview.templates.map(s=>'<li>' + esc(s) + '</li>').join('') + '</ol>' : '';
-      confirmDialog('确认海投范围',review(preview.config,image,preview.modelLabel) + copy,'确认启动海投',
+      confirmDialog('确认海投范围',exceptionPreview(preview.policy) + review(preview.config,image,preview.modelLabel) + copy,'确认启动海投',
         () => call('start',{token:preview.token,confirm:true,imageId:image?.id}));
     } finally {
       busy = false;

@@ -22,6 +22,7 @@ export async function requestApi(route, data = {}, send = fetch) {
 }
 
 const names = {
+  'exceptions':'读取异常设置','exceptions/save':'保存异常设置','exceptions/review':'标记已查看',
   'workbench':'读取投递工作台','workbench/save':'保存投递记录',
   'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/control':'操作任务','tasks/list':'刷新任务进度',
   'tasks/extract':'提取关键词','ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
@@ -88,7 +89,11 @@ export function noticeQueue() {
     },
     current() {
       const list = [...entries.values()].filter(e=>!e.dismissed);
-      return list.find(e=>e.source === 'user') || list.at(-1);
+      return list.find(e=>e.source === 'user') || list.filter(e=>e.source !== 'exception-reminder').at(-1) || list.at(-1);
+    },
+    related(item) {
+      const reminder = entries.get('exception-reminder');
+      if (item?.issue.runId && !reminder?.dismissed && reminder?.issue.eventId === item.issue.runId) return reminder;
     },
     dismiss(item) { if (item) item.dismissed = true; },
     clear() { entries.clear(); },
@@ -98,7 +103,7 @@ export function noticeQueue() {
 const $ = id=>document.getElementById(id);
 const actionNames = {login:'去登录',tasks:'查看任务',followups:'查看跟进',ai:'AI 配置',resume:'我的简历',greetings:'招呼语设置'};
 export function outcomeNotice(scope,run) {
-  if (!run?.reason || !['stopped','paused','done'].includes(run.state)) return null;
+  if (run?.working || !run?.reason || !['stopped','paused','done'].includes(run.state)) return null;
   const {issue} = run;
   if (!issue && !/待核实|服务.*中断|过期|无法保存/.test(run.reason)) return null;
   const facts = issue?.delivery;
@@ -108,13 +113,13 @@ export function outcomeNotice(scope,run) {
     facts?.contact === 'clicked' || facts?.contact === 'unknown' ? '沟通待核实' : status;
   const action = !/待核实|勿补发/.test(run.reason) && /登录失效|登录已失效|请先登录/.test(run.reason) ? 'login' : undefined;
   return {title:scope + ' · ' + subject,detail:[issue?.label,run.reason].filter(Boolean).join('\n'),
-    action,trace:issue?.trace,eventId:issue?.trace || run.id || run.runId};
+    action,trace:issue?.trace,eventId:issue?.trace || run.id || run.runId,runId:run.id || run.runId};
 }
 
 export function createFeedback({navigate,login,openTrace}) {
   const queue = noticeQueue();
   const area = $('alert'), dialog = $('dialog'), modalArea = $('dialogAlert');
-  let shown, marked;
+  let shown, related, marked;
   function unmark() {
     if (!marked) return;
     marked.removeAttribute('aria-invalid');
@@ -126,7 +131,7 @@ export function createFeedback({navigate,login,openTrace}) {
     node.type = 'button';
     node.className = style;
     node.textContent = label;
-    node.addEventListener('click',()=>Promise.resolve().then(fn).catch(onError));
+    if (fn) node.addEventListener('click',()=>Promise.resolve().then(fn).catch(onError));
     return node;
   }
   function paint(box,issue,dismiss) {
@@ -166,11 +171,17 @@ export function createFeedback({navigate,login,openTrace}) {
       }));
     }
     if (issue.trace) {
-      const log = button('查看日志',()=>openTrace(issue.trace));
+      const log = button(issue.reviewTotal != null ? '本次详情' : '查看日志',()=>openTrace(issue.trace));
       const id = document.createElement('span');
       id.className = 'trace-id';
       id.textContent = '排查编号 ' + issue.trace.slice(0,8);
       actions.append(log,id);
+    }
+    if (issue.reviewTotal != null) {
+      actions.append(button('查看异常日志',()=>{ dismiss(); return navigate('guide','logs'); }));
+      const reviewed = button('标为已查看');
+      reviewed.dataset.reviewTotal = issue.reviewTotal;
+      actions.append(reviewed);
     }
     if (actions.childElementCount) main.append(actions);
     const close = button('×',dismiss,'notice-dismiss');
@@ -179,10 +190,14 @@ export function createFeedback({navigate,login,openTrace}) {
   }
   function render() {
     const current = queue.current();
-    if (current === shown) return;
+    const reminder = queue.related(current);
+    if (current === shown && reminder === related) return;
     shown = current;
+    related = reminder;
     unmark();
-    paint(area,current?.issue,()=>{queue.dismiss(current);render();});
+    const issue = reminder ? {...current.issue,reviewTotal:reminder.issue.reviewTotal,
+      detail:current.issue.detail + '\n' + reminder.issue.summary} : current?.issue;
+    paint(area,issue,()=>{queue.dismiss(current);queue.dismiss(reminder);render();});
   }
   function alertUser(value,source = 'user') {
     const issue = typeof value === 'string' && value ? {title:value} : value;
@@ -205,10 +220,11 @@ export function createFeedback({navigate,login,openTrace}) {
   function outcome(source,scope,run,visible,action) {
     const notice = outcomeNotice(scope,run);
     const link = $(source+'Trace');
-    link.hidden = !notice?.trace;
-    if (notice?.trace) {
-      link.textContent = '查看本次日志 · ' + notice.trace.slice(0,8);
-      link.onclick = ()=>openTrace(notice.trace);
+    const trace = notice?.trace || (!run?.working && ['done','stopped'].includes(run?.state) && run.exceptions?.trace);
+    link.hidden = !trace;
+    if (trace) {
+      link.textContent = (notice?.trace ? '查看本次日志 · ' : '查看最近一次异常 · ') + trace.slice(0,8);
+      link.onclick = ()=>openTrace(trace);
     }
     if (notice && !visible && ['tasks','followups'].includes(action)) {
       notice.action = action;

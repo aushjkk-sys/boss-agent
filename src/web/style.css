@@ -60,6 +60,23 @@ header { height:64px; justify-content:space-between; border-bottom:1px solid var
 .icon-btn:hover { background:#f0f5f7 }
 #menu { margin-left:-6px }
 .account { gap:5px }
+#exceptionSettings { color:#455e70; font-size:13px; padding:5px 9px; margin-right:5px; border-radius:6px }
+#exceptionSettings:hover { color:var(--teal-deep); background:var(--mint) }
+#exceptionForm { margin:18px 0; border:1px solid var(--border); border-radius:12px; overflow:hidden }
+.exception-row { display:flex; gap:24px; padding:16px 18px; align-items:center; justify-content:space-between; font-size:15px }
+.exception-row + .exception-row { border-top:1px solid var(--line) }
+.exception-row small { display:block; color:#586c7e; font-size:13px; margin-top:4px; line-height:1.6 }
+.exception-row span:last-child { white-space:nowrap; color:#52667a; font-size:14px }
+.exception-row input { width:74px; height:39px; padding:0 8px; text-align:center; font-size:16px; font-weight:600; color:var(--ink); border:1px solid #cdd9e1; border-radius:8px }
+.exception-row input:focus { border-color:var(--teal); box-shadow:0 0 0 3px #e5f7f2 }
+#exceptionValidation { background:#fff4e8; padding:9px 18px; color:#934218; font-size:14px }
+.exception-status { display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; padding:12px 16px; background:var(--mint); color:#1f574f; border-radius:9px; font-size:14px }
+.exception-status span { margin-right:auto }
+.exception-help,.exception-preview { color:#52667a; font-size:13px; margin-top:16px }
+.exception-help strong { color:#344b5d; margin-right:5px }
+.exception-preview { background:#f3f7f9; margin:0 0 14px; padding:11px 14px; border-radius:9px; line-height:1.6 }
+.exception-preview div { margin-top:5px; color:#97501c; font-weight:600 }
+.exception-preview a { margin-left:10px }
 #connect { gap:9px; color:#3b5062 }
 #connect:hover { color:var(--teal) }
 #dot { background:#98a9b8; width:7px; height:7px; border-radius:50%; box-shadow:0 0 0 4px #f3f5f9 }

@@ -2,6 +2,7 @@ import { icon } from './icons.js';
 import { activityLabel } from './activity.js';
 import { typeSummary } from './job-types.js';
 import { chosenImage, imageReview } from './resume-image.js';
+import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 智能' };
@@ -92,7 +93,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
         plan = result;
         updateUsage(plan.quota);
         $('applyQuota').textContent = '每岗随机间隔 ' + plan.quota.applyIntervalSeconds.join('～') + ' 秒 · BOSS 提示上限时停止';
-        body.innerHTML = imageReview(plan.selected.length && !plan.demo ? image : null,
+        body.innerHTML = (plan.demo ? '' : exceptionPreview(plan.policy)) + imageReview(plan.selected.length && !plan.demo ? image : null,
           '仅限本次新联系且已确认招呼的招聘者，每人一张。') + reviewList(plan);
         click('applySettings', () => { closeDialog(); return navigate('greetings'); });
         hint.textContent = plan.demo ? '回测数据仅供预演' : !plan.selected.length ? '没有可投递的岗位' :
@@ -171,7 +172,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     const picturePending = completed.filter(e=>e.delivery?.image === 'pending').length;
     $('applyCounts').textContent = '已处理 ' + completed.length + ' / ' + entries.length + ' · 已沟通 ' + sent + ' · 跳过 ' + skipped +
       (pending ? ' · 沟通待核实 ' + pending : '') + (failed ? ' · 未投递 ' + failed : '') +
-      (picturePending ? ' · 图片待核实 ' + picturePending : '');
+      (picturePending ? ' · 图片待核实 ' + picturePending : '') + (exceptionSummary(job) ? ' · ' + exceptionSummary(job) : '');
     $('applyPause').hidden = $('applyStop').hidden = !live;
     $('applyPause').innerHTML = icon(paused ? 'play' : 'pause',15) + (paused ? '继续投递' : '暂停');
     $('applyPause').disabled = controlling || (paused && (working || inFlight));

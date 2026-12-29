@@ -85,7 +85,8 @@ export async function inspectFirstHistory(target, request = fetch) {
   } catch { return 'blocked'; }
 }
 
-// Serialized into the signed-in page. Only classifications leave the page.
+// Serialized into the signed-in page. Only the optional workbench import also
+// returns basic job fields and the verified opening time, never the transcript.
 // A reply check can finish early. Identifying the opener requires every page.
 export async function inspectConversationHistory(target, request = fetch) {
   const { bossId, jobId, uid, self, mid, time, source, securityId, checkInitiator = false,
@@ -115,7 +116,7 @@ export async function inspectConversationHistory(target, request = fetch) {
         typeof boss.bothTalked !== 'boolean') return result('unknown');
     if (!checkInitiator && !checkCard && boss.bothTalked) return result('replied');
 
-    let cursor = 0, firstTime = Infinity, first = 'unknown';
+    let cursor = 0, firstTime = Infinity, first = 'unknown', jobCard;
     const senders = new Set(), seen = new Set();
     const incoming = direction === 'incoming';
     for (let page = 1; ; page++) {
@@ -146,7 +147,14 @@ export async function inspectConversationHistory(target, request = fetch) {
         if (!mine && (m.from?.uid !== uid || m.to?.uid !== self)) return result('unknown');
         // BOSS attributes both the job card and the applicant comparison card
         // to the recruiter's uid. Match their full types, not text alone.
-        if (m.uncount === 1 && m.type === 3 && m.bizType === 21050003 && m.body?.type === 8 && m.body.jobDesc) continue;
+        if (m.uncount === 1 && m.type === 3 && m.bizType === 21050003 && m.body?.type === 8 && m.body.jobDesc) {
+          if (target.forWorkbench) {
+            const desc = m.body.jobDesc;
+            if (desc.encryptJobId && desc.encryptJobId !== jobId) return result('unknown');
+            jobCard ??= desc;
+          }
+          continue;
+        }
         if (m.uncount === 1 && m.type === 4 && m.bizType === 317 && m.body?.type === 16 &&
             JSON.stringify(m.body.articles || []).includes('你与该职位竞争者PK情况')) continue;
         if (m.uncount !== 0 || !positive(m.time) || m.time > time) return result('unknown');
@@ -162,7 +170,20 @@ export async function inspectConversationHistory(target, request = fetch) {
         if (!senders.size || (boss.bothTalked && senders.size < 2)) return result('unknown');
         const replies = senders.has('hr') ? 'replied' : 'never';
         if (senders.size === 2 && !boss.bothTalked) return result(replies);
-        return result(replies, first);
+        const verified = result(replies, first);
+        if (target.forWorkbench && checkInitiator && first === 'me') {
+          const field = (...values) => values.find(v => typeof v === 'string' && v.trim())?.trim() || '';
+          const job = boss.jobInfo || details.jobInfo;
+          if (job?.encryptJobId && job.encryptJobId !== jobId) return result('unknown');
+          verified.position = {
+            firstTime,
+            title:field(boss.jobName,boss.jobTitle,job?.jobName,job?.name,jobCard?.jobName,jobCard?.title),
+            company:field(boss.companyName,boss.brandName,job?.brandName,jobCard?.brandName),
+            city:field(boss.jobCityName,job?.cityName,jobCard?.cityName,jobCard?.city,boss.cityName),
+            salary:field(boss.salaryDesc,boss.jobSalary,job?.salaryDesc,job?.salary,jobCard?.salaryDesc,jobCard?.salary),
+          };
+        }
+        return verified;
       }
       if (!positive(minMsgId) || minMsgId !== Math.min(...messages.map(m => m.mid))) return result('unknown');
       cursor = minMsgId;

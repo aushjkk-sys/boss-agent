@@ -78,8 +78,8 @@ export async function waitForInboxReady(probe, { cancelled = () => false, wait =
   }
 }
 
-async function readList(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null, resolveCards = false,
-  page = 1, recent = false, progress = () => {}, cancelled = () => false } = {}) {
+export async function readInboxPage(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null, resolveCards = false,
+  page = 1, recent = false, progress = () => {}, cancelled = () => false, knownJobs } = {}) {
   await checkPage(cdp);
   if (cancelled()) stop('已取消同步，未发送消息');
   const result = await evalJs(cdp, inboxPageExpression(page), { timeoutMs: 10000 });
@@ -91,6 +91,13 @@ async function readList(cdp, { historyFor = false, initiatorFor = false, imageRe
     let item = conversation(raw);
     if (!item) continue;
     item.sourcePage = page;
+    // Only the workbench asks for job metadata. Existing local jobs need no
+    // history request, even when the latest message or the HR has changed.
+    if (knownJobs?.has(item.jobId)) {
+      items.push(item);
+      progress(items.length);
+      continue;
+    }
     if (imageReceipt && item.bossId === imageReceipt.bossId && item.mid === imageReceipt.mid &&
         item.direction === 'outgoing' && !item.reason && imageMessage(item.lastMsg)) {
       const target = {bossId:item.bossId,uid:item.uid,mid:item.mid,time:item.time,
@@ -110,7 +117,7 @@ async function readList(cdp, { historyFor = false, initiatorFor = false, imageRe
         raw.encryptJobId && !raw.filtered && !raw.isFiltered && raw.itemType === 0 && raw.chatStatus === 0)) {
       const { bossId, jobId, uid, mid, time } = item;
       const direction = checkCard ? 'incoming' : item.direction;
-      const target = { bossId, jobId, uid, mid, time, direction, checkInitiator, checkCard,
+      const target = { bossId, jobId, uid, mid, time, direction, checkInitiator, checkCard, forWorkbench:!!knownJobs,
         self:direction === 'incoming' ? raw.lastMessageInfo.toId : raw.lastMessageInfo.fromId,
         source:raw.friendSource, securityId:raw.securityId };
       const query = '(' + inspectConversationHistory.toString() + ')(' + JSON.stringify(target) + ')';
@@ -122,6 +129,12 @@ async function readList(cdp, { historyFor = false, initiatorFor = false, imageRe
       }
       if (direction === 'outgoing') item.replyHistory = history?.replyHistory || 'unknown';
       if (checkInitiator) item.initiator = history?.initiator || 'unknown';
+      if (knownJobs && history?.position) {
+        const position = history.position;
+        item.position = { ...position, title:position.title || raw.jobName,
+          city:position.city || raw.jobCityName || raw.cityName,
+          salary:position.salary || raw.salaryDesc || raw.jobSalary };
+      }
     }
     items.push(item);
     progress(items.length);
@@ -148,6 +161,7 @@ export async function collectInboxPages(readPage, { all = true, onProgress = () 
         if (!sameThread(prior,item) || prior.mid !== item.mid || prior.time !== item.time ||
             prior.lastMsg !== item.lastMsg || prior.direction !== item.direction || item.reason) {
           prior.reason = '同步时会话发生变化或身份不唯一';
+          delete prior.position;
         }
         continue;
       }
@@ -185,7 +199,7 @@ export async function locateInboxPage(expected, readPage) {
 }
 
 const currentList = (cdp, expected, options) => locateInboxPage(expected,
-  page => readList(cdp,{...options,page}));
+  page => readInboxPage(cdp,{...options,page}));
 
 async function usingProfile(env, task, syncOptions) {
   const port = readRuntime(env)?.port;
@@ -222,12 +236,12 @@ async function usingProfile(env, task, syncOptions) {
 }
 
 export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false, all = false, resolveCards = false,
-  onProgress, cancelled = () => false } = {}) {
+  onProgress, cancelled = () => false, knownJobs } = {}) {
   return usingProfile(env, async ({ cdp, identity, verify }) => {
     const result = await collectInboxPages(async (page,progress) => {
       if (cancelled()) stop('已取消同步，未发送消息');
       if (page > 1) { await verify(); await sleep(250); }
-      const batch = await readList(cdp, { page, progress, cancelled, recent:!all, resolveCards,
+      const batch = await readInboxPage(cdp, { page, progress, cancelled, recent:!all, resolveCards, knownJobs,
         historyFor:checkHistory === true, initiatorFor:checkInitiator === true });
       record('inbox.page','ok',{page,count:batch.items.length});
       return batch;

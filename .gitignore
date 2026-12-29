@@ -10,3 +10,7 @@ ai-config.json.*.tmp
 
 *.tgz
 boss-agent.sqlite*
+.dsh-boss-job/
+chrome-profile/
+logs/notices/
+resume-image.bin

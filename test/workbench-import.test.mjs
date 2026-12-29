@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { PAGE_RISK_EXPR } from '../src/core/safety.mjs';
 import { readInboxPage, collectInboxPages, FollowupError } from '../src/core/followup-page.mjs';
-import { importWorkbench } from '../src/core/workbench-import.mjs';
+import { importWorkbench, pendingImport, resolveImport } from '../src/core/workbench-import.mjs';
+import { diagnosticScope, readDiagnostics } from '../src/core/diagnostics.mjs';
 import { listWorkbench, saveWorkbench, workbenchBlock, workbenchIndex } from '../src/core/workbench.mjs';
 import { loadTracker, trackedHistory, saveTracker } from '../src/core/tracker.mjs';
 import { withDatabase } from '../src/core/database.mjs';
@@ -170,8 +171,7 @@ test('SQLite 写入中途出错时整批回滚',{skip:!process.getBuiltinModule?
   assert.deepEqual(list(),[]);
 });
 
-async function dashboard(t,inbox) {
-  const ctx=setup(t);
+async function dashboard(t,inbox,ctx=setup(t)) {
   const server=await startWeb({port:0,env:ctx.env,handlers:{},workbenchInbox:inbox});
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const base='http://127.0.0.1:'+server.address().port;
@@ -191,7 +191,7 @@ async function dashboard(t,inbox) {
     }
     assert.fail('同步未完成');
   };
-  return {...ctx,api,start,finish};
+  return {...ctx,api,start,finish,server};
 }
 
 test('Web 仅手动启动，同步可查进度、刷新、取消，拒绝并发与旧任务取消请求',async t=>{
@@ -262,6 +262,228 @@ test('已有其他进程在投递、同步时切换账号或读取失败，均�
   assert.ok(failed.trace);
   assert.equal(existsSync(lock),false);
   assert.deepEqual((await api('workbench')).rows,[]);
+});
+
+test('中途取消后可在重启后决定导入，工作台优先，禁止重复确认或从请求伪造岗位',async t=>{
+  let release, ready;
+  const waiting = new Promise(resolve=>{ready=resolve;});
+  const ctx=setup(t);
+  const first=await dashboard(t,async(_,{onProgress,onCheckpoint,cancelled})=>{
+    onProgress({page:2,count:5});
+    onCheckpoint({identity:'sensitive-session',pages:2,items:[
+      {...me('one'),lastMsg:'不应保存的聊天',securityId:'secret',bossName:'不应保存的姓名'},
+      me('two'),me('two'),{...me('hr'),initiator:'hr'},{...me('other'),initiator:'unknown'}]});
+    ready();
+    await new Promise(resolve=>{release=resolve;});
+    if (cancelled()) throw new FollowupError('已取消同步，未发送消息');
+  },ctx);
+  const {id}=await first.start();
+  await waiting;
+  const choice={id,action:'import',confirm:true,items:[me('fake')]};
+  await first.api('workbench/import-decision',choice,400);
+  assert.equal((await first.api('workbench')).importStatus.staged,2);
+  await first.api('workbench/import-status',{id,cancel:true});
+  release();
+  const status=await first.finish(id);
+  assert.equal(status.state,'cancelled');
+  assert.equal(status.pending,2);
+  assert.equal(ctx.list().length,0);
+  const file=join(ctx.env.BOSS_JOB_HOME,'workbench-import.pending.json');
+  assert.doesNotMatch(readFileSync(file,'utf8'),/sensitive-session|secret|不应保存|lastMsg|bossName|securityId/);
+  await new Promise(resolve=>first.server.close(resolve));
+  const {api}=await dashboard(t,async()=>assert.fail('不应重读 BOSS'),ctx);
+  const resumed=(await api('workbench')).importStatus;
+  assert.equal(resumed.state,'interrupted');
+  assert.equal(resumed.id,id);
+  assert.equal(resumed.pending,2);
+  assert.equal(resumed.positions,undefined);
+  await api('workbench/import',{confirm:true},400);
+  await api('workbench/import-decision',{...choice,confirm:false},400);
+  await api('workbench/import-decision',{...choice,id:'stale'},400);
+  await api('workbench/import-decision',{...choice,action:'else'},400);
+  saveWorkbench(ctx.env,manual({url:'https://www.zhipin.com/job_detail/two.html',note:'保留'}),ctx.history);
+  const outcome=await api('workbench/import-decision',choice);
+  assert.equal(outcome.state,'done');
+  assert.equal(outcome.partial,true);
+  assert.deepEqual(outcome.counts,{total:5,existing:1,hr:1,unknown:1,duplicates:1,added:1});
+  assert.deepEqual(ctx.list().map(r=>r.jobId || r.note).sort(),['one','保留']);
+  await api('workbench/import-decision',choice,400);
+  assert.equal(existsSync(file),false);
+});
+
+test('读取失败时可放弃已核实岗位，下一次同步不会跳过未导入项，旧任务不可操作新结果',async t=>{
+  let run=0;
+  const {start,finish,api,list}=await dashboard(t,async(_,{onCheckpoint,knownJobs})=>{
+    assert.equal(knownJobs.size,0);
+    const data={identity:'account',pages:1,items:[me('one')]};
+    onCheckpoint(data);
+    if (++run<3) throw new FollowupError('读取第 2 页会话列表超时');
+    return data;
+  });
+  const first=await finish((await start()).id);
+  assert.equal(first.state,'failed');
+  assert.equal(first.pending,1);
+  assert.match(first.reason,/第 2 页/);
+  const discard={id:first.id,action:'discard',confirm:true};
+  assert.equal((await api('workbench/import-decision',discard)).state,'discarded');
+  assert.deepEqual(list(),[]);
+  const second=await finish((await start()).id);
+  await api('workbench/import-decision',discard,400);
+  assert.equal((await api('workbench')).importStatus.id,second.id);
+  await api('workbench/import-decision',{...discard,id:second.id});
+  assert.equal((await finish((await start()).id)).counts.added,1);
+  assert.equal(list().length,1);
+  assert.equal((await api('workbench')).importStatus.pending,undefined);
+});
+
+test('页内中断只保留账号核验通过的前缀，拒绝混用账号和失效候选',async t=>{
+  const {env,list,run,history}=setup(t);
+  const checkpoints=[];
+  await assert.rejects(run(null,{inbox:async(_,{onCheckpoint})=>collectInboxPages(async(page,progress)=>{
+    const rows=[];
+    for (let n=0;n<14;n++) {
+      rows.push({...me('job-'+n),bossId:'b'+n,mid:'m'+n});
+      await progress(rows.length,rows);
+    }
+    throw new FollowupError('中断测试');
+  },{onCheckpoint:batch=>{ checkpoints.push(batch.items.length); onCheckpoint({...batch,identity:'first'}); }})}),/中断测试/);
+  assert.deepEqual(checkpoints,[1,10,14]);
+  assert.equal(pendingImport(env).pending,14);
+  assert.equal(list().length,0);
+  resolveImport(env,history,pendingImport(env).id,'discard');
+  await assert.rejects(run(null,{inbox:async(_,{onCheckpoint})=>{
+    onCheckpoint({identity:'one',items:[me('valid')]});
+    onCheckpoint({identity:'two',items:[me('wrong')]});
+  }}),/账号已变化/);
+  resolveImport(env,history,pendingImport(env).id,'import');
+  assert.deepEqual(list().map(i=>i.jobId),['valid']);
+  await assert.rejects(run(null,{inbox:async(_,{onCheckpoint})=>collectInboxPages(async page=>{
+    if(page===3) throw new Error('interrupted');
+    return {items:[{...me('a'),bossId:'a',mid:String(page)},{...me('other-'+page),bossId:'b'+page}]};
+  },{onCheckpoint:batch=>onCheckpoint({...batch,identity:'one'})})}),/interrupted/);
+  resolveImport(env,history,pendingImport(env).id,'import');
+  assert.deepEqual(list().map(i=>i.jobId).sort(),['other-1','other-2','valid']);
+});
+
+function simulatedBrowser({list,history,guard=()=>({href:'https://www.zhipin.com/web/geek/chat'})}) {
+  return {async send(method,{expression},options){
+    assert.equal(method,'Runtime.evaluate');
+    const value=expression===PAGE_RISK_EXPR ? guard() : expression.includes('getGeekFriendList.json') ?
+      await list(options.timeoutMs,expression) : await history(options.timeoutMs,expression);
+    return {result:{value}};
+  }};
+}
+const friend = n => ({encryptBossId:'boss-'+n,encryptJobId:'job-'+n,uid:n+10,name:'HR',brandName:'公司',
+  chatStatus:0,itemType:0,friendSource:1,securityId:'test-only',lastMsg:'内容',lastTS:firstTime,unreadMsgCount:0,
+  lastMessageInfo:{fromId:1,toId:n+10,msgId:20+n,msgTime:firstTime,showText:'内容'}});
+
+test('历史同步列表等待 30 秒，异常注明页码，HR 跟进列表仍使用原超时且不会重试',async t=>{
+  const {env}=setup(t);
+  const calls=[];
+  const cdp=simulatedBrowser({list:(ms,expr)=>{
+    calls.push(ms);
+    if (calls.length===1) assert.match(expr,/AbortSignal.timeout\(30000\)/);
+    throw new Error('CDP timeout: Runtime.evaluate');
+  }});
+  await assert.rejects(diagnosticScope(env,'worker','workbench/import',()=>
+    readInboxPage(cdp,{knownJobs:new Set(),page:3})),/第 3 页会话列表超时/);
+  const entry=readDiagnostics(env,{errorsOnly:true}).records[0];
+  assert.equal(entry.stage,'workbench.list');
+  assert.equal(entry.page,3);
+  assert.equal(entry.code,'timeout');
+  await assert.rejects(readInboxPage(cdp,{page:3}),/CDP timeout/);
+  assert.deepEqual(calls,[30000,10000]);
+});
+
+test('等待列表时取消不会被迟到的超时覆盖，已读但不能核实的会话不提供导入选项',async t=>{
+  let cancelled=false;
+  const cdp=simulatedBrowser({list:()=>{
+    cancelled=true;
+    throw new Error('CDP timeout: Runtime.evaluate');
+  }});
+  await assert.rejects(readInboxPage(cdp,{knownJobs:new Set(),cancelled:()=>cancelled}),/已取消/);
+  const {env,list,run}=setup(t);
+  await run(null,{cancelled:()=>true,inbox:async()=>({identity:'account',
+    items:[{...me('hr'),initiator:'hr'},{...me('unknown'),initiator:'unknown'}]})});
+  assert.equal(pendingImport(env),undefined);
+  assert.deepEqual(list(),[]);
+});
+
+test('确认导入遇到写入失败，暂存结果保留，可重试且不重复写入',{skip:!process.getBuiltinModule?.('node:sqlite')},async t=>{
+  const {env,list,history,run}=setup(t);
+  await run([me('one'),me('two')],{cancelled:()=>true});
+  const {id}=pendingImport(env);
+  withDatabase(env,db=>db.exec("CREATE TRIGGER fail_insert BEFORE INSERT ON workbench_events BEGIN SELECT RAISE(ABORT,'test'); END"),{write:true});
+  assert.throws(()=>resolveImport(env,history,id,'import'),/数据库/);
+  assert.deepEqual(list(),[]);
+  assert.equal(pendingImport(env).pending,2);
+  withDatabase(env,db=>db.exec('DROP TRIGGER fail_insert'),{write:true});
+  assert.equal(resolveImport(env,history,id,'import').added,2);
+  assert.equal(pendingImport(env),undefined);
+  assert.equal(list().length,2);
+});
+
+test('单条历史超时、网络故障继续后续核对，记录页和序号，第二次只补未成功项',async t=>{
+  const {env,list,run}=setup(t);
+  const historyCalls=[],pageCalls=[];
+  let scanning=1,checks=0;
+  const cdp=simulatedBrowser({list:(ms,expr)=>{
+    const page=Number(/page=(\d+)/.exec(expr)[1]);
+    pageCalls.push(page);
+    return {code:0,list:(page===1?[1,2,3]:[4,5]).map(friend),more:page===1};
+  },history:async(ms,expr)=>{
+    const id=Number(/"jobId":"job-(\d+)"/.exec(expr)[1]);
+    historyCalls.push(id);
+    if (scanning===1) {
+      if (id===2) throw new Error('CDP timeout: Runtime.evaluate');
+      if (id===3 || id===4) return runInNewContext(expr,{AbortSignal,URLSearchParams,fetch:async()=>{
+        if (id===3) throw new DOMException('timeout','TimeoutError');
+        return {ok:false,status:503};
+      }});
+    }
+    return {...me('job-'+id),replyHistory:'never'};
+  }});
+  const inbox=async(_,{knownJobs,onCheckpoint})=>{
+    const batch=await collectInboxPages((page,progress)=>readInboxPage(cdp,{page,progress,knownJobs,
+      initiatorFor:true,verify:async()=>{checks++;}}),{onCheckpoint:b=>onCheckpoint({identity:'owner',...b})});
+    return {identity:'owner',...batch};
+  };
+  const counts=await diagnosticScope(env,'worker','workbench/import',()=>run(null,{inbox}));
+  assert.equal(counts.readErrors,3);
+  assert.equal(counts.unknown,3);
+  assert.equal(counts.added,2);
+  assert.equal(checks,3);
+  assert.equal(pendingImport(env),undefined);
+  const warnings=readDiagnostics(env,{errorsOnly:true}).records.reverse();
+  assert.deepEqual(warnings.map(w=>[w.stage,w.page,w.index,w.code]),[
+    ['workbench.history',1,2,'timeout'],['workbench.history',1,3,'timeout'],['workbench.history',2,1,'network']]);
+  assert.doesNotMatch(JSON.stringify(warnings),/test-only|内容/);
+  scanning++;
+  const again=await run(null,{inbox});
+  assert.equal(again.added,3);
+  assert.equal(again.existing,2);
+  assert.equal(list().length,5);
+  assert.deepEqual(pageCalls,[1,2,1,2]);
+  assert.deepEqual(historyCalls,[1,2,3,4,5,2,3,4]);
+});
+
+test('单条异常不能掩盖平台拦截、页面验证、换号和浏览器断开，跟进发信检查保持严格',async()=>{
+  const list=()=>({code:0,list:[friend(1),friend(2)]});
+  const slow=()=>{throw new Error('CDP timeout: Runtime.evaluate');};
+  const opts={knownJobs:new Set(),initiatorFor:true};
+  const browser=simulatedBrowser({list,history:slow});
+  await assert.rejects(readInboxPage(browser,{initiatorFor:true}),/CDP timeout/);
+  await assert.rejects(readInboxPage(browser,{...opts,verify:()=>{throw new FollowupError('登录账号已变化');}}),/账号已变化/);
+  let probes=0;
+  await assert.rejects(readInboxPage(simulatedBrowser({list,history:slow,guard:()=>({
+    href:'https://www.zhipin.com/'+(probes++?'security-check':'web/geek/chat')})}),opts),/安全验证/);
+  for (const status of [401,403,429]) {
+    const blocked=simulatedBrowser({list,history:(_,expr)=>runInNewContext(expr,{
+      URLSearchParams,AbortSignal,fetch:async()=>({ok:false,status})})});
+    await assert.rejects(readInboxPage(blocked,opts),/停止核对/);
+  }
+  await assert.rejects(readInboxPage(simulatedBrowser({list,history:()=>{
+    throw new Error('CDP socket closed');}}),opts),/socket closed/);
 });
 
 test('专用浏览器未登录时显示引导，不能把前端传入的岗位作为同步结果',async t=>{

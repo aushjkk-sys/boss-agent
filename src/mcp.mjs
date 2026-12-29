@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findChrome, waitForDevtools } from './core/chrome.mjs';
 import { ensureChrome, goto, hasLoginCookie, LOGIN_URL, pageRequiresLogin, readCookies } from './core/auth.mjs';
-import { sleep } from './core/cdp.mjs';
+import { BrowserRuntimeError, requireWebSocket, sleep } from './core/cdp.mjs';
 import { openSession } from './core/session.mjs';
 import { searchJobs } from './core/search.mjs';
 import { resolveCities } from './core/city.mjs';
@@ -379,7 +379,8 @@ const MCP_TOOL_HANDLERS = {
           loggedIn = !needsLogin;
           loginState = needsLogin ? '登录态已失效（重新调用 boss_login）' : '已登录';
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof BrowserRuntimeError) throw err;
         loginState = 'unknown（DevTools 不可达，调用 boss_login 重开窗口）';
       }
     }
@@ -396,6 +397,7 @@ const MCP_TOOL_HANDLERS = {
   },
 
   async boss_login(_args, ctx) {
+    requireWebSocket();
     const chromePath = requireChrome(ctx);
     const { port, pid, reused } = await ensureChrome({ chromePath, env: envOf(ctx), url: LOGIN_URL });
     if (reused) {

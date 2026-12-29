@@ -1,3 +1,13 @@
+export class BrowserRuntimeError extends Error {
+  constructor() {
+    super('当前 Node.js 未启用 WebSocket，无法读取浏览器登录状态。请关闭管理台，用新版「一键安装」重新启动，或使用 Node.js 24。');
+  }
+}
+
+export function requireWebSocket(impl = globalThis.WebSocket) {
+  if (typeof impl !== 'function') throw new BrowserRuntimeError();
+}
+
 /**
  * Minimal CDP client over the built-in WebSocket. No dependency, no retries:
  * callers decide how to reconnect (see core/session.mjs).
@@ -14,6 +24,7 @@ export class CDP {
 
   open(url, { timeoutMs = 10000 } = {}) {
     return new Promise((resolve, reject) => {
+      requireWebSocket(this.wsImpl);
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) return;

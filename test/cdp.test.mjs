@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CDP, ensurePage, evalJs } from '../src/core/cdp.mjs';
 
+test('缺少 WebSocket 时说明运行环境问题，不让用户重复扫码',async()=>{
+  await assert.rejects(new CDP(null).open('ws://127.0.0.1:1'),/Node\.js.*WebSocket.*一键安装/);
+});
+
 test('后台检查登录只查找现有 BOSS 标签，不创建页面或接管其他站点',async()=>{
   const calls=[], targets=[{type:'page',url:'https://www.zhipin.com.example.org/'}];
   const options={create:false,fetchImpl:async url=>{

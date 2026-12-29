@@ -170,7 +170,7 @@ if defined NODE_EXE call :check_node
 exit /b 0
 
 :check_node
-"%NODE_EXE%" -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 ? 0 : 1)"
+"%NODE_EXE%" -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 && (typeof WebSocket === 'function' || process.allowedNodeEnvironmentFlags.has('--experimental-websocket')) ? 0 : 1)"
 if errorlevel 1 set "NODE_EXE="
 exit /b 0
 

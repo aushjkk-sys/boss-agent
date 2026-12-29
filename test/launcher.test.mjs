@@ -7,8 +7,25 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { launchDashboard } from '../src/web/launcher.mjs';
-import { runWeb } from '../src/web/runtime.mjs';
+import { runWeb, webWorkerArgs } from '../src/web/runtime.mjs';
+import { Worker } from 'node:worker_threads';
 import { startWeb } from '../src/web/server.mjs';
+
+test('Web 工作线程仅在需要的 Node 版本启用内置 WebSocket，不继承任意父进程参数',async()=>{
+  const flag='--experimental-websocket';
+  const flags=new Set([flag,'--inspect']);
+  assert.deepEqual(webWorkerArgs('20.19.0',flags),[flag]);
+  assert.deepEqual(webWorkerArgs('20.9.0',new Set()),[]);
+  assert.deepEqual(webWorkerArgs('21.7.3',flags),[flag]);
+  assert.deepEqual(webWorkerArgs('22.0.0',flags),[]);
+  assert.deepEqual(webWorkerArgs('24.21.0',flags),[]);
+  if (typeof globalThis.WebSocket==='function' || webWorkerArgs().length) {
+    const probe=new Worker("require('node:worker_threads').parentPort.postMessage(typeof globalThis.WebSocket)",
+      {eval:true,execArgv:webWorkerArgs()});
+    try { assert.deepEqual(await once(probe,'message'),['function']); }
+    finally { await probe.terminate(); }
+  }
+});
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(),'boss-launch-'));

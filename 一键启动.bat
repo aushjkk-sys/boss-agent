@@ -33,12 +33,12 @@ popd
 exit /b 0
 
 :check_node
-"%BOSS_NODE%" -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 ? 0 : 1)"
+"%BOSS_NODE%" -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 && (typeof WebSocket === 'function' || process.allowedNodeEnvironmentFlags.has('--experimental-websocket')) ? 0 : 1)"
 if errorlevel 1 set "BOSS_NODE="
 exit /b 0
 
 :need_node
-echo 请先双击「一键安装」自动准备运行工具。手动安装需要 Node.js 20 或更高版本。
+echo 请先双击「一键安装」自动准备运行工具。手动安装需要 Node.js 20.10 或更高版本，推荐使用 Node.js 24。
 
 echo https://nodejs.org/zh-cn/download
 goto failed

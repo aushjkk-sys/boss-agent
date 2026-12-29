@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
+import { BrowserRuntimeError } from '../core/cdp.mjs';
 import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
 import { withApplyLock } from '../core/apply-lock.mjs';
 import { StorageError, storageStatus } from '../core/database.mjs';
@@ -81,6 +82,7 @@ async function jsonBody(req, limit = 1024 * 1024) {
 }
 
 function browserError(error) {
+  if (error instanceof BrowserRuntimeError) return error.message;
   const msg = String(error?.message || '');
   if (/超时|timed? ?out/i.test(msg)) return '等待专用浏览器响应超时，请检查窗口是否打开、网络是否正常';
   if (/ECONNREFUSED|ECONNRESET|socket closed|fetch failed/i.test(msg)) return '专用浏览器连接中断，请检查窗口和网络连接';

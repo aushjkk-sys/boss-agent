@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
@@ -18,6 +19,7 @@ import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { disablePlatformGreeting, readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { listWorkbench, saveWorkbench, WorkbenchError } from '../core/workbench.mjs';
+import { importWorkbench } from '../core/workbench-import.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
@@ -115,7 +117,7 @@ export function publicError(err) {
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
   probe = readPlatformGreeting, disableGreeting = disablePlatformGreeting, generate, extractKeywords = generateTaskKeywords,
-  followupOptions, applicationOptions, taskOptions, updateOptions, onUpdated } = {}) {
+  followupOptions, applicationOptions, taskOptions, updateOptions, onUpdated, workbenchInbox } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
   const followups = createFollowups({ ...followupOptions, env, port:() => server.address()?.port });
@@ -163,7 +165,34 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
   }
   const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform','/api/greetings/disable',
     '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
-    '/api/followups/start','/api/followups/next']);
+    '/api/followups/start','/api/followups/next','/api/workbench/import']);
+  let importing;
+  function startImport() {
+    check(!busy && !applications.status().activeRunId,'专用浏览器正忙，请先结束其他操作');
+    busy = true;
+    const job = importing = {id:randomUUID(),state:'reading',page:1,count:0,startedAt:Date.now()};
+    const cancelled = () => closing || !!job.cancelling;
+    diagnosticScope(env,'worker','workbench/import',async ctx=>{
+      job.trace = ctx.trace;
+      try {
+        return await withApplyLock(env,()=>importWorkbench({
+          env,history:workspace.history,inbox:workbenchInbox,cancelled,
+          onProgress:progress=>Object.assign(job,progress),
+        }));
+      } catch (err) {
+        if (cancelled()) { record('workbench.cancel','info',{count:job.count}); return; }
+        if (/^已有投递在执行/.test(err.message)) throw new InputError('专用浏览器正忙，请等其他投递或跟进结束后再同步');
+        throw err;
+      }
+    },{runId:job.id}).then(counts=>{
+      job.state = counts ? 'done' : 'cancelled';
+      job.counts = counts;
+    },err=>{
+      const {error,code} = publicError(err);
+      Object.assign(job,{state:'failed',reason:error,code});
+    }).finally(()=>{ busy=false; scheduleIdle(); });
+    return {...job};
+  }
   function syncBlock() {
     if (tasks.active()) return {view:'tasks',reason:'自动海投正在使用专用浏览器。请等海投结束，或先到任务中心暂停，再同步会话。'};
     if (applications.status().activeRunId) return {view:'jobs',reason:'一键海投尚未结束。请先在岗位筛选页结束本轮，再同步会话。'};
@@ -287,8 +316,15 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/workbench': {
         const errors=[];
         const rows=listWorkbench(env,workspace.history(),message=>errors.push(message));
-        return {rows,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
+        return {rows,importStatus:importing,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
       }
+      case '/api/workbench/import':
+        check(data.confirm === true,'请在投递工作台确认同步 BOSS 历史投递');
+        return startImport();
+      case '/api/workbench/import-status':
+        check(importing && data.id === importing.id,'本次同步已结束或管理台已重启，请刷新工作台');
+        if (data.cancel === true && importing.state === 'reading') importing.cancelling = true;
+        return {...importing};
       case '/api/workbench/save': return saveWorkbench(env,data,workspace.history);
       case '/api/applications/preview': return applications.preview(data);
       case '/api/applications/start':
@@ -462,7 +498,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       if (req.headers['x-boss-local'] !== '1') return json(403, { error: '请从本地管理台操作' });
       const operation = route.slice(5);
       const quiet = ['state','updates/status','updates/notes','updates/whats-new','tasks/list','applications/status','followups/status','followups/config','followups/availability','followups/scan-status','history',
-        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config','workbench','exceptions'].includes(operation);
+        'resume','resume/image','greetings','connection','preview','diagnostics','ai/config','workbench','exceptions',
+        'workbench/import-status'].includes(operation);
       const run = async ctx => {
         if (ctx) res.setHeader('X-Boss-Trace',ctx.trace);
         const body = await jsonBody(req,route === '/api/resume/image/save' ? 7 * 1024 * 1024 : undefined);

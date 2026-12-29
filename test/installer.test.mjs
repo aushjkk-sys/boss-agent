@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,6 +26,8 @@ function fixture(t) {
     "appendFileSync(join(process.env.BOSS_JOB_HOME,'launch'),JSON.stringify(process.argv.slice(2))+'\\n');");
   const env = {SystemRoot:process.env.SystemRoot,ComSpec:process.env.ComSpec,Path:process.env.PATH,
     TEMP:root,TMP:root,USERPROFILE:root,LOCALAPPDATA:local,ProgramFiles:root,BOSS_JOB_HOME:home,
+    // The legacy / unsupported-platform cases must never contact a live mirror.
+    PROCESSOR_ARCHITECTURE:'x86',
     GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'no-global-config'),GIT_TERMINAL_PROMPT:'0',
     GIT_ALLOW_PROTOCOL:'file',GIT_CONFIG_COUNT:'1',GIT_CONFIG_VALUE_0:origin,
     GIT_CONFIG_KEY_0:'url.'+pathToFileURL(source).href+'.insteadOf'};
@@ -56,6 +58,94 @@ test('单独分发的安装脚本固定使用 Gitee master，不写入令牌、�
   assert.doesNotMatch(body,/git (?:pull|reset|clean)|--force|https:\/\/[^/\s]+@|credential\.helper|executionpolicy/i);
   assert.match(body,/Git\.Git/);
   assert.match(body,/OpenJS\.NodeJS\.LTS/);
+});
+
+test('便携工具锁定两种架构的文件和哈希，只通过 HTTPS 下载并支持断点续传',()=>{
+  const body=readFileSync(installer,'utf8');
+  assert.deepEqual([...body.matchAll(/BA_PACKAGE=([^"]+)"/g)].map(m=>m[1]),[
+    'MinGit-2.56.1.2-64-bit.zip','MinGit-2.56.1.2-arm64.zip',
+    'node-v24.24.0-win-x64.zip','node-v24.24.0-win-arm64.zip',
+  ]);
+  assert.equal(new Set([...body.matchAll(/BA_HASH=([a-f0-9]{64})"/g)].map(m=>m[1])).size,4);
+  assert.match(body,/Get-FileHash -InputStream \$stream -Algorithm SHA256/);
+  assert.match(body,/['"]--proto','=https','--proto-redir','=https'/);
+  assert.match(body,/'--continue-at','-'/);
+  assert.doesNotMatch(body,/--insecure|setx |\bInvoke-Expression\b/i);
+});
+
+function mockDownload(f,script) {
+  // Replace only the network boundary in a throwaway copy. Never run a real downloader in these tests.
+  const body=readFileSync(f.batch,'utf8'), command='& $env:BA_CURL @options $url;';
+  assert.ok(body.includes(command));
+  writeFileSync(f.batch,body.replace(command,()=>script+';'));
+}
+
+test('缺少两项工具时只确认一次，拒绝后不下载也不启动备用安装',windows,t=>{
+  const f=fixture(t);
+  const r=f.run({Path:f.root,PROCESSOR_ARCHITECTURE:'AMD64'},f.batch,'N\r\n');
+  assert.equal(r.status,1,r.stdout+r.stderr);
+  assert.match(r.stdout,/Git.*\r?\n.*Node\.js/);
+  assert.match(r.stdout,/已取消/);
+  assert.deepEqual(readdirSync(f.local),[]);
+});
+
+test('ARM64 优先使用原生架构，两处镜像均校验失败时拒绝运行，保留其他文件',windows,t=>{
+  const f=fixture(t);
+  const folder=join(f.local,'BossAgentTools');
+  mkdirSync(folder);
+  writeFileSync(join(folder,'keep.txt'),'keep');
+  mockDownload(f,"Write-Host $url; [IO.File]::WriteAllBytes($zip,[byte[]]@(1,2,3)); $global:LASTEXITCODE=0");
+  writeFileSync(f.batch,readFileSync(f.batch,'utf8').replaceAll(/BA_SIZE=\d+/g,'BA_SIZE=3'));
+  const r=f.run({Path:f.root,PROCESSOR_ARCHITEW6432:'ARM64'},f.batch,'Y\r\n');
+  assert.equal(r.status,1,r.stdout+r.stderr);
+  assert.match(r.stdout,/mirrors\.huaweicloud\.com\/.*MinGit-.*-arm64\.zip/);
+  assert.match(r.stdout,/registry\.npmmirror\.com\/.*node-.*-win-arm64\.zip/);
+  assert.equal(r.stdout.match(/https:\/\/mirrors\.tuna\.tsinghua\.edu\.cn\//g)?.length,2);
+  assert.equal(r.stdout.match(/文件校验失败/g)?.length,4,r.stdout+r.stderr);
+  assert.doesNotMatch(r.stdout,/正在解压/);
+  assert.deepEqual(readdirSync(folder).sort(),['install.lock','keep.txt']);
+  assert.equal(existsSync(f.dest),false);
+  assert.deepEqual(f.launches(),[]);
+});
+
+test('主下载中断后备用源沿用进度，校验后启动，下次离线复用便携工具',windows,t=>{
+  const f=fixture(t);
+  const git=execFileSync('where.exe',['git.exe'],{encoding:'utf8'}).split(/\r?\n/)[0];
+  const archive=join(f.root,'example.zip');
+  // Windows PowerShell CreateFromDirectory uses backslashes. Match the official ZIP's forward slashes.
+  const hash=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; "+
+    "$z=[IO.Compression.ZipFile]::Open($env:TEST_ARCHIVE,'Create'); $dir='node-v24.24.0-win-x64/'; "+
+    "try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$env:TEST_NODE,($dir+'node.exe'),'NoCompression'); "+
+    "[void]$z.CreateEntry($dir+'LICENSE'); [void]$z.CreateEntry($dir+'not-needed.txt') } finally { $z.Dispose() }; "+
+    "(Get-FileHash -LiteralPath $env:TEST_ARCHIVE -Algorithm SHA256).Hash"],
+    {windowsHide:true,encoding:'utf8',env:{...process.env,TEST_NODE:process.execPath,TEST_ARCHIVE:archive}}).trim();
+  assert.match(hash,/^[A-F0-9]{64}$/);
+  mockDownload(f,"if ($mirror -eq $env:BA_FIRST) { [IO.File]::WriteAllText($zip,'partial'); $global:LASTEXITCODE=28 } "+
+    "else { if ([IO.File]::ReadAllText($zip) -ne 'partial') { throw 'missing partial file' }; "+
+    "[IO.File]::Copy($env:TEST_ARCHIVE,$zip,$true); $global:LASTEXITCODE=0 }");
+  writeFileSync(f.batch,readFileSync(f.batch,'utf8').replaceAll(/BA_HASH=[a-f0-9]+/g,'BA_HASH='+hash)
+    .replaceAll(/BA_SIZE=\d+/g,'BA_SIZE='+statSync(archive).size));
+  const env={Path:dirname(git),PROCESSOR_ARCHITECTURE:'AMD64'};
+  const r=f.run({...env,TEST_ARCHIVE:archive},f.batch,'Y\r\n');
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.match(r.stdout,/自动换一个地址/);
+  assert.doesNotMatch(r.stdout,/正在下载 git/);
+  const tools=join(f.local,'BossAgentTools');
+  assert.deepEqual(readdirSync(join(tools,'node')).sort(),['LICENSE','node.exe']);
+  assert.equal(readdirSync(tools).some(name=>name.endsWith('.part')),false);
+  const again=f.run({...env,GIT_ALLOW_PROTOCOL:'none'});
+  assert.equal(again.status,0,again.stdout+again.stderr);
+  assert.doesNotMatch(again.stdout,/按一下键盘|正在下载/);
+  const gitBin=join(tools,'git','cmd');
+  mkdirSync(gitBin,{recursive:true});
+  copyFileSync(git,join(gitBin,'git.exe'));
+  writeFileSync(join(f.dest,'src','cli.mjs'),"console.log(process.execPath); console.log(process.env.PATH)");
+  const direct=f.run({...env,Path:f.root},join(f.dest,'一键启动.bat'));
+  assert.equal(direct.status,0,direct.stdout+direct.stderr);
+  assert.ok(direct.stdout.includes(join(tools,'node','node.exe')));
+  assert.ok(direct.stdout.includes(gitBin));
+  assert.equal(f.launches().length,2);
 });
 
 test('单文件首次安装保留 master 跟踪关系并调用原启动脚本，再次双击离线复用',windows,t=>{

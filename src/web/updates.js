@@ -1,4 +1,5 @@
 import { createReleaseNotes } from './release-notes.js';
+import { paintProgress, progressView } from './update-progress.js';
 
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -10,34 +11,56 @@ export function shouldCheck(state,{force=false,foreground=false}={}) {
     (foreground && state.checkOnReturn===true)));
 }
 
-export async function initialDashboard(api,progress) {
+const pollDelay=500;
+const active=value=>value.checking || value.installing || !!value.installed;
+const reconnectProblem='尚未连接新版管理台。请检查启动窗口，若服务已退出，请双击「一键启动」后刷新页面。';
+
+function startupProgress(state) {
+  const popup=$('startupUpdate');
+  if (!state) { popup.close(); return; }
+  if (!popup.open) {
+    popup.oncancel=event=>event.preventDefault();
+    popup.showModal();
+  }
+  $('startupTitle').textContent=state.latest && !state.checking ?
+    '管理台更新　'+state.current+' → '+state.latest : '正在启动管理台';
+  paintProgress($('startupProgress'),progressView(state.progress));
+}
+
+export async function initialDashboard(api,display=startupProgress) {
   const data=await api('state');
   if (!data.startupUpdate) return data;
   const previous=data.startupUpdate.current;
-  for (let n=0;n<120;n++) {
-    progress(data.startupUpdate.checking ? '正在检查新版本…' : '正在更新管理台，请保持终端打开…');
-    await wait(1000);
+  for (let n=0;n<240;n++) {
+    display(data.startupUpdate);
+    await wait(pollDelay);
     try {
       const value=await api('updates/status');
       if (value.current!==previous) {
         location.reload();
         return;
       }
-      if (!value.checking && !value.installing && !value.installed) {
+      if (!active(value)) {
         const ready=await api('state');
-        if (!ready.startupUpdate) { progress(''); return ready; }
+        if (!ready.startupUpdate) { display(null); return ready; }
+        data.startupUpdate=ready.startupUpdate;
+        continue;
       }
       data.startupUpdate=value;
-    } catch (err) { if (err.code !== 'offline' && err.code !== 'invalid_response') throw err; }
+    } catch (err) {
+      if (err.code !== 'offline' && err.code !== 'invalid_response') { display(null); throw err; }
+    }
   }
-  throw new Error('暂时无法连接管理台，请检查终端后刷新页面。');
+  display(null);
+  throw new Error(reconnectProblem);
 }
 
 export function versionNotice(data, shown) {
   if (data.current !== shown) return '管理台已更新到 ' + data.current + '，保存当前编辑后刷新页面。';
-  if (data.installing || data.installed) return '正在更新管理台，请稍候…';
+  if (data.installing || data.installed) return '正在更新到 '+(data.installed || data.latest)+'，请保持启动窗口打开。';
   if (data.waitingForIdle) return '发现正式版 '+data.latest+'，正在等待当前任务或操作结束，空闲后自动安装。';
   if (['auto','idle'].includes(data.mode) && (data.issue || (data.available && data.blocked))) return '已跳过自动更新。' + (data.issue || data.blocked);
+  if (data.progress?.failed && (data.issue || data.blocked)) return progressView(data.progress)?.title+'。'+(data.issue || data.blocked);
   if (data.mode==='idle' && data.available) return '发现正式版 '+data.latest+'，空闲时将自动安装并重启服务。';
   if (data.available) return '发现正式版 ' + data.latest + (data.mode === 'auto' && !data.blocked && !data.issue ?
     '，下次启动管理台时自动安装。' : '，当前使用 ' + shown + '。');
@@ -45,7 +68,7 @@ export function versionNotice(data, shown) {
   return '';
 }
 
-export function wireUpdates({api,toast,click,listen,modal}) {
+export function wireUpdates({api,toast,click,listen,modal,openTrace}) {
   const call = (action,data) => api('updates/' + action,data);
   let state, shown, busy=false, dismissed='', request=0, waiting=false;
   let timer, suspended=false, refreshing=false;
@@ -86,17 +109,24 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     const changed = shown!==state.current;
     const working = state.installing || !!state.installed;
     const newer = state.available && !changed;
-    $('versionLabel').textContent = newer ? '新版 '+state.latest : state.current;
+    const view=progressView(state.progress);
+    $('versionLabel').textContent = working && view ? '更新中 '+(view.index+1)+'/5' : newer ? '新版 '+state.latest : state.current;
     $('versionButton').dataset.new = String(newer);
     const message = versionNotice(state,shown);
     let hidden = dismissed===dismissKey();
     try { hidden ||= sessionStorage.getItem(dismissKey())==='1'; } catch { /* Optional preference. */ }
     $('versionBanner').hidden = !message || (hidden && !changed && !working);
     $('versionMessage').textContent = message;
-    $('versionReview').textContent = changed ? '刷新页面' : newer ? '查看更新' : '版本详情';
+    paintProgress($('versionProgress'),working ? view : null);
+    $('versionReview').textContent = changed ? '刷新页面' : working ? '查看进度' : newer ? '查看更新' : '版本详情';
     $('versionDismiss').hidden = changed || working;
     if (!opened()) { showNews(); return; }
-    notes.renderPanel(state);
+    // A second tab may open the panel while the updater owns the service.
+    // Only the status endpoint is available until the new worker is ready.
+    if (working) $('releasePreview').hidden=true;
+    else notes.renderPanel(state);
+    $('releaseHistory').hidden=working;
+    $('releaseHistoryLink').hidden=working;
     $('releaseCurrent').textContent = state.current;
     $('releaseLatest').textContent = state.latest || (state.justUpdated ? state.current : '暂未获取');
     $('releaseTime').textContent = state.checkedAt ? '上次检查 ' + new Date(state.checkedAt).toLocaleString('zh-CN',{hour12:false}) :
@@ -117,11 +147,14 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     $('releaseInstall').disabled = busy || !!working || state.checking || (!changed && !state.token);
     $('releaseInstall').textContent = changed ? '刷新页面' : '更新并重启';
     $('releaseCaution').hidden = !newer || !!working || state.mode==='idle';
-    const problem = state.issue || (state.available && !state.waitingForIdle && state.blocked);
-    const status = $('releaseStatus');
-    status.dataset.warning = String(!!problem);
-    status.textContent = working ? '正在安装，请保持终端打开，服务会在原端口重新启动。' :
-      changed ? message : problem || (state.checking ? '正在检查 Gitee 正式标签…' : newer && state.mode==='idle' ? message :
+    const problem = !state.checking && (state.issue || (state.available && !state.waitingForIdle && state.blocked));
+    paintProgress($('releaseProgress'),view);
+    const status = $('releaseStatusText');
+    $('releaseStatus').dataset.warning = String(!!problem);
+    $('releaseLog').hidden=!(problem && view?.failed && state.progress.trace && openTrace);
+    status.textContent = working ? '请保持启动窗口打开，更新后管理台会在原网址重新启动。' :
+      changed ? message : problem ? problem+(view?.failed ? ' 处理后请点「检查更新」重试。' : '') :
+      (state.checking ? '正在检查 Gitee 正式标签…' : newer && state.mode==='idle' ? message :
         newer ? '可以更新到 ' + state.latest : state.latest ? '当前没有更高的正式版本。' : '点击「检查更新」查看 Gitee 上的正式版。');
   }
   function schedule(delay) {
@@ -133,6 +166,13 @@ export function wireUpdates({api,toast,click,listen,modal}) {
   function accept(value) {
     const discovered=value.available && (!state?.available || state.latest!==value.latest);
     const changed=state && state.current!==value.current;
+    // A successful install response still comes from the old worker. Only
+    // the target version answering on the same port completes the last step.
+    if (changed && (state.installed || state.latest)===value.current && state.progress && !state.progress.failed) {
+      value={...value,progress:{stage:'done',elapsedMs:Math.max(0,Date.now()-state.progress.startedAt)}};
+    } else if (value.current!==shown && state?.progress?.stage==='done' && !changed) {
+      value={...value,progress:state.progress};
+    }
     state=value;
     shown ||= state.current;
     if (changed || (discovered && value.mode==='idle')) channel?.postMessage('refresh');
@@ -153,6 +193,23 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     const pending=value.mode==='idle' && (value.waitingForIdle || value.token);
     schedule(pending ? Math.min(value.nextCheckInMs,value.waitingForIdle ? 5000 : 1500) : value.nextCheckInMs);
   }
+  // The POST can last for the entire download. Never retry that operation:
+  // poll the read-only status independently and discard late replies.
+  async function track(action,data) {
+    const id=request;
+    let stopped=false, next;
+    async function tick() {
+      if (stopped || request!==id) return;
+      try {
+        const value=await call('status');
+        if (!stopped && id===request && active(value)) accept(value);
+      } catch { /* The action or reconnect will resolve the outcome. */ }
+      if (!stopped && id===request) next=setTimeout(tick,pollDelay);
+    }
+    next=setTimeout(tick,pollDelay);
+    try { return await call(action,data); }
+    finally { stopped=true; clearTimeout(next); }
+  }
   async function refresh({force=false,foreground=false}={}) {
     if (busy) return;
     const id=++request;
@@ -163,15 +220,15 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       if (id!==request) return;
       accept(next);
       if (shown===next.current && shouldCheck(next,{force,foreground})) {
-        accept({...next,checking:true});
-        next=await call('check',{force,foreground});
+        accept({...next,checking:true,progress:{stage:'check',startedAt:Date.now()}});
+        next=await track('check',{force,foreground});
         if (id!==request) return;
         accept(next);
       }
-      if (next.installing || next.installed || next.checking) await reconnect();
+      if (active(next)) await reconnect();
     } catch (err) {
       if (id===request) {
-        if (state?.checking) accept({...state,checking:false,token:''});
+        if (state?.checking) accept({...state,checking:false,progress:undefined,token:''});
         schedule(retryDelay);
       }
       throw err;
@@ -183,15 +240,16 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     if (waiting) return;
     waiting=true;
     try {
-      for (let n=0;n<100;n++) {
-        await wait(1000);
+      for (let n=0;n<200;n++) {
+        await wait(pollDelay);
         try {
           const value=await call('status');
           accept(value);
-          if (!value.checking && !value.installing && !value.installed) return;
-        } catch { /* The worker can be between two listeners on this port. */ }
+          if (!active(value)) return;
+        } catch { render(); /* Reconnection time still counts while the port is closed. */ }
       }
-      if (state) accept({...state,issue:'尚未连接新版管理台，请查看终端并重新运行 npm run web。',installing:false,installed:'',token:''});
+      if (state) accept({...state,issue:reconnectProblem,checking:false,installing:false,installed:'',token:'',
+        progress:state.progress && {...state.progress,failed:true,elapsedMs:Date.now()-state.progress.startedAt}});
     } finally { waiting=false; }
   }
   async function open(history=false) {
@@ -201,7 +259,8 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       '<div>最新正式版<strong id="releaseLatest"></strong></div></div>'+
       '<div class="release-meta"><span id="releaseTime"></span><button id="releaseHistoryLink" type="button">版本历史</button>'+
       '<a href="https://gitee.com/cccrobin/boss-agent/tags" target="_blank" rel="noopener noreferrer">Gitee 发布记录 ↗</a></div>'+
-      '<p id="releaseStatus" role="status"></p>'+
+      '<div id="releaseProgress" class="update-progress" hidden></div>'+
+      '<p id="releaseStatus"><span id="releaseStatusText" role="status"></span> <button id="releaseLog" type="button" hidden>查看日志</button></p>'+
       '<section id="releasePreview" hidden><h3>本次更新</h3><div id="releasePreviewList" aria-live="polite"></div></section>'+
       '<label for="releaseMode">更新方式</label><select id="releaseMode">'+
       '<option value="notify">有新版本时提醒我（默认）</option><option value="auto">启动管理台时自动更新</option>'+
@@ -223,7 +282,11 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     }
     if (history) revealHistory();
     click('releaseHistoryLink',revealHistory);
-    click('releaseCheck',()=>refresh({force:true}));
+    click('releaseLog',()=>openTrace(state.progress.trace));
+    click('releaseCheck',()=>{
+      $('dialogBody').scrollTop=0;
+      return refresh({force:true});
+    });
     click('releaseLater',()=>{ dismiss(); $('dialog').close(); });
     listen($('releaseMode'),'change',async e=>{
       request++;
@@ -246,14 +309,21 @@ export function wireUpdates({api,toast,click,listen,modal}) {
       request++;
       refreshing=false;
       busy=true;
-      accept({...state,installing:true});
+      $('dialogBody').scrollTop=0;
+      accept({...state,installing:true,token:'',progress:{stage:'prepare',startedAt:Date.now()}});
+      channel?.postMessage('refresh');
       try {
-        accept(await call('install',{confirm:true,token}));
+        accept(await track('install',{confirm:true,token}));
         await reconnect();
       } catch (err) {
         // An interrupted response is not proof of failure. Only read the status.
         if (err.code === 'offline' || err.code === 'invalid_response') await reconnect();
-        else { accept(await call('status'));throw err; }
+        else {
+          accept(await call('status'));
+          // The panel already shows this attempt's reason and trace. Preserve
+          // global feedback for unrelated errors or a closed update panel.
+          if (!opened() || !state.progress?.failed || state.progress.trace!==err.trace) throw err;
+        }
       } finally {busy=false;render();}
     });
     await refresh({foreground:true});

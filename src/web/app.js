@@ -649,7 +649,7 @@ function wire() {
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });
   wireGuide({ navigate, listen, split });
   diagnostics = createDiagnostics({api,toast,click,listen});
-  wireUpdates({api,toast,click,listen,modal});
+  wireUpdates({api,toast,click,listen,modal,openTrace});
   click('salaryHelp', () => modal('薪资筛选说明','<p>输入 12 表示每月 12,000 元。留空表示不限。日薪按每月 22 天估算，时薪按每天 8 小时估算。面议等无法识别的薪资会保留。</p><h3>按岗位起薪</h3><p>起薪达到最低值且低于最高值。最低填 12K 时，10–15K 会被筛除。</p><h3>区间有交集</h3><p>薪资区间有重叠即可，包含端点。最低填 12K 时，10–15K 会保留。在「更多筛选」中切换。</p>'));
   wireTags('directions');
   wireTags('cities');
@@ -738,7 +738,7 @@ function updateUsage(usage) {
 }
 async function init() {
   hydrate();
-  const data = await initialDashboard(api,alertUser);
+  const data = await initialDashboard(api);
   if (!data) return;
   state.sources = data.sources;
   state.source = data.initialSource || data.sources[0]?.id || '';

@@ -4,7 +4,37 @@
 #versionButton[data-new=true]::before { content:""; width:6px; height:6px; background:var(--teal); border-radius:50% }
 #versionBanner { margin:0 0 18px; display:flex; align-items:center; gap:10px; background:#e5f7f2; border:1px solid #c9eae1;
   padding:8px 12px 8px 16px; border-radius:10px; color:#216056; font-size:14px }
-#versionMessage { flex:1; min-width:0 }
+#versionInfo { flex:1; min-width:0 }
+.update-progress { --accent:var(--teal-deep); color:var(--ink); line-height:1.55; font-size:14px }
+.update-progress[data-state=failed] { --accent:#ac501e }
+.update-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 12px }
+.update-heading strong { color:var(--accent); font-weight:600 }
+.update-heading span { font-size:12px; color:#52697a; font-variant-numeric:tabular-nums }
+.update-progress progress { display:block; width:100%; height:7px; appearance:none; border:0; border-radius:8px;
+  overflow:hidden; background:#dce9e9; accent-color:var(--accent); margin:11px 0 12px }
+.update-progress progress::-webkit-progress-bar { background:#dce9e9 }
+.update-progress progress::-webkit-progress-value { background:var(--accent); transition:width .22s ease-out }
+.update-progress progress::-moz-progress-bar { background:var(--accent) }
+.update-progress ol { margin:0; padding:0; list-style:none; display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap }
+.update-progress li { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--muted) }
+.update-progress b { display:grid; place-items:center; width:18px; height:18px; border-radius:50%; font:600 12px/1 "Segoe UI",sans-serif;
+  background:#edf1f4; color:#627384 }
+.update-progress li[data-step=done] { color:var(--teal-deep) }
+.update-progress li[data-step=done] b { color:var(--teal-deep); background:#d7f2eb }
+.update-progress li:is([data-step=current],[data-step=failed]) { color:var(--accent); font-weight:600 }
+.update-progress li:is([data-step=current],[data-step=failed]) b { color:white; background:var(--accent) }
+#releaseProgress { padding:14px 16px; border:1px solid var(--border); border-radius:10px; margin-bottom:10px }
+#startupUpdate { width:min(600px,95vw); padding:26px; gap:20px }
+#startupHelp { font-size:13px; color:var(--muted) }
+#startupUpdate::backdrop { background:#10233475; backdrop-filter:blur(3px) }
+#versionProgress { margin-top:5px }
+#versionProgress progress { height:5px; margin:6px 0 2px; background:#c8e5de }
+#versionProgress progress::-webkit-progress-bar { background:#c8e5de }
+#versionProgress ol { display:none }
+#versionBanner:has(#versionProgress:not([hidden])) { position:sticky; top:var(--header-height); z-index:3 }
+@media(prefers-reduced-motion:reduce) {
+  .update-progress progress::-webkit-progress-value { transition:none }
+}
 #versionReview,.release-meta a,#releaseHistoryLink { color:var(--teal-deep); font-weight:600 }
 #versionReview:hover,.release-meta a:hover,#releaseHistoryLink:hover { text-decoration:underline }
 #versionDismiss { width:28px; height:28px; color:#347266 }
@@ -18,6 +48,7 @@
 #releaseHistoryLink { margin-left:auto; margin-right:8px }
 #releasePanel #releaseStatus { margin:0 0 20px; background:var(--mint); padding:10px 13px; color:#216056; font-size:14px; border-radius:8px }
 #releasePanel #releaseStatus[data-warning=true] { color:#995121; background:#fff4e9 }
+#releaseLog { color:var(--teal-deep); font-weight:600; text-decoration:underline; text-underline-offset:3px }
 #releasePanel label { display:block; font-weight:600; font-size:14px }
 #releaseMode { appearance:auto; margin:6px 0 8px; padding:0 10px; width:100%; height:42px; border:1px solid #ced9e1; border-radius:8px }
 #releasePanel .release-note { color:var(--muted); font-size:13px; line-height:1.7 }

@@ -87,7 +87,7 @@
     <div class="workspace">
       <div id="versionBanner" role="status" hidden>
         <i data-icon="refresh" data-size="17"></i>
-        <span id="versionMessage"></span>
+        <div id="versionInfo"><span id="versionMessage"></span><div id="versionProgress" class="update-progress" hidden></div></div>
         <button id="versionReview" type="button">查看更新</button>
         <button id="versionDismiss" class="icon-btn" type="button" aria-label="关闭本次版本提醒"><i data-icon="x" data-size="16"></i></button>
       </div>
@@ -1028,6 +1028,11 @@
     </div>
   </main>
   <div id="alert" class="problem-notice" role="alert" aria-atomic="true" hidden></div>
+  <dialog id="startupUpdate" aria-labelledby="startupTitle" aria-describedby="startupHelp">
+    <h2 id="startupTitle">正在启动管理台</h2>
+    <div id="startupProgress" class="update-progress"></div>
+    <p id="startupHelp">请保持启动窗口打开，完成后将自动进入管理台。</p>
+  </dialog>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <div class="dialog-header"><h2 id="dialogTitle"></h2><button class="icon-btn" id="close" aria-label="关闭"><i data-icon="x" data-size="21"></i></button></div>
     <div id="dialogAlert" class="problem-notice" role="alert" aria-atomic="true" hidden></div>

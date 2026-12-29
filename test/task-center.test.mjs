@@ -20,6 +20,8 @@ import { ItemError, ItemReceiptError, exceptionStatus, saveExceptionSettings } f
 import { LAST_REASON, PAUSE_REASON } from '../src/core/contact-guard.mjs';
 import { DETAIL_EXPR } from '../src/core/detail.mjs';
 import { INSPECT_STARTCHAT_EXPR } from '../src/core/contact-page.mjs';
+import { INBOX_API_EXPR } from '../src/core/chat.mjs';
+import { mismatchText } from './fixtures/notice-replay.mjs';
 import { saveResumeImage, removeResumeImage } from '../src/core/resume-image.mjs';
 
 const params = { name:'杭州 Java 海投', prefs:{ cities:['杭州'], directions:['Java'], jobTypes:[] }, mode:'platform' };
@@ -300,6 +302,46 @@ test('后台日志按任务关联筛选和发送，原始平台提示与待核�
 });
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('经历不匹配弹窗延迟出现也只跳过本岗，不启动组合消息或图片，不残留待核实记录',async t=>{
+  let clicks=0;
+  const detail={href:'https://www.zhipin.com/job_detail/a.html',ready:true,hasJd:true,found:true,label:'立即沟通',isFriend:'0'};
+  const blocked={...detail,watching:true,observedSince:42,live:[{text:mismatchText,modal:true,labels:['个人中心']}]};
+  const f=fixture(t,{
+    search:async()=>page([raw('a')]),
+    connect:async()=>({port:0,cdp:{close(){},send:async method=>{assert.equal(method,'Page.navigate');return {};}}}),
+    contact:(job,o)=>contactJob(job,{...o,probe:async()=>'off',wait:async()=>{},
+      inspect:async()=>clicks ? blocked : detail,
+      evaluate:async(_,expr)=>{
+        if (expr===PAGE_RISK_EXPR) return {href:detail.href,live:[]};
+        if (expr===INBOX_API_EXPR) return {code:0,list:[]};
+        if (expr===INSPECT_STARTCHAT_EXPR) return blocked;
+        assert.match(expr,/btn\.click\(\)/);
+        if (expr.includes('if (!false)')) return {status:'ready'};
+        clicks++;
+        return {status:'clicked'};
+      }}),
+    imageOptions:{inbox:async()=>assert.fail('不能进入图片发送流程')},
+  });
+  saveGreetingSettings({mode:'sequence',templates:['您好','请问在招吗？'],sequence:[0,1],intervalSeconds:5},f.env);
+  const imageId=picture(f.env);
+  const {token}=await f.center.preview({...params,mode:'sequence',imageId,limit:1});
+  const {id}=await f.center.start({token,confirm:true,imageId});
+  const done=await f.drain();
+  assert.equal(done.state,'done',done.reason);
+  assert.equal(clicks,1);
+  assert.equal(done.counts.pictures.notStarted,1);
+  assert.equal(done.counts.sent,0);
+  assert.equal(done.counts.pending,0);
+  assert.equal(done.counts.filtered,1);
+  const job=loadTracker(f.env).jobs.a;
+  assert.equal(job.status,'ignored');
+  assert.equal(job.greetingProgress,undefined);
+  const {records}=readDiagnostics(f.env,{runId:id,limit:100});
+  assert.ok(records.some(r=>r.stage==='platform.notice' && r.status==='skip' && r.result==='experience_mismatch'));
+  assert.ok(records.some(r=>r.stage==='image.notStarted'));
+  assert.ok(!records.some(r=>['greeting.send','greeting.attempt','apply.failed','task.exception','task.resumed'].includes(r.stage)));
+});
+
 test('后台组合和单条首聊失败会明确说明图片从未启动，错误和图片事件指向同一次操作',async t=>{
   for (const mode of ['sequence','template']) {
     const f=fixture(t,{contact:async(job,o)=>{

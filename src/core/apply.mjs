@@ -14,12 +14,13 @@ import { ItemError } from './task-exceptions.mjs';
 import { requireImage } from './resume-image.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 export { withApplyLock } from './apply-lock.mjs';
-import { loadTracker, markJobStatus, alreadyAttempted, contactState, reserveContact, recruiterKey } from './tracker.mjs';
+import { loadTracker, markJobStatus, alreadyAttempted, contactState, reserveContact, recruiterKey, skipReservedContact } from './tracker.mjs';
 import { withDatabase } from './database.mjs';
 import { loadPrefs } from './prefs.mjs';
 import { exclusionReasons } from './exclusions.mjs';
 import { broadExclusion, matchingPolicy } from './matching.mjs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
+import { MISMATCH_REASON } from './contact-guard.mjs';
 import { IsolatedReceiptError } from './first-chat.mjs';
 import { buildDetailUrl } from './contact-page.mjs';
 import { chooseGreeting, loadGreetingSettings, settingsVersion, usesModelApi } from './greetings.mjs';
@@ -195,6 +196,7 @@ async function executeApproved({
     if (apiVersion && aiStatus(env).version !== apiVersion) throw new Error('AI 设置已变化，请重新预演');
   };
   let greetedCount = 0;
+  let hasAttempted = false;
   let abortReason = '';
   for (const item of candidates) {
     let reserved = false, startedAt, imageStarted = false;
@@ -215,7 +217,7 @@ async function executeApproved({
         results.push({ id, status: 'skipped', reason: '已沟通或待核实' });
         continue;
       }
-      if (greetedCount > 0) await delay(randomApplyDelayMs());
+      if (hasAttempted) await delay(randomApplyDelayMs());
       const verify = () => {
         verifySettings();
         if (picture) requireImage(env,picture.id);
@@ -232,10 +234,17 @@ async function executeApproved({
           startedAt = ts;
           reserveContact(job, env, ts, settings.mode === 'sequence' ? settings.sequence.length : undefined);
           reserved = true;
+          hasAttempted = true;
           record('apply.reserved','ok',{attempted:true});
           recordGreetUsage(1, env, ts, { warn });
         },
       });
+      if (reserved && outcome === 'experience_mismatch' && !stopReason) {
+        skipReservedContact(job,env,time(),outcome,MISMATCH_REASON);
+        results.push({ id, title, company, status:'skipped', skipCode:outcome, reason:MISMATCH_REASON, contactClicked:true,
+          ...(picture ? {imageStatus:'not_started'} : {}) });
+        continue;
+      }
       if (outcome === 'filtered' && !reserved) {
         results.push({ id, status: 'skipped', reason: '详情与本次筛选条件不符' });
         continue;

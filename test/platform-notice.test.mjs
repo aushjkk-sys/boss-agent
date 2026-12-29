@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { classifyNotice, WATCH_NOTICES_EXPR } from '../src/core/platform-notice.mjs';
 import { checkLateNotice, contactGuard, PAUSE_REASON } from '../src/core/contact-guard.mjs';
 import { detectRiskState, getDailyUsage, PAGE_RISK_EXPR, recordGreetUsage, recordPlatformNotice } from '../src/core/safety.mjs';
+import { mismatchText } from './fixtures/notice-replay.mjs';
 
 const url = 'https://www.zhipin.com/job_detail/example.html';
 const local = t => {
@@ -87,6 +88,42 @@ function browser(t) {
     onNotice:entry=>reports.push(entry.kind)});
   return {env,show,clicks,reports,dialogs,make,cdp,evaluate,read:()=>evaluate(null,PAGE_RISK_EXPR)};
 }
+
+test('工作经历不匹配只接受原岗点击后的单一拒绝弹窗，文案、按钮或回执有混淆仍暂停',async t=>{
+  const b=browser(t);
+  b.show(mismatchText,['个人中心']);
+  const state=await b.read(), info=state.live[0];
+  for (const patch of [
+    {watching:false}, {href:url.replace('example','other')}, {hasComposer:true}, {label:'继续沟通'},
+    {history:[{text:'已向BOSS发送消息',receipt:true}]}, {live:[info,{text:'发送成功',modal:true}]},
+    {live:[{...info,text:'工作经历不匹配'}]}, {live:[{...info,labels:['个人中心','继续沟通']}]},
+    {live:[{...info,text:mismatchText+'仍可继续'}]}, {live:[{...info,labels:['好']}]},
+  ]) await assert.rejects(b.make().check({...state,...patch},'clicked'),{message:PAUSE_REASON});
+  for (const phase of ['before','receipt']) await assert.rejects(b.make().check(state,phase),{message:PAUSE_REASON});
+  await assert.rejects(checkLateNotice(b.cdp,b.env,b.evaluate,async()=>{}),{message:PAUSE_REASON});
+  assert.equal(await b.make().check({...state,live:[],history:[info],body:mismatchText},'clicked'),undefined);
+  assert.deepEqual(b.clicks,[]);
+  assert.deepEqual(b.reports,[]);
+});
+
+test('复核经历不匹配时若原按钮、观察器或账号变化则不放行，验证和沟通上限仍优先',async t=>{
+  const b=browser(t);
+  b.show(mismatchText,['个人中心']);
+  const state=await b.read();
+  const check=(patch,verify=async()=>{})=>contactGuard({...b,url,verify,wait:async()=>{},
+    evaluate:async()=>({...state,ready:true,hasJd:true,found:true,label:'立即沟通',isFriend:'0',...patch})}).check(state,'clicked');
+  for (const patch of [{isFriend:'1'},{label:'继续沟通'},{observedSince:state.observedSince+1},
+    {href:url.replace('example','other')},{live:[]},{hasComposer:true},{found:false},
+    {history:[{text:'已向BOSS发送消息',receipt:true}]}]) {
+    await assert.rejects(check(patch),{message:PAUSE_REASON});
+  }
+  await assert.rejects(check({},async()=>{throw Error('账号已变化');}),/账号已变化/);
+  await assert.rejects(check({body:'操作频繁，请完成验证'}),/安全验证/);
+  await assert.rejects(check({body:'请先登录'}),/登录态失效/);
+  await assert.rejects(check({history:[{text:'今日主动沟通人数已达上限'}]}),/上限/);
+  assert.equal(getDailyUsage(b.env).platform.kind,'limit');
+  assert.deepEqual(b.clicks,[]);
+});
 
 test('普通提醒只点击同一个弹窗一次，不影响下一次投递，忽略历史残影',async t=>{
   const b = browser(t), guard = b.make();

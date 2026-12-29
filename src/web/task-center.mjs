@@ -415,6 +415,10 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       },
     });
     const entry = outcome.results[0];
+    if (entry?.imageStatus === 'not_started') {
+      task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
+      task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
+    }
     async function abandon(reason,delivery) {
       try {
         await verifyIdentity(task,session.port);
@@ -434,10 +438,6 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       if (outcome.abortReason === interrupted.message && !task.pending) throw interrupted;
       const error = new Error(outcome.abortReason);
       if (entry) error.delivery = deliveryFacts(entry);
-      if (entry?.imageStatus === 'not_started') {
-        task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
-        task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
-      }
       if ((entry?.isolatedReceipt && task.pending) || (entry?.itemFailure && !task.pending)) {
         const note = deliveryReason(task.pending ? '本岗回执待核实，已跳过剩余发送' : entry.reason,error.delivery);
         await abandon(note,error.delivery);
@@ -456,6 +456,10 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       throw error;
     }
     if (entry.status === 'skipped' || entry.status === 'already_greeted') {
+      if (entry.skipCode === 'experience_mismatch') {
+        excluded = entry.reason;
+        if (company) task.companies = task.companies.filter(name => name !== company);
+      }
       record('apply.skipped','skip',{reason:excluded || entry.reason || entry.status});
       if (excluded) countFiltered(task.counts, excluded);
       else task.counts.duplicates++;
@@ -465,10 +469,6 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       const delivery = deliveryFacts(entry);
       if (entry.stopReason) {
         const complete = config.limit && task.counts.sent >= config.limit;
-        if (delivery.image === 'not_started') {
-          task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
-          task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
-        }
         finish(task,complete ? 'done' : 'stopped',
           (complete ? '已达到本次指定投递数量。' : '') + deliveryReason(entry.stopReason,delivery));
         if (!complete || delivery.image) task.issue = {trace:currentTrace(),label:label(card),delivery};

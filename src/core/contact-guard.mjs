@@ -3,13 +3,23 @@ import { mkdirSync, lstatSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './paths.mjs';
 import { record } from './diagnostics.mjs';
-import { classifyNotice, dismissExpression } from './platform-notice.mjs';
+import { classifyNotice, dismissExpression, isExperienceMismatch } from './platform-notice.mjs';
 import { dateKey, detectRiskState, getDailyUsage, PAGE_RISK_EXPR, recordPlatformNotice } from './safety.mjs';
-import { sameJob } from './contact-page.mjs';
+import { INSPECT_STARTCHAT_EXPR, sameJob } from './contact-page.mjs';
+import { trackedJob } from './tracker.mjs';
 
 export const LIMIT_REASON = 'BOSS 提示已达今日沟通人数上限，已停止投递';
 export const LAST_REASON = 'BOSS 提示本次是今天最后一次沟通，已停止投递';
 export const PAUSE_REASON = 'BOSS 弹窗需要人工核对，已暂停，请查看专用浏览器和本机日志';
+export const MISMATCH_REASON = 'BOSS 提示工作经历不匹配，已跳过该岗位';
+
+function mismatchOnly(state, url) {
+  return state?.watching && Number.isFinite(state.observedSince) && sameJob(state.href,url) &&
+    state.live?.length === 1 && isExperienceMismatch(state.live[0]) &&
+    !state.hasComposer && (state.label === undefined || state.label === '立即沟通') &&
+    [undefined,'','0','false'].includes(state.isFriend) &&
+    (state.history || []).every(n => !n.receipt && classifyNotice(n.text).kind === 'reminder');
+}
 
 async function snapshot(cdp, env, info, live) {
   const dir = join(dataDir(env),'logs','notices');
@@ -45,9 +55,10 @@ export function contactGuard({ cdp, env, url, evaluate, wait, verify, onNotice }
     const key = decision.kind + ':' + info.text;
     if (logged.has(key)) return;
     logged.add(key);
-    record('platform.notice',decision.kind === 'reminder' ? 'info' : 'warn',
+    const status = {experience_mismatch:'skip',reminder:'info'}[decision.kind] || 'warn';
+    record('platform.notice',status,
       {result:decision.kind, count:decision.count, reason:info.text});
-    if (decision.kind !== 'unknown') {
+    if (['reminder','last','limit'].includes(decision.kind)) {
       recordPlatformNotice(decision,env);
       onNotice?.(decision);
     }
@@ -76,6 +87,18 @@ export function contactGuard({ cdp, env, url, evaluate, wait, verify, onNotice }
       halt(risk.reason);
     }
     if (terminal === 'limit') return;
+    if (!terminal && phase === 'clicked' && mismatchOnly(state,url)) {
+      // The early probe has no button state. Require a second, independent
+      // detail read from the same click before releasing the task slot.
+      await wait(1000);
+      await verify();
+      const next = await evaluate(cdp,INSPECT_STARTCHAT_EXPR,{timeoutMs:3000});
+      if (detectRiskState(next || {}).risk) await check(next,'before');
+      if (!mismatchOnly(next,url) || next.observedSince !== state.observedSince ||
+          !next.ready || !next.hasJd || !next.found || next.label !== '立即沟通') await pause(state.live[0]);
+      await report(next.live[0],{kind:'experience_mismatch'},true);
+      return 'experience_mismatch';
+    }
     const unknown = entries.find(n => n.kind === 'unknown' && n.info.modal && !n.info.receipt && live.includes(n.info) &&
       !/^(?:已发送|发送成功|沟通已发出|已向.{1,32}发[送出].{0,8}招呼|已成功发起沟通)/.test(n.info.text));
     if (unknown) await pause(unknown.info);
@@ -123,6 +146,13 @@ export async function checkLateNotice(cdp,env,evaluate,wait,onNotice) {
   if (!url.pathname.startsWith('/job_detail/')) return;
   const risk = detectRiskState(page.watching ? page : {live:page.live});
   if (!page.watching && !risk.risk) return;
+  // This dialog has no close button. Leave it untouched until normal
+  // navigation, and only ignore it for the job already settled as skipped.
+  if (!risk.risk && mismatchOnly(page,url.origin+url.pathname)) {
+    const id = url.pathname.match(/^\/job_detail\/([\w~-]+)\.html$/)?.[1];
+    const prior = trackedJob(env,id);
+    if (prior?.status === 'ignored' && prior.skipCode === 'experience_mismatch') return;
+  }
   const pending = page.live?.some(n => n.modal && !n.receipt);
   const reminder = [...(page.live || []),...(page.history || [])].some(n=>classifyNotice(n.text).kind==='reminder');
   // Avoid logging the same short reminder against the next job. Even

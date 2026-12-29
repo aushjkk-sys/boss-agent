@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { identify, identifyJob, failure, record } from './diagnostics.mjs';
 import { readFileSync } from 'node:fs';
 import { contactJob, contactWithGreeting, sessionIdentity } from './auto-contact.mjs';
+import { MISMATCH_REASON } from './contact-guard.mjs';
 import { withApplyLock } from './apply-lock.mjs';
 import { sleep } from './cdp.mjs';
 import { applyFilters, parseActiveDays, requirementMonths, salaryMinFrom } from './filter.mjs';
@@ -10,7 +11,7 @@ import { EXCLUSION_KEYS } from './exclusions.mjs';
 import { planMatching, broadDecision, filterPrefs, matchingPolicy } from './matching.mjs';
 import { loadCandidateProfile } from './resume.mjs';
 import { dateKey, getDailyUsage, randomApplyDelayMs, recordGreetUsage } from './safety.mjs';
-import { contactState, markJobStatus, reserveContact } from './tracker.mjs';
+import { contactState, markJobStatus, reserveContact, skipReservedContact } from './tracker.mjs';
 import { loadGreetingSettings, prepareGreeting, usesModelApi } from './greetings.mjs';
 import { aiStatus } from './ai-config.mjs';
 
@@ -203,6 +204,12 @@ export function createAutoApply({ env = process.env, now = Date.now, wait = slee
               nextAllowed = now() + randomApplyDelayMs();
             },
           });
+          if (reserved && status === 'experience_mismatch' && !stopReason) {
+            skipReservedContact(job,env,now(),status,MISMATCH_REASON);
+            run.used--;
+            entry.reason = MISMATCH_REASON;
+            return 'skipped';
+          }
           if (status !== (reserved ? 'contacted' : 'already_greeted')) {
             fail('页面内容变化或无法确认结果，已停止');
           }

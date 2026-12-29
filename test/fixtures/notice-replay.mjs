@@ -5,7 +5,9 @@ import { searchTaskPage } from '../../src/core/search.mjs';
 // Only the remote site and elapsed time are simulated. The Web task, search
 // parser, detail verification, observer, dialog actions and receipts are real
 // production code. No Chrome, credentials or network access to BOSS.
-export function noticeReplay({ previous = 0, finalPrompt = '', duplicateCompanies = false, onStep = () => {} } = {}) {
+export const mismatchText = '工作经历不匹配\n\n您的工作经历与该岗位要求不匹配，得到回复的概率较低，建议您选择其他职位沟通。\n\n个人中心';
+
+export function noticeReplay({ previous = 0, finalPrompt = '', duplicateCompanies = false, mismatchJobs = [], onStep = () => {} } = {}) {
   const clicks = [], actions = [], receipts = [], pages = [];
   let clock = new Date().setHours(8,0,0,0);
   const row = n => ({encryptJobId:'job'+n,encryptBossId:'hr'+n,
@@ -39,6 +41,7 @@ export function noticeReplay({ previous = 0, finalPrompt = '', duplicateCompanie
       click() {
         clicks.push(job.encryptJobId);
         const used = previous + receipts.length;
+        if (mismatchJobs.includes(job.encryptJobId)) return show(mismatchText,['个人中心']);
         // Captured just before BOSS created the 121st conversation. The
         // existing button still said 立即沟通. Only 好 completed the action.
         if (used === 120) show('温馨提示\n\n您今天已与120位BOSS沟通，还剩30次沟通机会哦\n\n好',['好'],confirm);

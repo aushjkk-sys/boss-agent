@@ -33,6 +33,14 @@ export function classifyNotice(value) {
   return {kind:'unknown'};
 }
 
+// Only this observed refusal has no option to proceed. A title match alone
+// could also be a prompt offering to send a message anyway.
+export function isExperienceMismatch(info) {
+  return info?.modal === true && !info.receipt && info.labels?.length === 1 && info.labels[0] === '个人中心' &&
+    info.text?.normalize('NFKC').replace(/\s+/g,'') ===
+      '工作经历不匹配您的工作经历与该岗位要求不匹配,得到回复的概率较低,建议您选择其他职位沟通。个人中心';
+}
+
 // These functions also run inside the page. Keep DOM objects in the page and
 // send only short, visible notification text and button labels over CDP.
 function noticeNodes() {

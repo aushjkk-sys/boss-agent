@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { startWeb } from '../src/web/server.mjs';
 import { createTaskStore } from '../src/web/task-store.mjs';
 import { recordGreetUsage } from '../src/core/safety.mjs';
+import { contactState, trackedJob } from '../src/core/tracker.mjs';
 import { noticeReplay } from './fixtures/notice-replay.mjs';
 
 async function runOnce(t, {limit=150, pending=0, onePerCompany=false, ...options} = {}) {
@@ -52,8 +53,44 @@ async function runOnce(t, {limit=150, pending=0, onePerCompany=false, ...options
   assert.equal(usage.greets,37+task.counts.attempted);
   assert.equal(new Set(replay.clicks).size,replay.clicks.length);
   assert.equal(new Set(replay.receipts.map(r=>r.encryptBossId)).size,replay.receipts.length);
-  return {...replay,task,usage};
+  return {...replay,task,usage,env};
 }
+
+test('第 121 岗工作经历不匹配，单次启动跨页补足 150 岗，保留防重且不点个人中心', {timeout:60000}, async t=>{
+  const {task,pages,actions,receipts,clicks,usage,env} = await runOnce(t,{onePerCompany:true,mismatchJobs:['job121']});
+  assert.equal(task.state,'done',task.reason);
+  assert.equal(task.counts.sent,150);
+  assert.equal(task.counts.filtered,1);
+  assert.equal(task.counts.duplicates,0);
+  assert.equal(task.exceptions.count,0);
+  assert.equal(task.exceptions.critical,0);
+  assert.equal(clicks.length,151);
+  assert.equal(clicks.at(-1),'job151');
+  assert.equal(receipts.some(row=>row.encryptJobId==='job121'),false);
+  assert.deepEqual(pages,[1,2,3,4,5,6]);
+  assert.deepEqual(actions,[{at:120,innerText:'好'}]);
+  assert.equal(usage.platform.kind,'reminder');
+  assert.equal(usage.platform.count,120);
+  assert.ok(task.log.some(e=>e.kind==='skip' && e.title.includes('121') && e.note.includes('工作经历不匹配')));
+  assert.equal(trackedJob(env,'job121').status,'ignored');
+  assert.equal(contactState({id:'another',bossId:'hr121'},env).attempted,true);
+  assert.equal(trackedJob(env,'job122').status,'applied');
+});
+
+test('经历不匹配不占同公司其他招聘者的名额，连续被拦截后可直接翻页',async t=>{
+  const {task,pages,receipts,actions,usage} = await runOnce(t,{onePerCompany:true,duplicateCompanies:true,
+    limit:28,mismatchJobs:['job9','job29','job30']});
+  assert.equal(task.state,'done',task.reason);
+  assert.deepEqual(pages,[1,2]);
+  assert.equal(task.counts.sent,28);
+  assert.equal(task.counts.filtered,3);
+  assert.equal(task.counts.duplicates,1);
+  assert.equal(task.exceptions.count,0);
+  assert.equal(receipts.some(row=>row.encryptJobId==='job10'),true);
+  assert.equal(receipts.at(-1).encryptJobId,'job32');
+  assert.deepEqual(actions,[]);
+  assert.equal(usage.platform,undefined);
+});
 
 test('Web 一次启动连续确认 150 岗，真实 120 次提醒只点一次“好”，不暂停、不重发、不点第 151 岗',
   {timeout:60000}, async t=>{

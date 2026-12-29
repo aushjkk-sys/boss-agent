@@ -78,6 +78,28 @@ test('executeApply 跳过已沟通过的岗位，成功发送定制开场白并�
   assert.equal(loadTracker(env).jobs.new1.status, 'applied');
 });
 
+test('批量投递遇到经历不匹配后按原间隔继续，同一岗位或招聘者不会重试', async () => {
+  const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-apply-mismatch-')) };
+  const first = {id:'a',title:'开发',bossId:'hr-a'};
+  const events = [];
+  const result = await executeApply({
+    env, candidates:[first,first,{...first,id:'b'},{...first,id:'c',bossId:'hr-c'}],
+    getIdentity:async()=>'session',
+    delay:async ms=>{assert.ok(ms>=8000 && ms<=15000);events.push('delay');},
+    contact:async(job,{reserve})=>{
+      reserve();
+      events.push(job.id);
+      return job.id==='a' ? 'experience_mismatch' : 'contacted';
+    },
+  });
+  assert.equal(result.aborted,false);
+  assert.equal(result.greetedCount,1);
+  assert.deepEqual(events,['a','delay','c']);
+  assert.deepEqual(result.results.map(r=>r.status),['skipped','skipped','skipped','greeted_default']);
+  assert.match(result.results[0].reason,/工作经历不匹配/);
+  assert.equal(result.quota.greets,2);
+});
+
 test('executeApply 遇到今日沟通上限立刻熔断停止', async () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(join(tmpdir(), 'bj-lim-')) };
   const fakeCdp = { send: async () => ({}) };

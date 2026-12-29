@@ -76,6 +76,19 @@ export function reserveContact(job, env, now, messageCount) {
   },{write:true});
 }
 
+// Keep both first-contact markers after a platform refusal. Only the
+// unresolved job and its unsent sequence change, never an existing receipt.
+export function skipReservedContact(job, env, now, skipCode, note) {
+  return editJobs(env,strict,(get,put) => {
+    const row = get(job.id);
+    if (row?.status !== 'pending' || row.greetingProgress?.confirmed) {
+      throw new Error('本次首次沟通记录已变化，请核实');
+    }
+    const { greetingProgress, ...rest } = row;
+    put(job.id,{...rest,status:'ignored',skipCode,note,updatedAt:isoNow(now)});
+  });
+}
+
 // A sequence belongs to an already reserved first contact. Even after a crash,
 // an attempted part must never be replayed. Do not persist the message body.
 export function reserveGreetingPart(job, text, env) {

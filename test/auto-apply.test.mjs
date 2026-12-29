@@ -40,6 +40,25 @@ function fixture(jobs = ['a', 'b', 'c'].map(posting), overrides = {}) {
   return { home, env, input, options, run, start, step, calls, waits, tick: ms => { time += ms; }, now: () => time };
 }
 
+test('逐岗 Agent 跳过平台拒绝的岗位，保留间隔和剩余名额',async()=>{
+  const f=fixture(undefined,{contact:async(job,o)=>{
+    o.reserve();
+    return job.id==='a' ? 'experience_mismatch' : 'contacted';
+  }});
+  const next=await f.step(await f.start({limit:1}));
+  assert.equal(next.used,0);
+  assert.equal(next.last.status,'skipped');
+  assert.match(next.last.reason,/工作经历不匹配/);
+  assert.equal(next.next.id,'b');
+  assert.equal(loadTracker(f.env).jobs.a.status,'ignored');
+  const done=await f.step(next);
+  assert.equal(done.done,true);
+  assert.equal(done.used,1);
+  assert.equal(done.last.status,'contacted');
+  assert.equal(f.waits.length,1);
+  assert.ok(f.waits[0]>=8000);
+});
+
 test('逐岗 Agent 核实了最后一次发送后直接结束，不再给出下一岗',async()=>{
   const f=fixture(undefined,{contact:async(_,o)=>{
     o.reserve();

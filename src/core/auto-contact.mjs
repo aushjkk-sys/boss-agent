@@ -100,6 +100,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       verifySettings();
     };
     const guard = contactGuard({ cdp, env, url, evaluate, wait, verify, onNotice });
+    const shouldSkipAfterClick = async state => (await guard.check(state,'clicked')) === 'experience_mismatch';
     await checkLateNotice(cdp,env,evaluate,wait,onNotice);
     record('job.detail','start');
     const nav = await cdp.send('Page.navigate', { url }, { timeoutMs: 15000 });
@@ -166,17 +167,17 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
     }
     record('contact.afterClick','info',{pagePath:URL.canParse(early?.href) ? new URL(early.href).pathname : '',
       count:early?.live?.length,result:early?.watching ? 'original' : 'unobserved'});
-    await guard.check(early,'clicked');
+    if (await shouldSkipAfterClick(early)) return 'experience_mismatch';
     await wait(2000);
     let after = await inspect(cdp, 3000);
     const previouslyDismissed = guard.dismissed;
-    await guard.check(after,'clicked');
+    if (await shouldSkipAfterClick(after)) return 'experience_mismatch';
     if (guard.dismissed !== previouslyDismissed) {
       // A late "continue" can create the chat. Discard the pre-dialog
       // button state and read the original job again without replaying it.
       await wait(1200);
       after = await inspect(cdp,3000);
-      await guard.check(after,'clicked');
+      if (await shouldSkipAfterClick(after)) return 'experience_mismatch';
     }
     // A delayed reply or reminder can arrive after the initial status read.
     // Never repeat the contact click, including when the button is unchanged.
@@ -186,7 +187,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
       await wait(delay);
       await verify();
       after = await inspect(cdp,3000);
-      await guard.check(after,'clicked');
+      if (await shouldSkipAfterClick(after)) return 'experience_mismatch';
       record('contact.recheck','info',{result:after?.label,delayMs:delay});
     }
     if (guard.terminal === 'limit') {
@@ -206,7 +207,7 @@ export async function contactJob(job, { env, reserve, identity, connect = openSe
         await wait(delay);
         await verify();
         after = await inspect(cdp,1000);
-        await guard.check(after,'clicked');
+        if (await shouldSkipAfterClick(after)) return 'experience_mismatch';
         surface = logGreetingSurface(after,url);
       }
       const useChat = surface === 'chat' || (surface === 'detail' && (!after.found || isContacted(after)));

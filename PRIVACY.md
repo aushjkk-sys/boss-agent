@@ -1,8 +1,10 @@
 # Boss Agent 隐私政策
 
-更新于 2026 年 12 月 29 日，适用于 [cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent) 的本地管理台、命令行和 Agent 工具。
+更新于 2026 年 12 月 30 日，适用于 [cccrobin/boss-agent](https://gitee.com/cccrobin/boss-agent) 的本地管理台、命令行和 Agent 工具。
 
 **本地运行也会产生网络请求。** 管理台监听本机 `127.0.0.1`。项目没有要求注册的独立账号，也不向维护者自动上传简历、会话或诊断日志。访问 BOSS 直聘、调用模型、检查更新以及主动提交反馈，各有不同的数据接收方。
+
+历史投递同步会在本机数据目录的 `workbench-import.pending.json` 暂存已核实的岗位编号、基本信息、投递日期和同步统计。文件不含聊天正文、登录凭据或招聘者标识。正常完成后会清除该文件。取消或中断后，文件保留到你确认导入或放弃本次结果。
 
 ## 哪些内容会离开电脑
 

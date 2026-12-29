@@ -19,7 +19,7 @@ import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { disablePlatformGreeting, readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { listWorkbench, saveWorkbench, WorkbenchError } from '../core/workbench.mjs';
-import { importWorkbench } from '../core/workbench-import.mjs';
+import { importWorkbench, pendingImport, resolveImport } from '../core/workbench-import.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
 import { createApplications } from './applications.mjs';
@@ -167,8 +167,15 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
     '/api/followups/start','/api/followups/next','/api/workbench/import']);
   let importing;
+  function importStatus() {
+    if (importing?.state === 'reading') return {...importing};
+    const draft = pendingImport(env);
+    if (!draft) return importing;
+    return draft.id === importing?.id ? {...importing,pending:draft.pending} : draft;
+  }
   function startImport() {
     check(!busy && !applications.status().activeRunId,'专用浏览器正忙，请先结束其他操作');
+    check(!pendingImport(env),'请先导入或放弃上次同步的临时结果');
     busy = true;
     const job = importing = {id:randomUUID(),state:'reading',page:1,count:0,startedAt:Date.now()};
     const cancelled = () => closing || !!job.cancelling;
@@ -176,11 +183,14 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       job.trace = ctx.trace;
       try {
         return await withApplyLock(env,()=>importWorkbench({
-          env,history:workspace.history,inbox:workbenchInbox,cancelled,
+          env,history:workspace.history,inbox:workbenchInbox,cancelled,id:job.id,trace:ctx.trace,startedAt:job.startedAt,
           onProgress:progress=>Object.assign(job,progress),
         }));
       } catch (err) {
-        if (cancelled()) { record('workbench.cancel','info',{count:job.count}); return; }
+        if (cancelled() && err instanceof FollowupError && /已取消/.test(err.message)) {
+          record('workbench.cancel','info',{page:job.page,count:job.count,confirmed:job.staged || 0});
+          return;
+        }
         if (/^已有投递在执行/.test(err.message)) throw new InputError('专用浏览器正忙，请等其他投递或跟进结束后再同步');
         throw err;
       }
@@ -192,6 +202,21 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       Object.assign(job,{state:'failed',reason:error,code});
     }).finally(()=>{ busy=false; scheduleIdle(); });
     return {...job};
+  }
+  async function decideImport(data) {
+    check(data.confirm === true && ['import','discard'].includes(data.action),'请确认如何处理上次同步的岗位');
+    check(!busy && importing?.state !== 'reading','正在同步或处理其他操作，请稍后再试');
+    identify({runId:data.id});
+    try {
+      return await withApplyLock(env,()=>{
+        const counts = resolveImport(env,workspace.history,data.id,data.action);
+        importing = {id:data.id,state:counts?'done':'discarded',partial:true,counts};
+        return {...importing};
+      });
+    } catch (err) {
+      if (/^已有投递在执行/.test(err.message)) throw new InputError('本机正在执行其他任务，请稍后再处理临时结果');
+      throw err;
+    }
   }
   function syncBlock() {
     if (tasks.active()) return {view:'tasks',reason:'自动海投正在使用专用浏览器。请等海投结束，或先到任务中心暂停，再同步会话。'};
@@ -316,15 +341,24 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/workbench': {
         const errors=[];
         const rows=listWorkbench(env,workspace.history(),message=>errors.push(message));
-        return {rows,importStatus:importing,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
+        let status;
+        try { status=importStatus(); }
+        catch (err) {
+          if (!(err instanceof WorkbenchError)) throw err;
+          return {rows,warning:err.message};
+        }
+        return {rows,importStatus:status,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
       }
       case '/api/workbench/import':
         check(data.confirm === true,'请在投递工作台确认同步 BOSS 历史投递');
         return startImport();
-      case '/api/workbench/import-status':
-        check(importing && data.id === importing.id,'本次同步已结束或管理台已重启，请刷新工作台');
-        if (data.cancel === true && importing.state === 'reading') importing.cancelling = true;
-        return {...importing};
+      case '/api/workbench/import-decision': return decideImport(data);
+      case '/api/workbench/import-status': {
+        const status=importStatus();
+        check(status && data.id === status.id,'本次同步已结束或管理台已重启，请刷新工作台');
+        if (data.cancel === true && importing?.state === 'reading') importing.cancelling = true;
+        return status.state === 'reading' ? {...importing} : status;
+      }
       case '/api/workbench/save': return saveWorkbench(env,data,workspace.history);
       case '/api/applications/preview': return applications.preview(data);
       case '/api/applications/start':

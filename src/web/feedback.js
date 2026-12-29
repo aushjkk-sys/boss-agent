@@ -80,6 +80,7 @@ const names = {
   'exceptions/log':'读取异常日志',
   'workbench':'读取投递工作台','workbench/save':'保存投递记录',
   'workbench/import':'同步 BOSS 历史投递','workbench/import-status':'查看历史投递同步进度',
+  'workbench/import-decision':'处理历史投递临时结果',
   'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/control':'操作任务','tasks/list':'刷新任务进度',
   'tasks/extract':'提取关键词','ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
   'applications/preview':'生成海投预览','applications/start':'启动海投','applications/next':'确认投递结果',

@@ -1,7 +1,7 @@
 import { textProgress } from './delivery.js';
 const $ = id => document.getElementById(id);
 const names = {
-  'workbench/import':'同步 BOSS 历史投递',
+  'workbench/import':'同步 BOSS 历史投递','workbench/import-decision':'处理历史投递临时结果',
   'followups/next':'HR 跟进', 'followups/preview':'跟进预览', 'followups/sync':'同步会话',
   'applications/next':'一键海投', 'applications/preview':'海投预览', 'applications/start':'启动海投',
   'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/extract':'提取关键词','tasks/control':'任务操作',

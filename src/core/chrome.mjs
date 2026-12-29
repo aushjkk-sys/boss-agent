@@ -127,7 +127,8 @@ export async function waitForDevtools(port, { timeoutMs = 15000, fetchImpl = fet
   let lastError;
   while (Date.now() < deadline) {
     try {
-      const res = await fetchImpl(`http://127.0.0.1:${port}/json/version`);
+      const res = await fetchImpl(`http://127.0.0.1:${port}/json/version`,
+        { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
       if (res.ok) return await res.json();
     } catch (err) {
       lastError = err;

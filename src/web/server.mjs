@@ -165,12 +165,26 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     if (busy) return {reason:'专用浏览器正在处理其他操作，结束后即可同步会话。'};
     return null;
   }
+  // A passive check never creates or navigates a tab. Share only in-flight
+  // reads across dashboards, without taking the lock needed for user actions.
+  let checkingConnection;
+  function connection() {
+    if (checkingConnection) return checkingConnection;
+    const read = Promise.resolve().then(() => handlers.boss_doctor({}, { env, passive:true }))
+      .catch(err => { failure('boss_doctor',err); throw new InputError(browserError(err)); })
+      .finally(() => { if (checkingConnection === read) checkingConnection = undefined; });
+    checkingConnection = read;
+    return read;
+  }
   async function browser(name, params = {}) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
     try { return await handlers[name](params, { env }); }
     catch (err) { failure(name,err); throw new InputError(browserError(err)); }
-    finally { busy = false; }
+    finally {
+      if (name === 'boss_login') checkingConnection = undefined;
+      busy = false;
+    }
   }
 
   async function api(route, data) {
@@ -348,7 +362,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       case '/api/connection':
       case '/api/login': {
-        const state = await browser(route === '/api/login' ? 'boss_login' : 'boss_doctor');
+        const state = await (route === '/api/login' ? browser('boss_login') : connection());
         return { loggedIn: !!state.loggedIn, open: !!(state.devtoolsAlive || state.port) };
       }
       case '/api/search': {

@@ -26,12 +26,14 @@ export class LoginRequiredError extends Error {
 }
 
 /** True when the loaded page shows the guest "登录/注册" header. */
-export async function pageRequiresLogin(port, { timeoutMs = 5000 } = {}) {
-  const page = await ensurePage(port, { url: 'https://www.zhipin.com/web/geek/jobs' });
+export async function pageRequiresLogin(port, { timeoutMs = 5000, passive = false } = {}) {
+  const page = await ensurePage(port, { url: 'https://www.zhipin.com/web/geek/jobs', create: !passive, timeoutMs });
+  if (!page) return false; // The dedicated profile can still hold a login with no BOSS tab.
   const cdp = new CDP();
   await cdp.open(page.wsUrl, { timeoutMs });
   try {
-    const r = await evalJs(cdp, "!!document.querySelector('.header-login-btn')", { timeoutMs });
+    const r = await evalJs(cdp, `[...document.querySelectorAll('.header-login-btn')].some(el =>
+      el.getClientRects().length && getComputedStyle(el).visibility === 'visible')`, { timeoutMs });
     return r === true;
   } finally {
     cdp.close();
@@ -80,8 +82,8 @@ export async function waitForLogin({
 }
 
 /** Read cookies at browser level so it works without an open zhipin tab. */
-export async function readCookies(port, { fetchImpl = fetch, timeoutMs = 3000 } = {}) {
-  const res = await fetchImpl(`http://127.0.0.1:${port}/json/version`);
+export async function readCookies(port, { fetchImpl = fetch, timeoutMs = 3000, passive = false } = {}) {
+  const res = await fetchImpl(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`DevTools /json/version failed: HTTP ${res.status}`);
   const version = await res.json();
   const cdp = new CDP();
@@ -90,8 +92,9 @@ export async function readCookies(port, { fetchImpl = fetch, timeoutMs = 3000 } 
     try {
       const r = await cdp.send('Storage.getCookies', {}, { timeoutMs });
       return r?.cookies || [];
-    } catch {
-      const page = await ensurePage(port, { url: 'https://www.zhipin.com/' });
+    } catch (err) {
+      const page = await ensurePage(port, { fetchImpl, create: !passive, timeoutMs });
+      if (!page) throw err;
       const pageCdp = new CDP();
       await pageCdp.open(page.wsUrl, { timeoutMs });
       try {

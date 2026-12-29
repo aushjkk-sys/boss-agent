@@ -132,15 +132,15 @@ export class CDP {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const base = (port) => `http://127.0.0.1:${port}`;
 
-export async function listTargets(port, { fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(`${base(port)}/json/list`);
+export async function listTargets(port, { fetchImpl = fetch, timeoutMs = 10000 } = {}) {
+  const res = await fetchImpl(`${base(port)}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`DevTools /json/list failed: HTTP ${res.status}`);
   return res.json();
 }
 
 /** A pinned run must never follow the foreground tab or create a replacement. */
-export async function ensurePage(port, { url = 'https://www.zhipin.com/', pageId, fetchImpl = fetch } = {}) {
-  const targets = await listTargets(port, { fetchImpl });
+export async function ensurePage(port, { url = 'https://www.zhipin.com/', pageId, fetchImpl = fetch, create = true, timeoutMs } = {}) {
+  const targets = await listTargets(port, { fetchImpl, timeoutMs });
   const page = targets.find(t => t.type === 'page' && (!pageId || t.id === pageId) &&
     URL.canParse(t.url) && new URL(t.url).origin === 'https://www.zhipin.com');
   if (pageId) {
@@ -151,6 +151,7 @@ export async function ensurePage(port, { url = 'https://www.zhipin.com/', pageId
     if (!/^\/(?:job_detail\/|web\/geek\/(?:jobs|chat)\/?$)/.test(path)) throw new Error('原 BOSS 标签页已切换到其他页面');
   }
   if (page) return { id: page.id, wsUrl: page.webSocketDebuggerUrl };
+  if (!create) return null;
   const res = await fetchImpl(`${base(port)}/json/new?url=${encodeURIComponent(url)}`, { method: 'PUT' });
   if (!res.ok) throw new Error(`DevTools /json/new failed: HTTP ${res.status}`);
   const fresh = await res.json();

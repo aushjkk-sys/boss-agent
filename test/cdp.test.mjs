@@ -2,6 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CDP, ensurePage, evalJs } from '../src/core/cdp.mjs';
 
+test('后台检查登录只查找现有 BOSS 标签，不创建页面或接管其他站点',async()=>{
+  const calls=[], targets=[{type:'page',url:'https://www.zhipin.com.example.org/'}];
+  const options={create:false,fetchImpl:async url=>{
+    calls.push(url);
+    return {ok:true,json:async()=>targets};
+  }};
+  assert.equal(await ensurePage(9999,options),null);
+  targets.push({type:'page',id:'login',url:'https://www.zhipin.com/web/user/',webSocketDebuggerUrl:'ws://test/login'});
+  assert.deepEqual(await ensurePage(9999,options),{id:'login',wsUrl:'ws://test/login'});
+  assert.deepEqual(calls,Array(2).fill('http://127.0.0.1:9999/json/list'));
+});
+
 test('前台切到别的标签页仍连接原任务页，关闭或跳转后不新建、不接管其他标签页',async()=>{
   const page=(id,url)=>({type:'page',id,url,webSocketDebuggerUrl:'ws://test/'+id});
   const home='https://www.zhipin.com';

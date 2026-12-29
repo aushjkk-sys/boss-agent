@@ -368,11 +368,14 @@ const MCP_TOOL_HANDLERS = {
       try {
         await waitForDevtools(rt.port, { timeoutMs: 1200 });
         devtoolsAlive = true;
-        const cookies = await readCookies(rt.port, { timeoutMs: 2000 });
-        if (!hasLoginCookie(cookies)) {
+        const passive = ctx.passive === true;
+        const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive });
+        const scoped = passive ? cookies.filter(c => c.value && /(^|\.)zhipin\.com$/i.test(c.domain || '')) : cookies;
+        if (!hasLoginCookie(scoped)) {
           loginState = '未登录（调用 boss_login）';
         } else {
-          const needsLogin = await pageRequiresLogin(rt.port).catch(() => false);
+          const needsLogin = passive ? await pageRequiresLogin(rt.port, { passive, timeoutMs: 2000 })
+            : await pageRequiresLogin(rt.port).catch(() => false);
           loggedIn = !needsLogin;
           loginState = needsLogin ? '登录态已失效（重新调用 boss_login）' : '已登录';
         }

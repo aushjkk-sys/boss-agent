@@ -402,6 +402,31 @@ test('本地简历编辑和投递记录查询相互独立，不返回招聘备�
   assert.equal((await api('resume')).text,'简介\n工作经历\n');
 });
 
+test('多个管理台合并并发登录检查，不占用浏览器操作锁，打开登录窗口后不复用旧检查',async t=>{
+  let finish, reads=0;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const {api,server}=await setup(t,{
+    boss_doctor:async (_,ctx)=>{
+      assert.equal(ctx.passive,true);
+      if (++reads===1) await pending;
+      return {loggedIn:true,devtoolsAlive:true};
+    },
+    boss_login:async()=>({loggedIn:false,port:1234}),
+  });
+  let received=0;
+  const both=new Promise(resolve=>server.on('request',req=>{
+    if (req.url==='/api/connection') req.once('end',()=>{if (++received===2) setImmediate(resolve);});
+  }));
+  const checks=Promise.all([api('connection'),api('connection')]);
+  try {
+    await both;
+    assert.equal(reads,1);
+    assert.deepEqual(await api('login'),{loggedIn:false,open:true});
+    assert.deepEqual(await api('connection'),{loggedIn:true,open:true});
+    assert.equal(reads,2);
+  } finally { finish(); await checks; }
+});
+
 test('搜索和读取 JD 只调用白名单处理器，校验组合上限、数据来源和岗位 ID', async t => {
   const calls = [];
   const { api } = await setup(t,{

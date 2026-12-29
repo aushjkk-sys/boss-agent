@@ -11,6 +11,7 @@ const directory = env => join(dataDir(env),'workbench');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const manualKey = key => typeof key === 'string' && key.startsWith('manual-') && uuid.test(key.slice(7));
 const bossKey = id => 'boss-' + createHash('sha256').update(id).digest('hex');
+const jobUrl = id => 'https://www.zhipin.com/job_detail/' + encodeURIComponent(id) + '.html';
 const file = (env,key) => join(directory(env),key + '.json');
 
 function text(value, label, max, required=false) {
@@ -38,14 +39,20 @@ function manualFields(data) {
     salary:text(data.salary,'薪资',100), url };
 }
 
-function progress(data) {
+function importedFields(data,jobId) {
+  return { imported:true, jobId, channel:'BOSS 自动导入', url:jobUrl(jobId),
+    company:text(data.company,'公司名称',120,true), title:text(data.title,'岗位名称',160),
+    city:text(data.city,'工作地点',100), salary:text(data.salary,'薪资',100) };
+}
+
+function progress(data,optionalDate=false) {
   const stage = text(data.stage,'进度',20,true);
   check(stageName(stage) && !isDeliveryOnly(stage),'请选择有效的求职进度');
   const failedAt = stage === 'failed' ? text(data.failedAt,'未通过环节',20) : '';
   check(!failedAt || (stageName(failedAt) && !isDeliveryOnly(failedAt) && !isClosed(failedAt) && !isOffer(failedAt)),
     '请选择有效的未通过环节');
-  const appliedOn = text(data.appliedOn,'投递日期',10,true);
-  check(validDate(appliedOn),'请填写有效的投递日期');
+  const appliedOn = text(data.appliedOn,'投递日期',10,!optionalDate);
+  check(!appliedOn || validDate(appliedOn),'请填写有效的投递日期');
   const nextAt = isClosed(stage) ? '' : text(data.nextAt,'下次安排时间',16);
   check(!nextAt || (validDate(nextAt.slice(0,10)) && /^T([01]\d|2[0-3]):[0-5]\d$/.test(nextAt.slice(10))),
     '请填写有效的下次安排时间');
@@ -69,11 +76,14 @@ function decode(key,row) {
     }
     check(value?.version === 1 && value.key === key && uuid.test(value.revision) && Array.isArray(value.events) &&
       value.events.length && Number.isFinite(Date.parse(value.updatedAt)), '记录格式错误');
+    const imported = value.imported === true;
+    if (imported) check(typeof value.jobId === 'string' && value.jobId && key === bossKey(value.jobId),'岗位编号不一致');
     const events = value.events.map(e => {
       check(typeof e.at === 'string' && Number.isFinite(Date.parse(e.at)),'进度历史格式错误');
-      return eventFor(e.at,progress({...e,appliedOn:value.appliedOn}));
+      return eventFor(e.at,progress({...e,appliedOn:value.appliedOn},imported));
     });
-    const fields = { ...(manualKey(key) && manualFields(value)), ...progress(value) };
+    const fields = { ...(manualKey(key) && manualFields(value)), ...(imported && importedFields(value,value.jobId)),
+      ...progress(value,imported) };
     check(events.at(-1).stage === fields.stage && events.at(-1).archived === fields.archived,'进度历史不一致');
     return { key, revision:value.revision, updatedAt:value.updatedAt, ...fields, events };
   } catch {
@@ -110,7 +120,7 @@ function fromBoss(job) {
   const key = bossKey(job.id);
   const stage = job.status;
   return { key, manual:false, revision:'', channel:'BOSS 直聘', jobId:job.id, company:job.company, title:job.title,
-    city:job.area || job.city, salary:job.salary, url:'https://www.zhipin.com/job_detail/' + encodeURIComponent(job.id) + '.html',
+    city:job.area || job.city, salary:job.salary, url:jobUrl(job.id),
     status:job.status, greetingProgress:job.greetingProgress, stage, updatedAt:job.updatedAt,
     appliedOn:localDay(new Date(job.updatedAt)), archived:false, events:[] };
 }
@@ -129,7 +139,7 @@ export function listWorkbench(env,jobs,onDamaged) {
   for (const row of savedRows) {
     const key = row.id;
     const original = rows.get(key);
-    if (!original && !manualKey(key)) continue;
+    if (!original && !manualKey(key) && !/^boss-[a-f0-9]{64}$/.test(key)) continue;
     let saved;
     try { saved = row.body === undefined ? read(env,key,null) : decode(key,row); }
     catch (err) {
@@ -138,11 +148,11 @@ export function listWorkbench(env,jobs,onDamaged) {
       rows.delete(key);
       continue;
     }
-    if (!saved) continue;
+    if (!saved || (!original && !manualKey(key) && !saved.imported)) continue;
     // If an external import marks a contact uncertain, always surface that
     // warning. Its saved career history remains intact.
     rows.set(key, original ? { ...original, ...saved,
-      ...(isDeliveryOnly(original.status) && {stage:original.status}) } : { ...saved, manual:true });
+      ...(isDeliveryOnly(original.status) && {stage:original.status}) } : { ...saved, manual:manualKey(key) });
   }
   return [...rows.values()].sort((a,b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
@@ -158,14 +168,16 @@ export function saveWorkbench(env,data,history) {
   const manual = manualKey(key);
   check(manual || (typeof key === 'string' && /^boss-[a-f0-9]{64}$/.test(key)), '投递记录编号无效');
   return withDatabase(env,db => {
-    if (!manual) {
-      const job = history().find(j => j.id && bossKey(j.id) === key);
-      check(job && ['applied','interview'].includes(job.status), '该 BOSS 记录尚未确认投递或已变化，请刷新后核实');
-    }
-    const fields = { ...(manual && manualFields(data)), ...progress(data) };
     const build = () => {
       const old = read(env,key,db);
+      if (!manual) {
+        const job = history().find(j => j.id && bossKey(j.id) === key);
+        check(job ? ['applied','interview'].includes(job.status) : old?.imported,
+          '该 BOSS 记录尚未确认投递或已变化，请刷新后核实');
+      }
       check(revision === (old?.revision || ''), '这条记录已在其他窗口更新，请刷新工作台后再编辑');
+      const fields = { ...(manual && manualFields(data)), ...(old?.imported && importedFields({...old,...data},old.jobId)),
+        ...progress(data,old?.imported) };
       if (old && Object.keys(fields).every(field => old[field] === fields[field])) return null;
       const updatedAt = new Date().toISOString();
       const event = eventFor(updatedAt,fields);
@@ -181,6 +193,66 @@ export function saveWorkbench(env,data,history) {
     db.prepare('INSERT INTO workbench_events VALUES (?,?,?)').run(key,events.length,JSON.stringify(events.at(-1)));
     return {key,revision:row.revision};
   }, {write:true});
+}
+
+// Imported conversations are independent workbench records. They never create a
+// delivery receipt, increment usage or modify a first-contact reservation.
+export function insertImportedJobs(env,positions,history) {
+  return withDatabase(env,db=>{
+    const index = workbenchIndex(listWorkbench(env,history()));
+    const put = db?.prepare('INSERT INTO workbench VALUES (?,?,1)');
+    const append = db?.prepare('INSERT INTO workbench_events VALUES (?,1,?)');
+    const exists = db?.prepare('SELECT 1 FROM workbench WHERE id=?');
+    let added = 0;
+    for (const position of positions) {
+      const {jobId,appliedOn} = position;
+      const key = bossKey(jobId);
+      if (index.ids.has(jobId) || index.matchesManual(position) || exists?.get(key)) continue;
+      const at = new Date().toISOString();
+      const fields = progress({stage:'applied',appliedOn},true);
+      const row = {version:1,key,revision:randomUUID(),updatedAt:at,...importedFields(position,jobId),...fields};
+      const event = eventFor(at,fields);
+      if (db) {
+        put.run(key,JSON.stringify(row));
+        append.run(key,JSON.stringify(event));
+      } else {
+        // Recheck under the same exclusive writer guard as an ordinary edit.
+        const saved = saveLegacy(env,key,'',()=>read(env,key,null) ? null : {...row,events:[event]});
+        if (!saved.revision) continue;
+      }
+      index.ids.add(jobId);
+      added++;
+    }
+    return added;
+  },{write:true});
+}
+
+function linkedJobId(url) {
+  try {
+    const parsed = new URL(url);
+    if (!/(^|\.)zhipin\.com$/i.test(parsed.hostname)) return '';
+    const match = /^\/job_detail\/([^/]+)\.html\/?$/.exec(parsed.pathname);
+    return match ? decodeURIComponent(match[1]) : '';
+  } catch { return ''; }
+}
+
+export function workbenchIndex(rows) {
+  const ids = new Set(), byName = new Map();
+  const normalize = value => (value || '').normalize('NFKC').replace(/\s/g,'').toLowerCase();
+  const signature = row => JSON.stringify([normalize(row.company),normalize(row.title)]);
+  for (const row of rows) {
+    const id = row.jobId || linkedJobId(row.url);
+    if (id) ids.add(id);
+    else if (row.manual && row.company && row.title) {
+      const key = signature(row);
+      if (!byName.has(key)) byName.set(key,new Set());
+      byName.get(key).add(normalize(row.city));
+    }
+  }
+  return {ids,matchesManual(row) {
+    const cities = byName.get(signature(row));
+    return !!cities && (!row.city || cities.has('') || cities.has(normalize(row.city)));
+  }};
 }
 
 function saveLegacy(env,key,revision,build) {

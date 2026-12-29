@@ -1,6 +1,6 @@
 {
   "name": "dsh-boss-job",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Local job application dashboard for BOSS 直聘 with job filters, recruiter follow-ups, multi-channel interview tracking, optional AI, CLI, Skill and MCP.",
   "type": "module",
   "main": "./src/index.mjs",

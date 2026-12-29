@@ -45,8 +45,6 @@ for %%N in ("%NODE_EXE%") do set "PATH=%%~dpN;%PATH%"
 if exist "%DEST%" goto existing
 echo [2/3] 正在下载 Gitee 上的 Boss Agent。
 
-echo 首次登录请使用有仓库权限的 Gitee 账号。
-
 echo 安装位置 "%DEST%"
 set "RANDOM="
 set /a STAGING_TRIES=0
@@ -133,7 +131,7 @@ echo https://nodejs.org/zh-cn/download
 goto failed
 
 :clone_error
-echo 下载失败。请检查网络，确认已接受仓库邀请，并使用有权限的 Gitee 账号登录 Git。
+echo 下载失败。请检查网络连接，并确认下方仓库地址可以访问。
 
 echo 仓库地址 %REPO%
 

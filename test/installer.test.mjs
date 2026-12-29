@@ -52,6 +52,7 @@ test('单独分发的安装脚本固定使用 Gitee master，不写入令牌、�
   assert.doesNotMatch(body,/(?<!\r)\n/);
   assert.ok(body.includes('REPO='+origin));
   assert.match(body,/clone --branch master/);
+  assert.doesNotMatch(body,/仓库邀请|接受邀请|有仓库权限|登录 Git|Gitee 账号|私有仓库/);
   assert.doesNotMatch(body,/git (?:pull|reset|clean)|--force|https:\/\/[^/\s]+@|credential\.helper|executionpolicy/i);
   assert.match(body,/Git\.Git/);
   assert.match(body,/OpenJS\.NodeJS\.LTS/);
@@ -92,8 +93,9 @@ test('下载被拒或仓库不完整时不启动、不占用正式安装目录�
   const f = fixture(t);
   const rejected = f.run({GIT_ALLOW_PROTOCOL:'none'});
   assert.equal(rejected.status,1,rejected.stdout+rejected.stderr);
-  assert.match(rejected.stdout,/下载失败.*仓库邀请/);
+  assert.match(rejected.stdout,/下载失败。请检查网络连接.*仓库地址/);
   assert.ok(rejected.stdout.includes('仓库地址 '+origin));
+  assert.match(rejected.stdout,/重新双击本脚本即可重试/);
   assert.equal(existsSync(f.dest),false);
   f.git(f.source,'rm','-q','src/cli.mjs');
   f.git(f.source,'commit','-qm','incomplete');

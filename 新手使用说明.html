@@ -74,13 +74,14 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <blockquote>
 <p><strong>练习时先记住这条界线。</strong> 「搜索岗位」「一键海投」「核对并启动」「预览跟进消息」都可以停在查看阶段。看到「确认投递」「确认启动海投」「确认后台发送」时，练习就点「取消」或右上角的 ×。点了确认，真实招聘者就可能收到消息。</p>
 </blockquote>
+<p>开始前请阅读<a href="https://gitee.com/cccrobin/boss-agent/blob/master/PRIVACY.md" target="_blank" rel="noopener noreferrer">隐私政策</a>和<a href="https://gitee.com/cccrobin/boss-agent/blob/master/RISKS.md" target="_blank" rel="noopener noreferrer">使用风险说明</a>。自动访问平台可能受到限制。只想试用时，完成第 4 步的本地练习即可，全程无需登录 BOSS。</p>
 </header>
 <section id="start"><h2><span>01</span>安装和启动</h2>
-<h3>收到「一键安装」文件，走这条路最快</h3>
+<h3>Windows 首次安装，只需下载一个文件</h3>
 <ol>
-<li>准备好 Edge 或 Chrome。私有仓库需要先接受分享者的 Gitee 邀请。请分享者把 <code>一键安装.bat</code> 单独发给你。收到只含脚本的压缩包时，右键选「全部解压缩」。</li>
+<li>准备好 Edge 或 Chrome。打开 <a href="https://gitee.com/cccrobin/boss-agent/blob/master/一键安装.bat" target="_blank" rel="noopener noreferrer">Gitee 上的一键安装.bat</a>，下载文件。请确认文件名是 <code>一键安装.bat</code>，不要把网页另存为脚本。如果拿到的是压缩包，先右键选「全部解压缩」。</li>
 <li>把 <code>一键安装.bat</code> 放在桌面，双击它。Windows 可能只显示「一键安装」。如果提示缺少 Git 或 Node.js，按 <code>Y</code> 同意用 WinGet 安装，按系统提示完成操作。若只显示下载网址，就按网址安装缺少的软件，再双击脚本。</li>
-<li>如果下载时弹出登录窗口，请使用接受邀请的 Gitee 账号。看到管理台后，把命令窗口最小化，直接跳到下面的<strong>第 4 步</strong>。安装和启动本身不会投递或发消息。</li>
+<li>脚本会从 Gitee 下载项目并运行「一键启动」。看到管理台后，把命令窗口最小化，直接跳到下面的<strong>第 4 步</strong>。安装和启动本身不会投递或发消息。若下载失败，先检查网络和窗口中的仓库地址，再双击重试。</li>
 </ol>
 <p>以后双击桌面上的同一个文件就能重开。要找项目文件夹，按 <code>Win + E</code>，把 <code>%LOCALAPPDATA%\BossAgent</code> 粘贴到地址栏并回车。这个安装方式支持管理台自动更新。若提示同名目录有问题，请先保留原文件，核对窗口显示的路径。</p>
 <p><strong>已经有完整项目的用户</strong>可以直接看第 3 步。想自行下载安装时，请从第 1 步开始。</p>
@@ -95,7 +96,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <div class="snippet cmd"><div><span>粘到 PowerShell，按回车</span><button type="button" class="copy" aria-live="polite">复制命令</button></div><pre><code>git clone https://gitee.com/cccrobin/boss-agent.git</code></pre></div>
 <p><strong>用 ZIP 下载，手动换版本</strong></p>
 <ol>
-<li>已经拿到新手包或项目 ZIP 压缩包，就直接看下一步。否则打开 <a href="https://gitee.com/cccrobin/boss-agent" target="_blank" rel="noopener noreferrer">本项目的 Gitee 仓库</a>，在「克隆/下载」里找「下载 ZIP」。需要登录时按页面提示操作。找不到下载入口或没有权限，可以向分享者索取最新正式版压缩包。</li>
+<li>打开<a href="https://gitee.com/cccrobin/boss-agent" target="_blank" rel="noopener noreferrer">本项目的 Gitee 仓库</a>，在「克隆/下载」里选择「下载 ZIP」。已经拿到项目 ZIP 压缩包时直接看下一步。</li>
 <li>按 <code>Win + E</code> 打开文件资源管理器，点左侧「下载」。找到压缩包，右键选「全部解压缩」或「全部提取」，再点「提取」。把解压后的文件夹放到长期使用的位置，例如「文档」。</li>
 <li>打开解压后的文件夹。如果里面只有一个文件夹，就再打开一层。<strong>同时看到 <code>src</code>、<code>skills</code> 和 <code>package.json</code> 的这一层就是项目文件夹。</strong> Windows 隐藏扩展名时，最后一个文件可能只显示为 <code>package</code>。</li>
 </ol>

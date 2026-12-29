@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireApplyLock, applyOwner } from './apply-lock.mjs';
 import { dataDir } from './paths.mjs';
-import { record } from './diagnostics.mjs';
-import { publicRelease, remoteReason } from './update-remote.mjs';
+import { currentTrace, record } from './diagnostics.mjs';
+import { publicRelease, receiveProgress, remoteReason } from './update-remote.mjs';
 import { changesBetween, compareVersions, latestRelease, parseChangelog, releaseInbox, stable, UpdateError } from './releases.mjs';
 export { compareVersions, latestRelease, UpdateError };
 
@@ -23,15 +23,17 @@ const check = (ok, reason) => { if (!ok) throw new UpdateError(reason); };
 const taskBusy = '有投递、跟进或其他操作尚未结束，请在空闲时更新';
 const notClone = '没有找到本项目的 Git 仓库，请用 Git 克隆 Gitee 项目后再更新';
 
-export async function runGit(root,args) {
+export async function runGit(root,args,onReceive) {
   const env = {...process.env, GIT_TERMINAL_PROMPT:'0', GCM_INTERACTIVE:'never',
     GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'};
   for (const key of ['GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY']) delete env[key];
   // The config override also works before Git learned merge --no-autostash.
-  const {stdout} = await exec('git',['-c','submodule.recurse=false','-c','merge.autoStash=false',...args],{
+  if (onReceive) Object.assign(env,{LC_ALL:'C',LANGUAGE:'C'});
+  const job = exec('git',['-c','submodule.recurse=false','-c','merge.autoStash=false',...args],{
     cwd:root,env,windowsHide:true,timeout:args[0]==='fetch' ? 60000 : 12000,maxBuffer:2*1024*1024,
   });
-  return stdout.trimEnd();
+  if (onReceive) job.child.stderr?.on('data',receiveProgress(onReceive));
+  return (await job).stdout.trimEnd();
 }
 
 // No URL, directory, refspec, shell or command is supplied by the browser.
@@ -58,6 +60,16 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     }
   }
   let pending, release, checkedAt, issue='', blocked='', token='', installing=false, installed='';
+  let progress;
+  function step(stage,startedAt=progress?.startedAt ?? now()) {
+    progress={stage,startedAt};
+  }
+  function snapshot() {
+    return progress && {...progress,elapsedMs:progress.elapsedMs ?? Math.max(0,now()-progress.startedAt)};
+  }
+  function failed() {
+    progress={...snapshot(),failed:true,trace:currentTrace()};
+  }
   // The worker that installed this version has just verified the remote.
   if (mode==='idle' && justUpdated===current) checkedAt=now();
   const call = (...args) => git(root,args);
@@ -81,7 +93,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     return {current, latest:release?.tag, checkSource:release?.source, available:available(), mode, checkedAt, checking:!!pending, justUpdated:justUpdated===current,
       waitingForIdle:mode==='idle' && waiting,
       nextCheckInMs:mode==='manual' ? null : checkDelay(), checkOnReturn:mode!=='manual' && checkDelay(true)===0,
-      installing, installed, issue:issue || settingsIssue, blocked:reason, managed, notesPending:inbox.pending(),
+      installing, installed, progress:snapshot(), issue:issue || settingsIssue, blocked:reason, managed, notesPending:inbox.pending(),
       token:available() && !issue && !reason && !pending && !installing ? token : ''};
   }
   function save(value) {
@@ -193,6 +205,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
   async function inspect({force=false,foreground=false}={}) {
     if (pending) { await pending; return status(); }
     if (installing || installed || (!force && (mode==='manual' || checkDelay(foreground)>0))) return status();
+    step('check',now());
     pending = (async()=>{
       try {
         const next = await remote();
@@ -200,16 +213,21 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
         release = next;
         issue = blocked = '';
         if (available()) {
+          step('prepare');
           try { await verifyCheckout(); }
           catch (err) { blocked = err instanceof UpdateError ? err.message : '无法核对 Git 工作区，请检查本地仓库'; }
         }
-        record('updates.checked','ok',{result:release.tag,transport:release.source});
+        record('updates.checked',blocked ? 'warn' : 'ok',{result:release.tag,transport:release.source,reason:blocked || undefined});
       } catch (err) {
         release = undefined;
         token = blocked = '';
         issue = err instanceof UpdateError ? err.message : '未能核实更新来源，请检查本地项目目录和 Git 安装';
         record('updates.checked','warn',{reason:issue});
-      } finally { checkedAt=now(); }
+      } finally {
+        checkedAt=now();
+        if (issue || blocked) failed();
+        else progress=undefined;
+      }
     })();
     try { await pending; } finally { pending=null; }
     return status();
@@ -220,6 +238,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       approved===token && confirm===true,'请先检查新版本，再确认本次更新');
     check(!occupied(),taskBusy);
     installing=true;
+    step('prepare',now());
     const target=release;
     let lease;
     try {
@@ -231,12 +250,15 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       const tag='refs/tags/'+target.tag;
       // Verify the downloaded tag before creating a local ref. A tag moved
       // in transit must not leave a conflicting local tag behind.
+      step('download');
       try {
-        await call('fetch','--no-tags','--no-recurse-submodules','origin',
-          tag,'refs/heads/master:refs/remotes/origin/master');
+        const transfer=progress;
+        await git(root,['fetch','--progress','--no-tags','--no-recurse-submodules','origin',
+          tag,'refs/heads/master:refs/remotes/origin/master'],percent=>{ transfer.downloadPercent=percent; });
       } catch (err) {
         throw new UpdateError('已查到 '+target.tag+'，但 Git 下载失败：'+remoteReason(err)+'。当前版本未更改。');
       }
+      step('install');
       check(await call('rev-parse','FETCH_HEAD')===target.object &&
         await call('rev-parse','FETCH_HEAD^{commit}')===target.commit,'下载的版本与预览不一致，请重新检查');
       const ancestor=(a,b)=>call('merge-base','--is-ancestor',a,b).then(()=>true,()=>false);
@@ -255,13 +277,15 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       check(await call('rev-parse','HEAD')===target.commit && readPackage(root).version===pkg.version,
         'Git 操作已结束，请核对本地版本并重新启动管理台');
       installed=target.tag;
+      step('restart');
       inbox.installed(installed);
       record('updates.installed','ok',{result:installed});
       return {...status(),installing:false};
     } catch (err) {
+      failed();
       blocked=err instanceof UpdateError ? err.message : 'Git 无法完成更新。请检查网络、仓库权限和本地标签，再重新检查版本';
       token='';
-      record('updates.install','warn',{reason:blocked});
+      record('updates.install','warn',{reason:blocked,step:progress.stage,elapsedMs:progress.elapsedMs});
       throw new UpdateError(blocked);
     } finally { installing=false; lease?.release(); }
   }

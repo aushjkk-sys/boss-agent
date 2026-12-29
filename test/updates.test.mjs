@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { acquireApplyLock } from '../src/core/apply-lock.mjs';
 import { createUpdater, latestRelease, runGit } from '../src/core/updates.mjs';
-import { publicRelease, remoteReason } from '../src/core/update-remote.mjs';
+import { publicRelease, receiveProgress, remoteReason } from '../src/core/update-remote.mjs';
 import { readDiagnostics } from '../src/core/diagnostics.mjs';
 import { changesBetween, parseChangelog, releaseInbox } from '../src/core/releases.mjs';
 import { startWeb } from '../src/web/server.mjs';
@@ -49,14 +49,14 @@ function fixture(t) {
   local('config','core.autocrlf','false');
   local('remote','set-url','origin',origin);
   const calls = [];
-  function git(dir,args) {
+  function git(dir,args,onReceive) {
     assert.equal(dir,root);
     calls.push(args);
     if (['ls-remote','fetch'].includes(args[0])) {
       assert.ok(args.includes('origin'));
       args = args.map(arg=>arg==='origin' ? source : arg);
     }
-    return runGit(dir,args);
+    return runGit(dir,args,onReceive);
   }
   const options = {root,git,env,request:async()=>{throw new Error('offline');}};
   function changelog(text) {
@@ -76,6 +76,26 @@ function wireRefs(lines) {
     lines.map(line=>frame(line.replace('\t',' ')+'\n')).join('')+'0000';
 }
 const response = data=>new Response(data,{headers:{'content-type':media}});
+
+test('只读取本地 Git 接收对象的百分比，忽略远端输出、乱码、重复和跨块回退',()=>{
+  const rows=[];
+  const write=receiveProgress(value=>rows.push(value));
+  write('remote: Counting objects: 100%\rremote: Receiving objects: 70%\nReceiv');
+  write('ing objects:   0% (0/113)\rReceiving objects:  3');
+  write('7% (42/113)\rReceiving objects:  35%\rReceiving objects: 37%\n');
+  write('Receiving objects: 120%\rReceiving objects: 100% (113/113), done.\nResolving deltas: 2%\n');
+  assert.deepEqual(rows,[0,37,100]);
+});
+
+test('真实 Git fetch 通过管道报告接收进度，下载对象不切换本地版本',async t=>{
+  const f=fixture(t), seen=[];
+  for (let i=0;i<110;i++) writeFileSync(join(f.source,'obj'+i),String(i));
+  f.publish('add','.');
+  f.release('1.3.0');
+  await runGit(f.root,['fetch','--progress','--no-tags',f.source,'master'],percent=>seen.push(percent));
+  assert.equal(seen.at(-1),100);
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+});
 
 test('公开 HTTPS 只接受完整的 Git 标签列表，不采信登录页、重定向、截断或过大的响应',async()=>{
   const data=wireRefs([hash(1)+'\trefs/heads/测试',ref(1,'v1.2.1'),ref(2,'v1.10.1'),
@@ -159,14 +179,22 @@ test('HTTPS 复查后安装仍须 Git 下载、核验注释标签和提交；下
   },request:async()=>response(wireRefs([tag+'\trefs/tags/v1.3.0',claimed+'\trefs/tags/v1.3.0^{}']))});
   const install=async()=>u.install({confirm:true,token:(await u.inspect({force:true})).token});
   await assert.rejects(install(),/Git 下载失败.*超时/);
+  const failure=u.status().progress;
+  assert.equal(failure.stage,'download');
+  assert.equal(failure.failed,true);
+  assert.deepEqual(u.status().progress,failure);
   assert.equal(f.local('rev-parse','HEAD'),f.start);
   assert.equal(existsSync(join(f.home,'apply.lock')),false);
   download=true;
   await assert.rejects(install(),/预览不一致/);
+  assert.equal(u.status().progress.stage,'install');
+  assert.equal(u.status().progress.failed,true);
   assert.equal(f.local('tag','-l','v1.3.0'),'');
   assert.equal(f.local('rev-parse','HEAD'),f.start);
   claimed=target;
   assert.equal((await install()).installed,'v1.3.0');
+  assert.equal(u.status().progress.stage,'restart');
+  assert.ok(!u.status().progress.failed);
   assert.equal(f.local('rev-parse','HEAD'),target);
 });
 
@@ -224,9 +252,12 @@ test('Git 2.20 可检查分支、隔离预览并快进更新，仍拒绝分离�
   f.local('checkout','--detach','-q',f.start);
   const detached=await u.inspect();
   assert.match(detached.blocked,/master/);
+  assert.equal(detached.progress.stage,'prepare');
+  assert.ok(detached.progress.failed);
   assert.equal(detached.token,'');
   f.local('checkout','-q','master');
   const plan=await u.inspect({force:true});
+  assert.equal(plan.progress,undefined);
   assert.ok(plan.token);
   assert.deepEqual((await u.notes()).entries.map(v=>v.tag),['v1.3.0']);
   assert.ok(scratch && !existsSync(scratch));
@@ -542,8 +573,14 @@ test('空闲时通过 Web 安装并重启，更新过程中拦截其他写操作
   let start,finish;
   const updating=new Promise(resolve=>{start=resolve;});
   const wait=new Promise(resolve=>{finish=resolve;});
-  const opts={...f.options,git:async (root,args)=>{
-    if (args[0]==='fetch') { start(); await wait; }
+  let clock=100;
+  const opts={...f.options,now:()=>clock,git:async (root,args,report)=>{
+    if (args[0]==='fetch') {
+      assert.ok(args.includes('--progress'));
+      report(46);
+      start();
+      await wait;
+    }
     return f.options.git(root,args);
   }};
   let restarted='';
@@ -555,12 +592,20 @@ test('空闲时通过 Web 安装并重启，更新过程中拦截其他写操作
   const pending=post('updates/install',{token,confirm:true});
   await Promise.race([updating,pending.then(()=>assert.fail('未开始下载就结束了安装'))]);
   try {
-    assert.equal((await post('updates/status')).installing,true);
-    assert.equal((await post('state')).startupUpdate.installing,true);
+    clock+=3700;
+    const active=await post('updates/status');
+    assert.equal(active.installing,true);
+    assert.deepEqual(active.progress,{stage:'download',startedAt:100,elapsedMs:3700,downloadPercent:46});
+    const opening=(await post('state')).startupUpdate;
+    assert.equal(opening.installing,true);
+    assert.deepEqual(opening.progress,active.progress);
     await post('resume/save',{text:'不能写入'},400);
     assert.equal(existsSync(join(f.home,'resume.md')),false);
   } finally { finish(); }
-  assert.equal((await pending).installed,'v1.3.0');
+  const completed=await pending;
+  assert.equal(completed.installed,'v1.3.0');
+  assert.equal(completed.progress.stage,'restart');
+  assert.equal(completed.progress.downloadPercent,undefined);
   await closed;
   assert.equal(restarted,'v1.3.0');
   assert.equal(f.local('rev-parse','HEAD'),target);
@@ -667,7 +712,9 @@ test('空闲检查期间更换模式不安装，工作区有改动也不会重�
   await post('updates/save',{mode:'idle'});
   try {
     await checking;
-    assert.equal((await post('updates/status')).checking,true);
+    const status=await post('updates/status');
+    assert.equal(status.checking,true);
+    assert.equal(status.progress.stage,'check');
     await post('updates/save',{mode:'auto'});
   } finally { release(); }
   const stopped=await checked(post);

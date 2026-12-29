@@ -7,6 +7,22 @@ const media = 'application/x-git-upload-pack-advertisement';
 const maxBytes = 2 * 1024 * 1024;
 const invalid = () => new UpdateError('Gitee 返回的正式标签数据不完整或格式异常');
 
+// Only the local receiver measures downloaded objects. Remote counting and
+// compression can reach 100% before a single object has been received.
+export function receiveProgress(report) {
+  let tail='', last=-1;
+  return chunk=>{
+    const lines=(tail+chunk).split(/[\r\n]/);
+    tail=lines.pop().slice(0,128);
+    for (const line of lines) {
+      const match=/^Receiving objects:\s*(\d{1,3})%/.exec(line);
+      if (!match) continue;
+      const percent=Number(match[1]);
+      if (percent>last && percent<=100) report(last=percent);
+    }
+  };
+}
+
 function advertisement(bytes) {
   const header = '001e# service=git-upload-pack\n0000';
   if (bytes.toString('utf8',0,header.length)!==header) throw invalid();

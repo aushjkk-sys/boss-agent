@@ -62,6 +62,11 @@ header { position:sticky; top:0; z-index:4; height:var(--header-height); justify
 .icon-btn:hover { background:#f0f5f7 }
 #menu { margin-left:-6px }
 .account { gap:5px }
+.repo-links { display:flex; align-items:center; gap:6px; padding-right:15px; margin-right:3px; border-right:1px solid var(--border); white-space:nowrap }
+.repo-links span { font-size:13px; margin-right:4px; color:#52677a }
+.repo-links i { color:#b67911 }
+.repo-links a { height:29px; padding:0 10px; border:1px solid #d9e2e8; border-radius:7px; color:#364f62; font-size:13px; font-weight:600 }
+.repo-links a:hover,.repo-links a:focus-visible { background:var(--mint); border-color:#addbd2; color:var(--teal-deep) }
 #exceptionSettings { color:#455e70; font-size:13px; padding:5px 9px; margin-right:5px; border-radius:6px }
 #exceptionSettings:hover { color:var(--teal-deep); background:var(--mint) }
 #exceptionForm { margin:18px 0; border:1px solid var(--border); border-radius:12px; overflow:hidden }
@@ -318,6 +323,13 @@ dialog::backdrop { background:#07192865 }
   .tools { gap:12px }
   .result-head { padding:0 19px }
 }
+@media(max-width:1200px) {
+  .repo-links { padding-right:8px; margin-right:0 }
+  .repo-links span { display:none }
+  .repo-links a { padding:0 7px }
+  .crumbs { gap:8px; white-space:nowrap }
+  #section,.slash { display:none }
+}
 @media(max-width:1000px) {
   #sidebar { transform:translateX(-100%); width:221px }
   body.menu-open #sidebar { transform:none }
@@ -325,6 +337,7 @@ dialog::backdrop { background:#07192865 }
   main { margin:0 }
 }
 @media(max-width:860px) {
+  .account .line,.account .avatar { display:none }
   .primary-fields,.advanced { grid-template-columns:1fr 1fr }
   .salary-field { grid-column:1/-1 }
   .second-row { align-items:flex-start; margin-top:15px }
@@ -342,6 +355,7 @@ dialog::backdrop { background:#07192865 }
   .tabs button[aria-pressed=true]:after { bottom:0 }
 }
 @media(max-width:720px) {
+  .repo-links { display:none }
   :root { --header-height:55px }
   header { padding:0 16px }
   #section,.slash,.account .line,.avatar { display:none }

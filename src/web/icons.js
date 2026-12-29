@@ -1,5 +1,6 @@
 // All icon geometry is local. Only predefined paths are inserted into markup.
 const shapes = {
+  star: '<path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7L12 18l-6.2 3.4 1.2-7-5.1-5 7-1Z" fill="#ffcf64"/>',
   followups: '<path d="M14 20H4a2 2 0 0 1-2-2v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2"/><circle cx="8.5" cy="6" r="3.5"/><path d="M15 4h5a2 2 0 0 1 2 2v6l-3-2h-3"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   play: '<path d="M6 4l13 8-13 8z"/>',

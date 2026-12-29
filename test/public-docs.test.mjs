@@ -33,6 +33,19 @@ test('the public documentation has local targets for its links, images and expli
   }
 });
 
+test('the dashboard header links directly to both project repositories without sharing the local URL',()=>{
+  const header = read('src/web/index.html').match(/<header>([\s\S]*?)<\/header>/)[1];
+  assert.match(header,/点个 Star/);
+  const links = [...header.matchAll(/<a\b([^>]*)>(Gitee|GitHub)<\/a>/g)];
+  assert.equal(links.length,2);
+  for (const [name,url] of [['Gitee','https://gitee.com/cccrobin/boss-agent'],['GitHub','https://github.com/aushjkk-sys/boss-agent']]) {
+    const attrs=links.find(link=>link[2]===name)?.[1];
+    assert.ok(attrs?.includes('href="'+url+'"'));
+    assert.match(attrs,/target="_blank"/);
+    assert.match(attrs,/rel="noopener noreferrer"/);
+  }
+});
+
 test('guide links open the fork’s public documents without sending the dashboard URL', () => {
   const html = read('src/web/index.html');
   const base = 'https://gitee.com/cccrobin/boss-agent';

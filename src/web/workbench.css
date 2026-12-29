@@ -1,3 +1,14 @@
+#wbSync { display:flex; align-items:center; gap:14px; margin-bottom:16px; padding:15px 20px; border-color:#bde5dc; background:#f3fcf9; color:var(--teal-deep) }
+#wbSync [role=status] { flex:1; min-width:0 }
+#wbSync strong,#wbSync span { display:block }
+#wbSync span { margin-top:4px; font-size:13px; line-height:1.65; color:#52687a; overflow-wrap:anywhere }
+#wbSync[data-state=failed] { background:#fff8ef; color:#a55620; border-color:#f1d2ae }
+#wbSync[data-state=reading] { border-left:4px solid var(--teal) }
+#wbHideSync { padding:6px; color:var(--muted) }
+#wbHideSync:hover { color:var(--ink) }
+.wb-import-info { line-height:1.8; color:#4d6072; font-size:14px }
+.wb-import-info p+p { margin-top:12px }
+.wb-import-info strong { color:var(--ink) }
 #wbOverview { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; margin-bottom:18px }
 #wbOverview button { display:grid; gap:7px; padding:15px 19px 14px; border-radius:12px; background:white; border:1px solid var(--border); text-align:left; justify-content:stretch; color:#65778a }
 #wbOverview button:hover { border-color:#a1d6cb }

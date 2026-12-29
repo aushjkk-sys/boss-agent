@@ -1,6 +1,6 @@
 import { icon } from './icons.js';
 import { canFollow, deliveryStates, isClosed, isDeliveryOnly, isInterview, isOffer, localDay, stageName, stageText, stages } from '../core/workbench-model.mjs';
-import { filterRows, insights, scoped, scopes, workbenchCsv } from './workbench-list.js';
+import { filterRows, insights, originName, scoped, scopes, workbenchCsv } from './workbench-list.js';
 
 const $ = id => document.getElementById(id);
 const channels = ['企业官网','内推','BOSS 直聘','猎聘','智联招聘','前程无忧','拉勾','实习僧','招聘会','邮件投递','猎头推荐'];
@@ -15,7 +15,7 @@ const shownDate = value => value?.replace('T',' ') || '';
 const originalJob = row => ({id:row.jobId,title:row.title,company:row.company,city:row.city,salary:row.salary,
   status:row.status,greetingProgress:row.greetingProgress});
 
-export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDialog,esc,emblem,starred,toggleFavorite,progressText}) {
+export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDialog,esc,emblem,starred,toggleFavorite,progressText,openTrace,login}) {
   let rows = [], visible = [], chunk = [], page = 1, scope = 'all', request = 0;
   const selected = new Set();
   const options = pairs => pairs.map(([value,label])=>'<option value="'+esc(value)+'">'+esc(label)+'</option>').join('');
@@ -52,7 +52,7 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       '<td class="check-cell"><input type="checkbox" aria-label="选择'+esc(company)+' '+esc(title)+'"'+(checked?' checked':'')+'></td>'+
       '<td><div class="job-main">'+emblem(row)+'<div class="job-copy"><button class="job-name" title="'+esc(title)+'">'+esc(title || '未命名岗位')+'</button>'+
       line(details,'company')+'</div></div></td>'+
-      '<td>'+line(channel)+(row.manual ? '<small>手动添加</small>' : '<small>自动收录</small>')+'</td>'+
+      '<td>'+line(channel)+'<small>'+originName(row)+'</small></td>'+
       '<td>'+badge+(progress ? line(progress,'wb-small') : '')+'</td>'+
       '<td>'+(nextAt ? line(shownDate(nextAt),due?'wb-due':'wb-time') : '')+
         line(glance?.split('\n')[0] || (nextAt?'待办事项':''),nextAt?'wb-small':reason?'wb-reason':'')+'</td>'+
@@ -83,7 +83,7 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       const invalid = s.from && s.until && s.from>s.until;
       $('wbList').innerHTML = '<div class="empty">'+icon('briefcase',34)+'<h3>'+
         (invalid?'起始日期不能晚于结束日期':rows.length?'没有符合条件的记录':'还没有投递记录')+'</h3><p>'+
-        (rows.length?'可以切换进度或清除筛选，再查看其他记录。':'通过本工具投递的 BOSS 岗位会自动收录，也可以手动添加官网、内推等渠道的记录。')+
+        (rows.length?'可以切换进度或清除筛选，再查看其他记录。':'点击上方「同步 BOSS 历史投递」导入曾主动沟通的岗位，也可以手动添加其他渠道的记录。')+
         '</p><button class="btn" data-empty>'+ (rows.length?'清除筛选':'手动添加第一条')+'</button></div>';
       return;
     }
@@ -114,8 +114,73 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       rows = data.rows;
       populate();
       render();
+      showImport(data.importStatus);
       if (!$('workbench').hidden) alertUser(data.warning,'workbench-files');
     } finally { if (request===current) $('wbReload').disabled=false; }
+  }
+  let syncJob, dismissed, timer, generation=0;
+  function showImport(job) {
+    clearTimeout(timer);
+    const current = ++generation;
+    syncJob = job;
+    const running = job?.state === 'reading';
+    $('wbImport').disabled = running;
+    $('wbSync').hidden = !job || dismissed === job.id;
+    if ($('wbSync').hidden) return;
+    $('wbSync').dataset.state = job.state;
+    $('wbStopSync').hidden = !running;
+    $('wbStopSync').disabled = !!job.cancelling;
+    $('wbImported').hidden = job.state !== 'done' || !rows.some(r=>r.imported && !r.archived);
+    $('wbSyncLogin').hidden = job.state !== 'failed' || !/登录 BOSS|登录态失效|扫码/.test(job.reason);
+    $('wbSyncTrace').hidden = job.state !== 'failed' || !job.trace;
+    $('wbHideSync').hidden = running;
+    const title = $('wbSyncTitle'), details = $('wbSyncDetails');
+    if (running) {
+      title.textContent = job.cancelling ? '正在取消同步…' : job.waitingForPage ? '等待专用浏览器加载 BOSS…' : '正在核对历史投递…';
+      details.textContent = '第 '+job.page+' 页 · 已读取 '+job.count+' 段会话 · 已用 '+
+        Math.max(0,Math.floor((Date.now()-job.startedAt)/1000))+' 秒。同步期间请保持专用浏览器打开。';
+      timer = setTimeout(async()=>{
+        if ($('workbench').hidden) return;
+        try {
+          const status = await api('workbench/import-status',{id:job.id});
+          if (current !== generation) return;
+          if (status.state === 'done') await open();
+          else showImport(status);
+        } catch (err) {
+          if (current !== generation) return;
+          title.textContent = '暂时无法获取同步进度';
+          details.textContent = err.message+' 请点击上方「刷新」核对结果。';
+        }
+      },800);
+    } else if (job.state === 'done') {
+      const {total,added,existing,hr,unknown,duplicates} = job.counts;
+      title.textContent = '同步完成 · 新增 '+added+' 个岗位';
+      details.textContent = '读取 '+total+' 段会话 · 本地已有 '+existing+' · HR 先发 '+hr+' · 无法核实 '+unknown+' · 重复 '+duplicates;
+    } else if (job.state === 'cancelled') {
+      title.textContent = '已取消同步';
+      details.textContent = '本次没有新增记录。';
+    } else {
+      title.textContent = '历史投递同步未完成';
+      details.textContent = job.reason;
+    }
+  }
+  function confirmImport() {
+    modal('同步 BOSS 历史投递','<div class="wb-import-info">'+
+      '<p>从专用浏览器当前登录的 BOSS 账号读取会话，核对谁先发消息。只导入<strong>你主动沟通</strong>的岗位，跳过 HR 先发和无法核实的会话。</p>'+
+      '<p>新记录标为<strong>已投递</strong>，渠道为「BOSS 自动导入」。已有记录保持不变。日期取首次主动沟通时间，缺失的信息可以稍后补充。</p>'+
+      '<p>只保存岗位基本信息，不保存聊天正文，不发送消息。同步过程中可以取消。</p></div>',
+      '<button class="btn" id="wbBack">取消</button><button class="btn primary" id="wbBegin">开始同步</button>');
+    click('wbBack',closeDialog);
+    click('wbBegin',async()=>{
+      const button=$('wbBegin');
+      if (button.disabled) return;
+      button.disabled=true;
+      try {
+        const job=await api('workbench/import',{confirm:true});
+        if (button.isConnected && $('dialog').open) closeDialog();
+        showImport(job);
+      } finally { button.disabled=false; }
+    });
   }
   function exportRows() {
     const chosen = visible.filter(r=>!selected.size || selected.has(r.key));
@@ -169,24 +234,26 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       return;
     }
     const common = unique([...channels,...rows.filter(r=>r.manual).map(r=>r.channel)]).filter(s=>s!=='__custom');
-    const manual = row.manual ? '<div class="wb-grid">'+
+    const editable = row.manual || row.imported;
+    const manual = editable ? '<div class="wb-grid">'+
       label('公司名称 *',input('company',row.company,'required maxlength="120" placeholder="公司或机构名称"'))+
-      label('岗位名称 *',input('title',row.title,'required maxlength="160" placeholder="填写岗位名称"'))+
-      label('投递渠道 *',select('source',[['','请选择渠道'],...values(common),['__custom','自定义渠道…']]))+
-      '<label id="wbCustom" hidden><span>自定义渠道 *</span>'+input('channel','','maxlength="60" placeholder="例如，行业交流群"')+'</label>'+
+      label(row.manual?'岗位名称 *':'岗位名称',input('title',row.title,(row.manual?'required ':'')+'maxlength="160" placeholder="填写岗位名称"'))+
+      (row.manual ? label('投递渠道 *',select('source',[['','请选择渠道'],...values(common),['__custom','自定义渠道…']]))+
+      '<label id="wbCustom" hidden><span>自定义渠道 *</span>'+input('channel','','maxlength="60" placeholder="例如，行业交流群"')+'</label>' : '')+
       label('岗位性质',input('jobType',row.jobType,'maxlength="40" list="wbTypes" placeholder="社招、校招、实习等"'))+
       label('工作地点',input('city',row.city,'maxlength="100" placeholder="城市或远程"'))+
       label('薪资待遇',input('salary',row.salary,'maxlength="100" placeholder="例如，20–30K"'))+
-      label('岗位链接',input('url',row.url,'type="url" maxlength="2048" placeholder="https://…"'),true)+'</div>' : '';
+      (row.manual ? label('岗位链接',input('url',row.url,'type="url" maxlength="2048" placeholder="https://…"'),true) : '')+'</div>' : '';
     const rounds = Object.entries(stages);
     const extra = unique([row.stage,row.failedAt,...row.events.map(e=>e.stage)]).filter(s=>/^r\d+$/.test(s) && !Object.hasOwn(stages,s));
     rounds.splice(rounds.findIndex(([s])=>s==='hr'),0,...extra.map(s=>[s,stageName(s)]),['otherRound','更多面试轮次…']);
     const failedOptions=rounds.filter(([s])=>!isOffer(s) && !isClosed(s) && s!=='otherRound');
     const body = '<form id="wbForm">'+summary+receipt+manual+datalist('wbTypes',types)+
-      (row.manual?'<h3>投递进度</h3>':'')+'<div class="wb-grid">'+
-      label('投递日期 *',input('appliedOn',row.appliedOn || localDay(),'type="date" required'))+
+      (editable?'<h3>投递进度</h3>':'')+'<div class="wb-grid">'+
+      (row.imported ? label('投递日期',input('appliedOn',row.appliedOn,'type="date"')) :
+        label('投递日期 *',input('appliedOn',row.appliedOn || localDay(),'type="date" required')))+
       label('当前进度 *',select('stage',rounds))+
-      (!row.manual ? label('岗位性质',input('jobType',row.jobType,'maxlength="40" list="wbTypes" placeholder="社招、校招、实习等"')) : '')+
+      (!editable ? label('岗位性质',input('jobType',row.jobType,'maxlength="40" list="wbTypes" placeholder="社招、校招、实习等"')) : '')+
       '<label id="wbRound" hidden><span>面试轮次 *</span>'+input('round','6','type="number" min="1" max="99" step="1"')+'</label>'+
       '<div id="wbFailure" class="wb-grid wb-wide" hidden>'+
       label('未通过环节',select('failedAt',[['','暂不确定'],...failedOptions]))+
@@ -266,6 +333,19 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
   }
 
   click('wbAdd',()=>edit());
+  click('wbImport',confirmImport);
+  click('wbSyncLogin',login);
+  click('wbSyncTrace',()=>openTrace(syncJob.trace));
+  click('wbStopSync',async()=>{
+    const id=syncJob.id;
+    const status=await api('workbench/import-status',{id,cancel:true});
+    if (syncJob?.id !== id) return;
+    if (status.state==='done') await open();
+    else showImport(status);
+  });
+  click('wbHideSync',()=>{ dismissed=syncJob.id; $('wbSync').hidden=true; });
+  click('wbImported',()=>{ reset(); $('wbOrigin').value='imported'; $('wbExtra').hidden=false;
+    $('wbMore').setAttribute('aria-expanded','true'); render(); });
   click('wbReload',async()=>{ await open(); toast('已刷新本机投递记录'); });
   click('wbStats',analyze);
   click('wbExport',exportRows);

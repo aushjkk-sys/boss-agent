@@ -9,6 +9,7 @@ export const scopes = {
   archived:['已归档','file',r => r.archived],
 };
 
+export const originName = row => row.manual ? '手动添加' : row.imported ? '历史同步' : '自动收录';
 export function scoped(rows,scope) {
   return rows.filter(row => !!row.archived === (scope === 'archived') && scopes[scope][2](row));
 }
@@ -16,7 +17,7 @@ export function filterRows(rows,{scope='all',query='',channel,stage,jobType,orig
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const selected = scoped(rows,scope).filter(row => {
     if (channel && channel !== row.channel || jobType && jobType !== row.jobType) return false;
-    if (origin && (origin === 'manual') !== row.manual) return false;
+    if (origin && origin !== (row.manual ? 'manual' : row.imported ? 'imported' : 'boss')) return false;
     if (stage === 'active' ? isClosed(row.stage) || isDeliveryOnly(row.stage) :
       stage === 'done' ? !isClosed(row.stage) : stage && row.stage !== stage) return false;
     if ((from || until) && (!row.appliedOn || (from && row.appliedOn < from) || (until && row.appliedOn > until))) return false;
@@ -54,7 +55,7 @@ export function workbenchCsv(rows) {
   };
   const data = [['公司','岗位','渠道','来源','岗位性质','投递日期','工作地点','薪资','当前进度','未通过环节','未通过原因',
     '下次安排时间','下次安排','备注与复盘','岗位链接','归档','最近更新','组合消息已确认','组合消息计划'],
-    ...rows.map(r=>[r.company,r.title,r.channel,r.manual?'手动添加':'自动收录',r.jobType,r.appliedOn,r.city,r.salary,
+    ...rows.map(r=>[r.company,r.title,r.channel,originName(r),r.jobType,r.appliedOn,r.city,r.salary,
       stageName(r.stage),stageName(r.failedAt),r.reason,r.nextAt?.replace('T',' '),r.nextAction,r.note,r.url,
       r.archived?'是':'否',r.updatedAt,r.greetingProgress?.confirmed,r.greetingProgress?.total])];
   return '\ufeff' + data.map(cells => cells.map(escapeCell).join(',')).join('\r\n');

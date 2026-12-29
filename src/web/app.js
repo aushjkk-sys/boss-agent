@@ -618,7 +618,8 @@ function wireTags(field) {
 function wire() {
   exceptionLog = createExceptionLog({api,click,listen,openTrace,esc});
   exceptionPanel = wireExceptionSettings({api,toast,click,listen,modal,closeDialog,clear:exceptionNotices.clear,onStatus:exceptionLog.showStatus});
-  workbench = createWorkbench({api, toast, alertUser, listen, click, modal, closeDialog, esc, emblem, starred, toggleFavorite, progressText});
+  workbench = createWorkbench({api, toast, alertUser, listen, click, modal, closeDialog, esc, emblem, starred,
+    toggleFavorite, progressText, openTrace, login:()=>login(true)});
   imagePanel = createImagePanel({ api, click, listen, modal, closeDialog, toast });
   aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });
   applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,clearDialog:feedback.clearDialog,

@@ -90,7 +90,7 @@ function discover(home) {
       const entries = readdirSync(dir, { withFileTypes: true });
       for (const e of entries) {
         const file = join(dir, e.name);
-        if (e.isDirectory() && depth && !['chrome-profile', 'chats', 'node_modules', 'jobs'].includes(e.name)) {
+        if (e.isDirectory() && depth && !['chrome-profile', 'browser-profiles', 'chats', 'node_modules', 'jobs'].includes(e.name)) {
           walk(file, depth - 1, kind);
         } else if (e.isFile() && (kind === 'search' ? /^(?:search-.*|details)\.json$/.test(e.name) : e.name === 'report.json')) {
           const stat = lstatSync(file);

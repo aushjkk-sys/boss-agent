@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickPort, buildLaunchArgs, findChrome } from '../src/core/chrome.mjs';
+import { pickPort, buildLaunchArgs, findChrome, browserKind } from '../src/core/chrome.mjs';
+import { ensureChrome } from '../src/core/auth.mjs';
+import { profileDir } from '../src/core/paths.mjs';
 import { readRuntime, writeRuntime, clearRuntime } from '../src/core/runtime.mjs';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 test('pickPort 在 win32 跳过 9201-9300', async () => {
@@ -77,4 +79,65 @@ test('runtime 读写清', () => {
   assert.equal(readRuntime(env).port, 9410);
   clearRuntime(env);
   assert.equal(readRuntime(env), null);
+});
+
+test('Edge 的 UA 同时含 Chrome，优先识别 Edge，尊重程序路径和已安装的浏览器', () => {
+  const ua = 'Mozilla/5.0 Chrome/159.0 Safari/537.36 Edg/159.0';
+  assert.equal(browserKind(ua), 'edge');
+  assert.equal(browserKind({Browser:'Chrome/159', 'User-Agent':ua}), 'edge');
+  assert.equal(browserKind('HeadlessChrome/159.0'), 'chrome');
+  assert.equal(browserKind('Firefox/120.0'), undefined);
+  const opts = { platform:'win32', env:{}, exists:()=>true, preferred:'edge' };
+  assert.equal(browserKind(findChrome(opts)), 'edge');
+  assert.equal(browserKind(findChrome({...opts, exists:p=>p.endsWith('\\chrome.exe')})), 'chrome');
+  assert.equal(findChrome({...opts,env:{CHROME_PATH:'custom.exe'}}), 'custom.exe');
+});
+
+test('旧 Chrome 仍在运行时从 Edge 登录，新开独立 Edge，后续业务复用，切回 Chrome 不重开', async t => {
+  const env = {BOSS_JOB_HOME:mkdtempSync(tmpdir() + '/bj-')};
+  t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
+  writeRuntime({port:9400,pid:40,profileDir:profileDir(env)},env);
+  const launches = [];
+  const options = {env, choosePort:async()=>9401, probe:async port=>({Browser:port===9400?'Chrome/159':'Edg/159'}),
+    launch:args=>{ launches.push(args); return {pid:41}; }};
+  const edge = await ensureChrome({...options,chromePath:'msedge.exe',preferredBrowser:'edge'});
+  assert.deepEqual(edge,{port:9401,pid:41,browserKind:'edge',reused:false});
+  assert.equal(launches[0].profileDir, profileDir(env,'edge'));
+  assert.equal(readRuntime(env).alternate.browserKind,'chrome');
+  assert.equal((await ensureChrome({...options,chromePath:'chrome.exe'})).port,9401);
+  const chrome = await ensureChrome({...options,chromePath:'chrome.exe',preferredBrowser:'chrome'});
+  assert.equal(chrome.reused,true);
+  assert.equal(chrome.port,9400);
+  assert.equal(readRuntime(env).alternate.browserKind,'edge');
+  assert.equal(readRuntime(env).alternate.alternate,undefined);
+  assert.equal(launches.length,1);
+});
+
+test('旧版专用 Edge 占用旧目录时 Chrome 使用独立目录，启动失败保留运行记录', async t => {
+  const env = {BOSS_JOB_HOME:mkdtempSync(tmpdir() + '/bj-')};
+  t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
+  const old = {port:9400,pid:40,profileDir:profileDir(env)};
+  writeRuntime(old,env);
+  const opts = {env, chromePath:'chrome.exe', preferredBrowser:'chrome', choosePort:async()=>9401,
+    probe:async port=>({Browser:port===9400?'Edg/159':'Chrome/159'})};
+  await assert.rejects(ensureChrome({...opts,launch:()=>{throw new Error('无法启动');}}),/无法启动/);
+  assert.deepEqual(readRuntime(env),old);
+  await ensureChrome({...opts,launch:args=>{assert.equal(args.profileDir,profileDir(env,'chrome'));return {pid:41};}});
+  assert.equal(readRuntime(env).alternate.browserKind,'edge');
+});
+
+test('沿用旧版 Edge 后记住原目录，再次启动不会丢失已有专用配置', async t => {
+  const env = {BOSS_JOB_HOME:mkdtempSync(tmpdir() + '/bj-')};
+  t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
+  writeRuntime({port:9400,pid:40,profileDir:profileDir(env)},env);
+  const opts = {env, chromePath:'msedge.exe', preferredBrowser:'edge', choosePort:async()=>9401,
+    probe:async()=>({Browser:'Edg/159'}),launch:args=>{assert.equal(args.profileDir,profileDir(env));return {pid:41};}};
+  assert.equal((await ensureChrome(opts)).reused,true);
+  assert.equal(readRuntime(env).browserKind,'edge');
+  const reopened = await ensureChrome({...opts,probe:async port=>{
+    if (port===9400) throw new Error('closed');
+    return {Browser:'Edg/159'};
+  }});
+  assert.equal(reopened.port,9401);
+  assert.equal(readRuntime(env).profileDir,profileDir(env));
 });

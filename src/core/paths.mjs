@@ -10,7 +10,8 @@ export function dataDir(env = process.env) {
 }
 
 /** Dedicated Chrome/Edge profile owned by this tool. */
-export function profileDir(env = process.env) {
+export function profileDir(env = process.env, kind) {
+  if (kind === 'edge' || kind === 'chrome') return join(dataDir(env), 'browser-profiles', kind);
   return join(dataDir(env), 'chrome-profile');
 }
 

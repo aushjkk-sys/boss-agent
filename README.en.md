@@ -31,7 +31,7 @@ On supported x64 and ARM64 Windows 10/11 systems, the installer reuses existing 
 
 ### Command line
 
-Use Node.js 20 or newer, preferably 24, with Chrome or Edge. No separate dependency installation is required.
+Use Node.js 20.10 or newer, preferably 24, with Chrome or Edge. The dashboard enables WebSocket on supported Node.js 20 and 21 versions. It prefers the browser you use to open the dashboard and shows the connected browser beside the login status. Sign in inside the dedicated window. No separate dependency installation is required.
 
 ```sh
 git clone https://gitee.com/cccrobin/boss-agent.git

@@ -38,7 +38,7 @@
 
 | 位置 | 内容和注意事项 |
 | --- | --- |
-| `chrome-profile/`、`runtime.json` | 专用浏览器的登录状态、缓存及本地连接信息。不要分享浏览器目录或开放调试端口。 |
+| `chrome-profile/`、`browser-profiles/`、`runtime.json` | 专用浏览器的登录状态、缓存及本地连接信息。不要分享浏览器目录或开放调试端口。 |
 | `resume.md`、`resume-image.bin`、`qa.json`、`preferences.json` | 文字简历、图片、问答底稿和求职偏好。 |
 | `ai-config.json` | **在网页中输入并保存的密钥以明文保存在本机**。只从环境变量读取的密钥不会被另存为明文副本。保护好数据目录和备份。 |
 | `boss-agent.sqlite` 及兼容文件 | 岗位、投递回执、面试进度、任务、跟进轮次和防重记录。未迁移时可能使用 JSON。迁移成功后旧文件仍会保留。 |

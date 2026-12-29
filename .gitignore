@@ -12,5 +12,6 @@ ai-config.json.*.tmp
 boss-agent.sqlite*
 .dsh-boss-job/
 chrome-profile/
+browser-profiles/
 logs/notices/
 resume-image.bin

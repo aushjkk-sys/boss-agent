@@ -1,7 +1,7 @@
 import { CDP, ensurePage, evalJs } from './cdp.mjs';
-import { launchChrome, pickPort, waitForDevtools } from './chrome.mjs';
+import { browserKind, findChrome, launchChrome, pickPort, waitForDevtools } from './chrome.mjs';
 import { profileDir as profilePath } from './paths.mjs';
-import { clearRuntime, readRuntime, writeRuntime } from './runtime.mjs';
+import { readRuntime, writeRuntime } from './runtime.mjs';
 
 export const LOGIN_URL = 'https://www.zhipin.com/web/user/?ka=header-login';
 
@@ -120,31 +120,58 @@ export async function goto(port, url) {
   await cdp.open(page.wsUrl);
   try {
     await cdp.send('Page.navigate', { url }, { timeoutMs: 10000 });
+    await cdp.send('Page.bringToFront', {}, { timeoutMs: 1500 }).catch(() => {});
   } finally {
     cdp.close();
   }
 }
 
-/**
- * Reuse the browser described by runtime.json when it is still reachable,
- * otherwise pick a port (honoring BOSS_JOB_PORT), launch the dedicated profile,
- * and persist runtime.
- */
-export async function ensureChrome({ chromePath, env = process.env, url = 'https://www.zhipin.com/', fetchImpl = fetch } = {}) {
-  const rt = readRuntime(env);
-  if (rt?.port) {
-    try {
-      await waitForDevtools(rt.port, { timeoutMs: 1500, fetchImpl });
-      return { port: rt.port, pid: rt.pid, reused: true };
-    } catch {
-      clearRuntime(env);
-    }
+// Only explicit dashboard login may change browsers. Searches and follow-ups
+// stay with the active profile even if the other browser is installed too.
+export async function ensureChrome({ chromePath, env = process.env, url = 'https://www.zhipin.com/',
+  fetchImpl = fetch, preferredBrowser, probe = waitForDevtools, launch = launchChrome, choosePort = pickPort } = {}) {
+  const { alternate, ...active } = readRuntime(env) || {};
+  if (!preferredBrowser && active.browserKind && chromePath === findChrome({ env })) {
+    chromePath = findChrome({ env, preferred:active.browserKind }) || chromePath;
   }
-  const preferredPort = env?.BOSS_JOB_PORT ? env.BOSS_JOB_PORT : null;
-  const port = await pickPort({ preferredPort });
-  const profileDir = profilePath(env);
-  const { pid } = launchChrome({ chromePath, profileDir, port, url });
-  await waitForDevtools(port, { fetchImpl });
-  writeRuntime({ port, pid, profileDir, startedAt: new Date().toISOString() }, env);
-  return { port, pid, reused: false };
+  // Use the resolved executable so an explicit CHROME_PATH or a fallback wins.
+  const desired = preferredBrowser && browserKind(chromePath);
+  async function live(entry) {
+    if (!entry?.port) return false;
+    let version;
+    try { version = await probe(entry.port, { timeoutMs:1500, fetchImpl }); }
+    catch { return false; }
+    const actual = browserKind(version);
+    if (actual && entry.browserKind && actual !== entry.browserKind) return false;
+    if (actual) entry.browserKind = actual;
+    return !desired || entry.browserKind === desired;
+  }
+  function reuse(entry) {
+    return { port:entry.port, pid:entry.pid, browserKind:entry.browserKind, reused:true };
+  }
+  const savedKind = active.browserKind;
+  if (await live(active)) {
+    if (preferredBrowser && !savedKind && active.browserKind) writeRuntime({ ...active, alternate }, env);
+    return reuse(active);
+  }
+  if (desired && alternate?.browserKind === desired && await live(alternate)) {
+    writeRuntime({ ...alternate, alternate:active }, env);
+    return reuse(alternate);
+  }
+  const kind = browserKind(chromePath);
+  const previous = [active, alternate].find(entry => entry?.browserKind === kind && entry?.port);
+  const other = [active, alternate].find(entry => entry?.port && entry.browserKind && entry.browserKind !== kind);
+  const legacy = profilePath(env);
+  const isolated = profilePath(env, kind);
+  // Preserve legacy Chrome sessions. Never hand a running Edge profile to Chrome.
+  const profileDir = previous?.profileDir === isolated || other?.profileDir === legacy ||
+    (kind === 'edge' && previous?.profileDir !== legacy) ? isolated : legacy;
+  const port = await choosePort({ preferredPort:env?.BOSS_JOB_PORT || null });
+  const { pid } = launch({ chromePath, profileDir, port, url });
+  const version = await probe(port, { fetchImpl });
+  const actual = browserKind(version) || kind;
+  if (desired && actual !== desired) throw new Error('专用浏览器与登录窗口不一致，请关闭专用窗口后重新登录');
+  writeRuntime({ port, pid, profileDir, browserKind:actual, startedAt:new Date().toISOString(),
+    ...(other?.browserKind ? { alternate:other } : {}) }, env);
+  return { port, pid, browserKind:actual, reused:false };
 }

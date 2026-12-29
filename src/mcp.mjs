@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { diagnosticScope, identify, record } from './core/diagnostics.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { findChrome, waitForDevtools } from './core/chrome.mjs';
+import { browserKind, findChrome, waitForDevtools } from './core/chrome.mjs';
 import { ensureChrome, goto, hasLoginCookie, LOGIN_URL, pageRequiresLogin, readCookies } from './core/auth.mjs';
 import { BrowserRuntimeError, requireWebSocket, sleep } from './core/cdp.mjs';
 import { openSession } from './core/session.mjs';
@@ -351,7 +351,7 @@ function compactDetailJob(j, jdMaxChars = 1500) {
 
 function requireChrome(ctx) {
   const chrome = (ctx.chrome && ctx.chrome.find) || findChrome;
-  const chromePath = chrome({ env: envOf(ctx) });
+  const chromePath = chrome({ env: envOf(ctx), preferred:ctx.preferredBrowser });
   if (!chromePath) throw new Error('未找到 Chrome 或 Edge：请安装 Google Chrome / Microsoft Edge，或设置 CHROME_PATH 环境变量');
   return chromePath;
 }
@@ -359,14 +359,17 @@ function requireChrome(ctx) {
 const MCP_TOOL_HANDLERS = {
   async boss_doctor(_args, ctx) {
     const env = envOf(ctx);
-    const chromePath = ((ctx.chrome && ctx.chrome.find) || findChrome)({ env });
     const rt = readRuntime(env);
+    const chromePath = ((ctx.chrome && ctx.chrome.find) || findChrome)({ env, preferred:rt?.browserKind });
+    let kind;
     let devtoolsAlive = false;
     let loggedIn = false;
     let loginState = 'unknown（没有运行中的专用浏览器）';
     if (rt?.port) {
       try {
-        await waitForDevtools(rt.port, { timeoutMs: 1200 });
+        const version = await waitForDevtools(rt.port, { timeoutMs: 1200 });
+        kind = browserKind(version) || rt.browserKind;
+        if (rt.browserKind && rt.browserKind !== kind) throw new Error('专用浏览器端口已变化');
         devtoolsAlive = true;
         const passive = ctx.passive === true;
         const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive });
@@ -391,6 +394,7 @@ const MCP_TOOL_HANDLERS = {
       dataDir: dataDir(env),
       runtime: rt,
       devtoolsAlive,
+      browserKind:devtoolsAlive ? kind : undefined,
       loggedIn,
       loginState,
     };
@@ -399,7 +403,9 @@ const MCP_TOOL_HANDLERS = {
   async boss_login(_args, ctx) {
     requireWebSocket();
     const chromePath = requireChrome(ctx);
-    const { port, pid, reused } = await ensureChrome({ chromePath, env: envOf(ctx), url: LOGIN_URL });
+    const { port, pid, reused, browserKind:kind } = await ensureChrome({
+      chromePath, env:envOf(ctx), url:LOGIN_URL, preferredBrowser:ctx.preferredBrowser,
+    });
     if (reused) {
       try {
         await goto(port, LOGIN_URL);
@@ -408,11 +414,12 @@ const MCP_TOOL_HANDLERS = {
       }
     }
     const cookies = await readCookies(port);
-    const loggedIn = hasLoginCookie(cookies);
+    const loggedIn = hasLoginCookie(cookies.filter(c => c.value && /(^|\.)zhipin\.com$/i.test(c.domain || '')));
     return {
       port,
       pid,
       reused,
+      browserKind:kind,
       loggedIn,
       loginUrl: LOGIN_URL,
       message: loggedIn ? '已登录' : '专用浏览器已打开，请完成登录后再次调用 boss_login 或 boss_search',

@@ -402,6 +402,37 @@ test('本地简历编辑和投递记录查询相互独立，不返回招聘备�
   assert.equal((await api('resume')).text,'简介\n工作经历\n');
 });
 
+test('登录只采纳请求浏览器类型，屏蔽客户端路径，状态检查只返回当前专用浏览器名称', async t=>{
+  let calls=0;
+  const {url,api}=await setup(t,{
+    boss_login:async(args,ctx)=>{
+      calls++;
+      assert.deepEqual(args,{});
+      assert.equal(ctx.preferredBrowser,'edge');
+      return {loggedIn:false,port:9410,browserKind:'edge',chrome:'private-path'};
+    },
+    boss_doctor:async(_,ctx)=>{
+      assert.equal(ctx.preferredBrowser,undefined);
+      return {loggedIn:true,devtoolsAlive:true,browserKind:'edge',runtime:{profileDir:'private'}};
+    },
+  });
+  const response=await fetch(url+'/api/login',{method:'POST',
+    headers:{'content-type':'application/json','x-boss-local':'1',origin:url,'user-agent':'Chrome/159 Safari/537.36 Edg/159'},
+    body:JSON.stringify({preferredBrowser:'chrome',chrome:'untrusted.exe'})});
+  assert.deepEqual(await response.json(),{loggedIn:false,open:true,browser:'edge'});
+  assert.deepEqual(await api('connection'),{loggedIn:true,open:true,browser:'edge'});
+  assert.equal(calls,1);
+});
+
+test('其他进程在投递时禁止切换登录窗口，仍可被动检查登录',async t=>{
+  const {home,api}=await setup(t,{boss_login:()=>assert.fail('不能切换窗口'),
+    boss_doctor:async()=>({devtoolsAlive:true,loggedIn:true,browserKind:'chrome'})});
+  write(home,'apply.lock',{pid:process.pid});
+  assert.match((await api('login',{},400)).error,/等任务结束/);
+  assert.deepEqual(await api('connection'),{open:true,loggedIn:true,browser:'chrome'});
+  assert.ok(existsSync(join(home,'apply.lock')));
+});
+
 test('多个管理台合并并发登录检查，不占用浏览器操作锁，打开登录窗口后不复用旧检查',async t=>{
   let finish, reads=0;
   const pending=new Promise(resolve=>{finish=resolve;});

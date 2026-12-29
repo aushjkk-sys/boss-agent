@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { MCP_TOOL_HANDLERS } from '../mcp.mjs';
 import { BrowserRuntimeError } from '../core/cdp.mjs';
+import { browserKind } from '../core/chrome.mjs';
 import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
 import { withApplyLock } from '../core/apply-lock.mjs';
 import { StorageError, storageStatus } from '../core/database.mjs';
@@ -178,10 +179,10 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     checkingConnection = read;
     return read;
   }
-  async function browser(name, params = {}) {
+  async function browser(name, params = {}, preferredBrowser) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
-    try { return await handlers[name](params, { env }); }
+    try { return await handlers[name](params, { env, ...(preferredBrowser ? { preferredBrowser } : {}) }); }
     catch (err) { failure(name,err); throw new InputError(browserError(err)); }
     finally {
       if (name === 'boss_login') checkingConnection = undefined;
@@ -189,7 +190,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     }
   }
 
-  async function api(route, data) {
+  async function api(route, data, preferredBrowser) {
     if (route === '/api/updates/status') return updates.status();
     // A browser may already be open when the CLI starts. Don't initialize an
     // editable dashboard with the old JS while a startup upgrade is running.
@@ -364,8 +365,17 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       case '/api/connection':
       case '/api/login': {
-        const state = await (route === '/api/login' ? browser('boss_login') : connection());
-        return { loggedIn: !!state.loggedIn, open: !!(state.devtoolsAlive || state.port) };
+        if (route === '/api/login' && applications.status().activeRunId) {
+          throw new InputError('一键海投正在使用专用浏览器，请先结束本轮再登录');
+        }
+        const state = await (route === '/api/login'
+          ? withApplyLock(env, () => browser('boss_login', {}, preferredBrowser)).catch(err => {
+            if (/^已有投递在执行/.test(err.message)) throw new InputError('专用浏览器正在处理其他任务，请等任务结束后再登录');
+            throw err;
+          }) : connection());
+        const kind = state.browserKind;
+        return { loggedIn: !!state.loggedIn, open: !!(state.devtoolsAlive || state.port),
+          ...(['edge','chrome'].includes(kind) ? { browser:kind } : {}) };
       }
       case '/api/search': {
         const prefs = validatePrefs(data.prefs);
@@ -436,7 +446,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const track = !operation.startsWith('updates/');
         if (track) requests++;
         let result;
-        try { result = await api(route,body); }
+        try { result = await api(route,body, route === '/api/login' ? browserKind(req.headers['user-agent']) : undefined); }
         finally { if (track) requests--; }
         if (operation==='updates/install' && result?.installed) {
           // Do not lose a completed installation when the initiating tab closes.

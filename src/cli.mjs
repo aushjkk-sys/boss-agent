@@ -151,7 +151,7 @@ export const COMMANDS = {
         io.stderr('检测到新的登录 cookie，但页面仍显示未登录；请重试 `dsh-boss-job login`\n');
         return 1;
       }
-      io.stdout(`登录成功，专用 profile：${profileDir(io.env)}\n`);
+      io.stdout(`登录成功，专用 profile：${readRuntime(io.env)?.profileDir || profileDir(io.env)}\n`);
       return 0;
     },
   },
@@ -671,14 +671,14 @@ export const COMMANDS = {
     describe: '自检：Chrome/Edge、端口、登录态、数据目录',
     run: async (args, io) => {
       const flags = parseFlags(args);
-      const chromePath = flags.chrome || findChrome({ env: io.env });
+      const rt = readRuntime(io.env);
+      const chromePath = flags.chrome || findChrome({ env: io.env, preferred:rt?.browserKind });
       const lines = [
         'boss-job-agent (dsh-boss-job) doctor',
         `  Node       ${process.version}`,
         `  浏览器     ${chromePath || '未找到'}`,
         `  数据目录   ${dataDir(io.env)}`,
       ];
-      const rt = readRuntime(io.env);
       let devtoolsAlive = false;
       if (rt?.port) {
         try {
@@ -705,7 +705,7 @@ export const COMMANDS = {
       } else {
         lines.push('  runtime    无（首次 login 会自动创建专用浏览器 profile）');
       }
-      lines.push(`  profile    ${profileDir(io.env)}`);
+      lines.push(`  profile    ${rt?.profileDir || profileDir(io.env)}`);
       let loginState = 'unknown（没有运行中的专用浏览器）';
       if (rt?.port && devtoolsAlive) {
         try {

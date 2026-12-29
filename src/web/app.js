@@ -191,6 +191,7 @@ async function selectBatch(id, reset = false) {
   await preview();
 }
 function loginPrompt() { return $('dialog').open && $('loginStatus'); }
+function browserName(kind) { return kind === 'edge' ? 'Edge' : kind === 'chrome' ? 'Chrome' : ''; }
 function loginHint(text) {
   const hint = loginPrompt();
   if (hint && hint.textContent !== text) hint.textContent = text;
@@ -202,7 +203,9 @@ const loginSync = createLoginSync({
   update(result, waiting) {
     const prompt = loginPrompt();
     state.connected = result.loggedIn;
-    const label = state.connected ? 'BOSS 已登录' : '登录 BOSS';
+    const name = browserName(result.browser);
+    const label = state.connected ? 'BOSS 已登录' + (name ? ' · ' + name : '') : '登录 BOSS';
+    $('connect').title = name ? '当前连接助手专用的 ' + name + ' 窗口' : '打开专用浏览器登录 BOSS';
     if ($('connection').textContent !== label) $('connection').textContent = label;
     $('dot').classList.toggle('on', state.connected);
     if (state.connected) {
@@ -242,7 +245,9 @@ async function login(force = false) {
     if (loginSync.needsCheck && (await loginSync.check()).loggedIn && !force) return toast('BOSS 登录状态正常');
     const result = await api('login');
     if (result.loggedIn && (await refreshConnection())?.loggedIn) return toast('BOSS 登录状态正常');
-    modal('登录 BOSS 直聘', '<p>请在助手刚打开的专用窗口扫码，并在手机上确认登录。请保留这个窗口，平时使用的 Edge 或 Chrome 不共享登录状态。</p>' +
+    const name = browserName(result.browser);
+    const target = name ? '专用 ' + name + ' 窗口' : '专用窗口';
+    modal('登录 BOSS 直聘', '<p>请在助手刚打开的<strong>' + target + '</strong>扫码，并在手机上确认登录。请保留这个窗口，日常浏览器里的登录状态不会同步过来。</p>' +
       '<p id="loginStatus" role="status">正在等待手机确认，登录成功后这里会自动关闭。</p>',
       '<button class="btn primary" id="retry">我已登录，刷新状态</button>');
     loginSync.waitForScan();

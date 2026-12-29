@@ -5,12 +5,22 @@ import { join } from 'node:path';
 
 export const WINDOWS_EXCLUDED_PORT_RANGE = [9201, 9300];
 
+// Edge also advertises Chrome in its user agent. Match Edge first and only
+// pass a browser family, never a path supplied by the dashboard.
+export function browserKind(value) {
+  const text = typeof value === 'string' ? value : [value?.Browser,value?.['User-Agent']].join(' ');
+  if (/\b(?:Edg|Edge)\//i.test(text) || /(?:^|[\\/])(?:msedge(?:\.exe)?|microsoft[ -]edge(?:-stable)?)$/i.test(text)) return 'edge';
+  if (/(?:Chrome|Chromium)\//i.test(text) || /(?:^|[\\/])(?:chrome(?:\.exe)?|google[ -]chrome(?:-stable)?|chromium(?:-browser)?)$/i.test(text)) return 'chrome';
+  return undefined;
+}
+
 /**
- * Locate a Chromium-based browser (Chrome preferred, Microsoft Edge fallback).
+ * Locate a Chromium-based browser. CLI defaults to Chrome. Web login may
+ * prefer Edge when the dashboard was opened there.
  * Honors `CHROME_PATH` when set and existing. Returns null when nothing is found,
  * so callers can print actionable hints instead of throwing.
  */
-export function findChrome({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
+export function findChrome({ platform = process.platform, env = process.env, exists = existsSync, preferred } = {}) {
   const override = env && typeof env.CHROME_PATH === 'string' ? env.CHROME_PATH.trim() : '';
   if (override && exists(override)) return override;
 
@@ -44,6 +54,10 @@ export function findChrome({ platform = process.platform, env = process.env, exi
       '/usr/bin/microsoft-edge',
       '/usr/bin/microsoft-edge-stable',
     );
+  }
+  if (preferred === 'edge') {
+    const edge = candidates.find(p => browserKind(p)==='edge' && exists(p));
+    if (edge) return edge;
   }
   return candidates.find((p) => exists(p)) || null;
 }

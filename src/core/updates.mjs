@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -25,7 +26,8 @@ export async function runGit(root,args) {
   const env = {...process.env, GIT_TERMINAL_PROMPT:'0', GCM_INTERACTIVE:'never',
     GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'};
   for (const key of ['GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY']) delete env[key];
-  const {stdout} = await exec('git',['-c','submodule.recurse=false',...args],{
+  // The config override also works before Git learned merge --no-autostash.
+  const {stdout} = await exec('git',['-c','submodule.recurse=false','-c','merge.autoStash=false',...args],{
     cwd:root,env,windowsHide:true,timeout:args[0]==='fetch' ? 60000 : 12000,maxBuffer:2*1024*1024,
   });
   return stdout.trimEnd();
@@ -103,9 +105,14 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     check(top && realpathSync(top)===realpathSync(root),notClone);
     const origin = await call('remote','get-url','origin').catch(()=>null);
     check(origin && official.test(origin),'origin 未指向 Gitee 的 cccrobin/boss-agent，已停用在线更新');
+    return origin;
   }
   async function verifyCheckout() {
-    check(await call('branch','--show-current')==='master','当前不在 master 分支。请保留本地工作，切回 master 后再更新');
+    const branch = await call('symbolic-ref','--quiet','HEAD').catch(err=>{
+      if (err.code===1) return ''; // Detached HEAD.
+      throw err;
+    });
+    check(branch==='refs/heads/master','当前不在 master 分支。请保留本地工作，切回 master 后再更新');
     const dir = await call('rev-parse','--absolute-git-dir');
     check(!['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','BISECT_LOG','rebase-apply','rebase-merge','sequencer']
       .some(name=>existsSync(join(dir,name))),'Git 正在进行合并或其他操作，请先处理完毕');
@@ -123,15 +130,32 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
   }
   // Preview only when the user opens the version panel. Reuse the clone's Git
   // credentials, and fetch objects without writing tags, branches or FETCH_HEAD.
+  async function previewWithLegacyGit(origin,target) {
+    // Git < 2.29 cannot suppress FETCH_HEAD. Never save and restore the user's
+    // file: another fetch might legitimately change it during this preview.
+    const dir=mkdtempSync(join(tmpdir(),'boss-update-notes-'));
+    try {
+      await git(dir,['init','--bare','--quiet','--template=']);
+      await git(dir,['fetch','--no-tags','--no-recurse-submodules','--depth=1',origin,'refs/tags/'+target.tag]);
+      return await git(dir,['show',target.commit+':CHANGELOG.md']);
+    } finally {
+      rmSync(dir,{recursive:true,force:true,maxRetries:3,retryDelay:100});
+    }
+  }
   let preview;
   async function previewNotes(target) {
     const read = () => call('show',target.commit+':CHANGELOG.md');
     let source;
     try { source = await read(); }
     catch {
-      await verifyOrigin();
-      await call('fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head','origin','refs/tags/'+target.tag);
-      source = await read(); // Always the inspected SHA, even if the tag moved.
+      const origin=await verifyOrigin();
+      try {
+        await call('fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head','origin','refs/tags/'+target.tag);
+        source = await read(); // Always the inspected SHA, even if the tag moved.
+      } catch (err) {
+        if (err.code!==129 || !err.stderr?.includes('write-fetch-head')) throw err;
+        source=await previewWithLegacyGit(origin,target);
+      }
     }
     return changesBetween(parseChangelog(source),current,target.tag);
   }
@@ -206,7 +230,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       check(!localTag || localTag===target.object,'本地存在同名标签，但内容不同，请先核对，未覆盖本地标签');
       if (!localTag) await call('update-ref','--no-deref',tag,target.object,'0'.repeat(target.object.length));
       check(await verifyCheckout()===head && idle(),'更新期间工作区或任务状态已变化，请重新检查');
-      await call('merge','--ff-only','--no-autostash','--no-overwrite-ignore','--no-edit',target.commit);
+      await call('merge','--ff-only','--no-overwrite-ignore','--no-edit',target.commit);
       check(await call('rev-parse','HEAD')===target.commit && readPackage(root).version===pkg.version,
         'Git 操作已结束，请核对本地版本并重新启动管理台');
       installed=target.tag;

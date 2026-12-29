@@ -61,7 +61,7 @@ function fixture(t) {
     writeFileSync(join(source,'CHANGELOG.md'),text);
     publish('add','CHANGELOG.md');
   }
-  return {home,root,env,local,publish,release,changelog,start,calls,options,make:extra=>createUpdater({...options,...extra})};
+  return {home,root,source,env,local,publish,release,changelog,start,calls,options,make:extra=>createUpdater({...options,...extra})};
 }
 
 const logEntry = (version,title='新增',item='变更 '+version) =>
@@ -91,6 +91,47 @@ test('升级说明在未打开管理台时保留，连续升级合并；旧版�
   writeFileSync(join(home,'release-notes.json'),'{');
   assert.equal(open('v1.3.0').pending(),false);
   assert.deepEqual(open('v1.3.0','v1.3.0').take('v1.3.0',history).entries.map(v=>v.tag),['v1.3.0']);
+});
+
+test('Git 2.20 可检查分支、隔离预览并快进更新，仍拒绝分离的 HEAD',async t=>{
+  const f=fixture(t);
+  f.changelog(logEntry('1.3.0'));
+  const target=f.release('1.3.0');
+  f.publish('tag','-a','v1.3.0','-m','release');
+  const fetchHead=join(f.root,'.git','FETCH_HEAD');
+  writeFileSync(fetchHead,'本地下载记录');
+  let scratch;
+  const u=f.make({git:async(dir,args)=>{
+    assert.ok(!args.includes('--show-current') && !args.includes('--no-autostash'));
+    if (args.includes('--no-write-fetch-head')) {
+      throw Object.assign(new Error('usage'),{code:129,stderr:"error: unknown option 'no-write-fetch-head'"});
+    }
+    if (dir===f.root) return f.options.git(dir,args);
+    if (args[0]==='init') {
+      assert.ok(args.includes('--bare'));
+      scratch=dir;
+    }
+    assert.equal(dir,scratch);
+    if (args[0]==='fetch') {
+      assert.ok(args.includes(origin) && args.includes('refs/tags/v1.3.0'));
+      args=args.map(arg=>arg===origin ? f.source : arg);
+    }
+    return runGit(dir,args);
+  }});
+  f.local('checkout','--detach','-q',f.start);
+  const detached=await u.inspect();
+  assert.match(detached.blocked,/master/);
+  assert.equal(detached.token,'');
+  f.local('checkout','-q','master');
+  const plan=await u.inspect({force:true});
+  assert.ok(plan.token);
+  assert.deepEqual((await u.notes()).entries.map(v=>v.tag),['v1.3.0']);
+  assert.ok(scratch && !existsSync(scratch));
+  assert.equal(readFileSync(fetchHead,'utf8'),'本地下载记录');
+  assert.equal(f.local('tag','-l','v1.3.0'),'');
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  assert.equal((await u.install({confirm:true,token:plan.token})).installed,'v1.3.0');
+  assert.equal(f.local('rev-parse','HEAD'),target);
 });
 
 test('预览读取目标提交的跨版说明，复用并发下载，不改分支、标签、工作区或 FETCH_HEAD；安装后只展示一次',async t=>{

@@ -51,4 +51,4 @@ description: 中国求职者的 Boss 直聘全流程 AI Agent：支持求职迷�
 - 逐岗自动沟通：`boss_auto_start`、`boss_auto_decide`、`boss_auto_stop`
 - AI 辅助 HR 沟通：`boss_chat_inbox`、`boss_chat_thread`、`boss_chat_reply`
 
-> 仓库与反馈：[https://github.com/gro83j/boss-job-agent](https://github.com/gro83j/boss-job-agent) · 805947599@qq.com
+> [本仓库反馈](https://gitee.com/cccrobin/boss-agent/issues) · [贡献指南](https://gitee.com/cccrobin/boss-agent/blob/master/CONTRIBUTING.md) · [原作者大肥鱼（gro83j）的上游项目](https://github.com/gro83j/boss-job-agent)

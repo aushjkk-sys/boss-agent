@@ -1,7 +1,7 @@
 {
   "name": "dsh-boss-job",
   "version": "1.7.0",
-  "description": "AI-assisted Boss直聘 job screening, resume-matched scoring, HTML shortlist, safeguarded auto-greeting & AI recruiter chat agent: Skill + MCP + CLI for Claude Code, Cursor, Codex & DSH",
+  "description": "Local job application dashboard for BOSS 直聘 with job filters, recruiter follow-ups, multi-channel interview tracking, optional AI, CLI, Skill and MCP.",
   "type": "module",
   "main": "./src/index.mjs",
   "exports": {
@@ -27,6 +27,9 @@
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
+    "PRIVACY.md",
+    "RISKS.md",
+    "CONTRIBUTING.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
@@ -49,13 +52,14 @@
     "name": "大肥鱼 (gro83j)",
     "email": "805947599@qq.com"
   },
-  "homepage": "https://github.com/gro83j/boss-job-agent#readme",
+  "contributors": ["cccrobin"],
+  "homepage": "https://gitee.com/cccrobin/boss-agent",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/gro83j/boss-job-agent.git"
+    "url": "git+https://gitee.com/cccrobin/boss-agent.git"
   },
   "bugs": {
-    "url": "https://github.com/gro83j/boss-job-agent/issues"
+    "url": "https://gitee.com/cccrobin/boss-agent/issues"
   },
   "dsh": {
     "bundle": {

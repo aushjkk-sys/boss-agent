@@ -7,6 +7,7 @@ import { exclusions, exclusionEditor } from './exclusions.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
 import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
+import { platformAction, wirePlatformAction } from './platform-greeting.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成' };
@@ -38,7 +39,7 @@ export function taskProgress(task) {
     detail:'已尝试 ' + task.counts.attempted + ' 次' };
 }
 
-export function createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
+export function createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, clearDialog,
   state, prefs, updateUsage, split, fmt, outcome }) {
   const call = (action, data) => api('tasks/' + action, data);
   const activity = activityPicker('taskActivity','taskDays');
@@ -435,11 +436,13 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       if (btn) btn.disabled = false;
     }
   }
-  function confirmDialog(title, html, label, action) {
+  function confirmDialog(title, html, label, action, scope) {
     modal(title,html,'<button class="btn" id="taskCancel">取消</button><button class="btn primary" id="taskConfirm">' +
       esc(label) + '</button>');
     click('taskCancel',closeDialog);
     click('taskConfirm',() => operation(action));
+    if (scope) wirePlatformAction($('dialogBody'), { api, scope:{source:'tasks',...scope},
+      controls:[$('taskConfirm')], onError, clearError:clearDialog });
   }
   function review(config,image,modelLabel = data.defaults.modelLabel) {
     const smart = typeMode(config.prefs) === 'smart';
@@ -449,7 +452,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       config.mode === 'ai' && '生成招呼语会发送简历、岗位标题和 JD 片段，生成失败时使用备用模板。'].filter(Boolean);
     return '<h3>' + esc(config.name) + '</h3>' + scope(config) +
       (!smart || config.ai ? '<div class="notice">' + esc(typeModeHint(config.prefs,config.ai)) + '</div>' : '') +
-      (config.mode !== 'platform' ? '<div class="notice">请先关闭 BOSS 自动招呼。发送前会再次核对开关。</div>' : '') +
+      (config.mode !== 'platform' ? '<p>自定义招呼须关闭 BOSS 自动招呼，发送前会再次核对。</p>' + platformAction() : '') +
       (remote ? '<div class="notice warn">投递时将调用 ' + esc(modelLabel) + '，可能产生费用。' + uses.join('') + '</div>' :
         '<div class="notice">投递过程中不会调用 AI。' + (config.keywordSource === 'ai' ? '按上方确认的方向和类型在本地筛选。' : '') + '</div>') +
       imageReview(image,'每位新联系且确认招呼的招聘者将收到一张图片，请核对隐私信息。') +
@@ -473,7 +476,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
         '组合发送 · 每条至少间隔 ' + preview.interval + ' 秒' : preview.mode === 'ai' ? '备用模板' : '模板库 · 每岗随机选一条') +
         '</h3><ol class="tc-templates">' + preview.templates.map(s=>'<li>' + esc(s) + '</li>').join('') + '</ol>' : '';
       confirmDialog('确认海投范围',exceptionPreview(preview.policy) + review(preview.config,image,preview.modelLabel) + copy,'确认启动海投',
-        () => call('start',{token:preview.token,confirm:true,imageId:image?.id}));
+        () => call('start',{token:preview.token,confirm:true,imageId:image?.id}), {token:preview.token});
     } finally {
       busy = false;
       summary();
@@ -564,7 +567,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const run = () => call('control',{ id,action,confirm:true,imageId:config.imageId });
     if (action === 'resume') {
       const image = await chosenImage(api,!!config.imageId,config.imageId);
-      if (viewing && !editing && data.task?.id === id) confirmDialog('确认继续投递',review(config,image),'继续投递',run);
+      if (viewing && !editing && data.task?.id === id) confirmDialog('确认继续投递',review(config,image),'继续投递',run,{id});
     }
     else if (action === 'stop') confirmDialog('停止海投任务','<p>剩余岗位将不再投递，已发出的消息无法撤回。停止后可以复用条件新建任务。</p>','确认停止',run);
     else await operation(run);

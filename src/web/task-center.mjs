@@ -105,6 +105,12 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       templates:settings.mode === 'platform' ? [] : settings.mode === 'sequence'
         ? settings.sequence.map(i => settings.templates[i]) : settings.templates };
   }
+  function verifyGreetingAccount({token,id}, account) {
+    const scope = id ? store.read(id) : plan;
+    check((id ? scope.state === 'paused' : token && scope?.token === token && scope.expires > now()) &&
+      scope.config.mode !== 'platform', '请重新核对使用自定义招呼的任务');
+    check(settingsVersion(account) === scope.account, '账号已变化，请使用核对任务时的账号');
+  }
   async function start({ token, confirm, imageId:approved }) {
     checkAvailable();
     check(confirm === true && token && plan?.token === token && plan.expires > now(), '请重新核对任务后确认启动');
@@ -549,5 +555,5 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (current?.state === 'running') current.state = 'pausing';
     if (current && !working) settle(current);
   }
-  return { preview, start, list, control, close, active:() => !!(starting || current || owner()) };
+  return { preview, start, list, control, close, verifyGreetingAccount, active:() => !!(starting || current || owner()) };
 }

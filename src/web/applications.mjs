@@ -31,7 +31,7 @@ export const safeReason = reason => {
   if (text.includes(PAUSE_REASON)) return PAUSE_REASON;
   if (text.includes(LAST_REASON)) return LAST_REASON;
   if (/AI 判断/.test(text)) return 'AI 判断失败，未投递该岗位，任务已停止';
-  if (/自动招呼|自动打招呼/.test(text)) return '请确认 BOSS 网页端的自动招呼已关闭，再使用自定义招呼语';
+  if (/自动招呼|自动打招呼/.test(text)) return '请先在「招呼语设置」检测或一键关闭 BOSS 自动招呼，再使用自定义招呼语';
   if (/安全验证|频繁操作|操作频繁|风控/.test(text)) return 'BOSS 提示安全验证或操作频繁，请在专用窗口核实';
   if (/标签页有未发送的草稿/.test(text)) return 'BOSS 聊天页有未发送的草稿，已停止。请先处理原会话中的草稿';
   if (/原 BOSS 标签页|CDP socket closed/.test(text)) return '原 BOSS 标签页已关闭、跳转或断开连接，已停止。请检查专用浏览器和投递记录';
@@ -183,7 +183,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (typeChecks && !demo) check(model.available, model.error || '智能补判需要先在「AI 配置」设置模型服务');
       const token = account ? randomUUID() : null;
       const policy = exceptionStatus(env);
-      if (token) plan = { token, entries, picture, identity:account, source, prefs:batch.prefs, timestamp:batch.meta.time,
+      if (token) plan = { token, entries, picture, identity:account, mode:settings.mode, source, prefs:batch.prefs, timestamp:batch.meta.time,
         exceptions:newExceptions(policy), day:usage.day, typeChecks, version:version(settings, typeChecks), until:now() + 10 * minute };
       return { token, demo, policy, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
         typeChecks, jobTypes:batch.prefs.jobTypes, jobTypeMode:typeMode(batch.prefs),
@@ -210,6 +210,11 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         ({ ...publicCard(job), status, reason, confirmed, delivery, trace })) };
   }
 
+  function verifyGreetingAccount({token}, account) {
+    check(token && plan?.token === token && !expired(plan) && plan.mode !== 'platform',
+      '请重新预览使用自定义招呼的投递名单');
+    check(account === plan.identity, '账号已变化，请重新预览投递名单');
+  }
   async function start({ token, confirm, imageId:approved }) {
     idle();
     check(token && token === plan?.token && confirm === true && !expired(plan), '请先确认当前有效的投递预览');
@@ -377,5 +382,6 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     }
     return status({ runId });
   }
-  return { preview, start, status, control, next, running:() => { expire(); return working || run?.state === 'running'; } };
+  return { preview, start, status, control, next, verifyGreetingAccount,
+    running:() => { expire(); return working || run?.state === 'running'; } };
 }

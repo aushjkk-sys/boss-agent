@@ -12,7 +12,7 @@ export function greetingNotice(mode, provider = 'api') {
     ai:provider === 'agent' ? '使用当前 Agent 的文案，缺少文案时用备用模板。' :
       '所选模型会读取岗位标题、JD 和简历片段，可能产生费用。',
   };
-  return '请先关闭 BOSS 自动招呼。' + copy[mode];
+  return '请先在「平台自动招呼」中一键关闭 BOSS 自动招呼。' + copy[mode];
 }
 
 // Describe the effective settings, including combinations that have no preset.
@@ -31,7 +31,7 @@ export function taskNotice(config, pending) {
   if (billable) parts.push('调用模型可能产生费用。');
   if (!live) parts.push('投递时不调用 AI。');
   parts.push(config.mode === 'platform' ? '如需平台代发，请在 BOSS 开启自动招呼。' :
-    '请先关闭 BOSS 自动招呼。' + (config.mode === 'sequence' ? '每位 HR 会收到 2～3 条消息。' : ''));
+    '请在投递确认窗口一键关闭 BOSS 自动招呼。' + (config.mode === 'sequence' ? '每位 HR 会收到 2～3 条消息。' : ''));
   return { title:presets[key] + ' · ' + greetingLabels[config.mode], text:parts.join(''), billable };
 }
 

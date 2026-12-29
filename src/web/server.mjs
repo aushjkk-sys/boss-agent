@@ -15,7 +15,7 @@ import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSet
   validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords, usesModelApi } from '../core/greetings.mjs';
 import { check, keywordSuggestions } from './task-rules.mjs';
 import { programKeywords, uniqueTerms } from './task-keywords.js';
-import { readPlatformGreeting } from '../core/greeting-guard.mjs';
+import { disablePlatformGreeting, readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { listWorkbench, saveWorkbench, WorkbenchError } from '../core/workbench.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
@@ -56,6 +56,7 @@ const assets = new Map([
   ['/applications.js', ['applications.js', 'text/javascript']],
   ['/applications.css', ['applications.css', 'text/css']],
   ['/greetings.js', ['greetings.js', 'text/javascript']],
+  ['/platform-greeting.js', ['platform-greeting.js', 'text/javascript']],
   ['/greetings.css', ['greetings.css', 'text/css']],
   ['/followups.js', ['followups.js', 'text/javascript']],
   ['/core/followup-plan.mjs', ['../core/followup-plan.mjs', 'text/javascript']],
@@ -112,7 +113,7 @@ export function publicError(err) {
 }
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
-  probe = readPlatformGreeting, generate, extractKeywords = generateTaskKeywords,
+  probe = readPlatformGreeting, disableGreeting = disablePlatformGreeting, generate, extractKeywords = generateTaskKeywords,
   followupOptions, applicationOptions, taskOptions, updateOptions, onUpdated } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
@@ -159,7 +160,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     } catch { /* The updater keeps the cause for the next status request. */ }
     finally { idleRunning=false; scheduleIdle(); }
   }
-  const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform',
+  const browserActions = new Set(['/api/login','/api/search','/api/detail','/api/greetings/platform','/api/greetings/disable',
     '/api/applications/start','/api/applications/next','/api/followups/sync','/api/followups/scan',
     '/api/followups/start','/api/followups/next']);
   function syncBlock() {
@@ -289,7 +290,9 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       }
       case '/api/workbench/save': return saveWorkbench(env,data,workspace.history);
       case '/api/applications/preview': return applications.preview(data);
-      case '/api/applications/start': return applications.start(data);
+      case '/api/applications/start':
+        check(!busy,'专用浏览器正忙，请稍后再启动投递');
+        return applications.start(data);
       case '/api/applications/control': return applications.control(data);
       case '/api/applications/status': return applications.status(data);
       case '/api/applications/next': {
@@ -339,6 +342,31 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
           return typeof result === 'string' ? { status: result } : result;
         }
         finally { busy = false; }
+      }
+      case '/api/greetings/disable': {
+        check(data.confirm === true && ['settings','applications','tasks'].includes(data.source),
+          '请点击「一键关闭 BOSS 自动招呼」确认修改当前账号');
+        const hasToken = typeof data.token === 'string' && !!data.token;
+        const hasId = typeof data.id === 'string' && !!data.id;
+        check(data.source === 'settings' ? data.token === undefined && data.id === undefined :
+          (hasToken && data.id === undefined) || (data.source === 'tasks' && hasId && data.token === undefined),
+          '请重新核对当前投递预览');
+        check(!busy && !applications.running() && !applications.status().activeRunId,
+          '专用浏览器正忙，请先结束一键海投或等待当前操作完成');
+        const verifyScope = account => {
+          if (data.source === 'applications') applications.verifyGreetingAccount(data,account);
+          if (data.source === 'tasks') tasks.verifyGreetingAccount(data,account);
+        };
+        busy = true;
+        try {
+          const result = await withApplyLock(env, () => disableGreeting(env,{verifyScope}));
+          check(result?.status === 'off', '未能确认关闭，请先检测开关');
+          record('greeting.platform.disabled','ok',{result:result.changed ? 'closed' : 'already_off'});
+          return {status:'off',changed:result.changed === true};
+        } catch (err) {
+          if (/^已有投递在执行/.test(err.message)) throw new InputError('专用浏览器正忙，请等投递或跟进结束后再关闭自动招呼');
+          throw err;
+        } finally { busy = false; }
       }
       case '/api/greetings/preview': {
         const settings = validateGreetingSettings(data.settings);

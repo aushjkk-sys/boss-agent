@@ -87,7 +87,7 @@ const names = {
   'followups/save':'保存跟进方案','resume/image/save':'保存图片简历','resume/save':'保存简历',
   'search':'搜索岗位','preview':'筛选岗位','preferences':'保存偏好','detail':'读取岗位描述',
   'connection':'检查登录状态','login':'打开登录窗口','greetings/save':'保存招呼语','greetings/preview':'预览招呼语',
-  'greetings/platform':'检查平台招呼','updates/check':'检查版本','updates/install':'安装更新',
+  'greetings/platform':'检查平台招呼','greetings/disable':'关闭 BOSS 自动招呼','updates/check':'检查版本','updates/install':'安装更新',
   'updates/notes':'查看版本记录','updates/whats-new':'读取更新说明',
 };
 export function transientError(err) {
@@ -103,6 +103,7 @@ export function describeProblem(err) {
   const issue = {title,detail:message,route,trace,field};
   if (['offline','invalid_response'].includes(code)) {
     issue.title = code === 'offline' ? '本地管理台连接中断' : '未收到完整的操作结果';
+    if (route === 'greetings/disable') issue.detail += '开关可能已关闭，请先在「招呼语设置」检测状态。';
     if (/^(applications|tasks|followups)\/(start|control|next)$/.test(route)) {
       issue.detail += '操作可能已生效，请先核对任务进度和 BOSS 原会话，勿重复提交。';
     }

@@ -52,6 +52,22 @@ function fixture(t, { data = jobs, options = {}, report = false } = {}) {
 }
 
 const picture = env => saveResumeImage(env,{base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}).id;
+test('一键海投仅允许本账号在有效自定义招呼预览中关闭平台开关',async t=>{
+  const f=fixture(t);
+  const verify=plan=>f.app.verifyGreetingAccount(plan,f.actor.id);
+  const platform=await f.preview();
+  assert.throws(()=>verify(platform),/重新预览/);
+  saveGreetingSettings(template,f.env);
+  const current=await f.preview();
+  verify(current);
+  assert.throws(()=>f.app.verifyGreetingAccount(current,'other'),/账号已变化/);
+  const replacement=await f.preview();
+  assert.throws(()=>verify(current),/重新预览/);
+  f.tick(600000);
+  assert.throws(()=>verify(replacement),/重新预览/);
+  assert.deepEqual(f.sent,[]);
+});
+
 test('一键海投在同一轮复用原标签页，禁止自动切换到其他 BOSS 标签页',async t=>{
   const requested=[];
   const f=fixture(t,{options:{connect:async(_,pageId)=>{

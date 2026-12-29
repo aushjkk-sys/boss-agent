@@ -3,6 +3,7 @@ import { activityLabel } from './activity.js';
 import { typeSummary } from './job-types.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
+import { platformAction, wirePlatformAction } from './platform-greeting.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 智能' };
@@ -43,7 +44,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
         ' 个岗位待补判。确认后才会将这些岗位的标题、经验和 JD 片段发给 ' + esc(plan.modelLabel) +
         '，可能产生费用。类型不符或仍不明确时跳过。</div>' : '') +
       (mode === 'platform' ? '<p>点击「立即沟通」后，招呼语由 BOSS 的自动招呼设置决定。</p>' :
-        '<p>请先关闭 BOSS 的自动招呼。发送前会核对开关和会话，避免重复发送。</p>') +
+        '<p>自定义招呼须关闭 BOSS 自动招呼，发送前会再次核对。</p>' +
+        (plan.token && !plan.demo ? platformAction() : '')) +
       (remote ? '<div class="notice warn">' + (plan.modelLabel ?
         '本次仅展示备用模板。确认后会将简历和 JD 片段发给 ' + esc(plan.modelLabel) + ' 生成实际文案，可能产生费用。生成失败时使用备用模板。' :
         '当前没有可用模型，本次将使用备用模板。如需 AI 生成，请先到「AI 配置」设置模型。') + '</div>' : '') +
@@ -100,6 +102,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
           !plan.token ? '请先登录 BOSS，再重新预览' : image ? '将真实联系招聘者并尝试发送图片' : '将真实联系招聘者，不发图片';
         confirm.textContent = plan.token ? '确认投递 ' + plan.selected.length + ' 个' : plan.demo ? '仅预演' : '确认投递';
         confirm.disabled = !plan.token;
+        wirePlatformAction(body, {api, scope:{source:'applications',token:plan.token},
+          controls:[confirm,limit,$('applyImage'),$('applySettings')], onError,clearError:clearDialog});
       } catch (err) {
         if (current() && stamp === sequence) {
           $('applyQuota').textContent = '未能生成预览';

@@ -198,7 +198,9 @@ Use `npm run web` and open [Greeting settings](http://127.0.0.1:3721/#greetings)
 
 In sequence mode, select two or three distinct templates and reorder them with the arrows. Each is sent separately to the same identified recruiter. The minimum wait after each receipt is 5 seconds by default, adjustable from 3 to 60 seconds. Replies, changed settings, mismatched conversations and uncertain delivery stop the sequence without retries. The run counts as one initial contact. Dry runs include the ordered `greetingMessages` and `intervalSeconds`.
 
-Custom greetings require the BOSS automatic greeting switch to be verifiably off and an empty first-contact editor for the same job. All application paths record the attempt before clicking and skip previously attempted jobs and identifiable recruiters. Uncertain results remain pending and are never retried automatically.
+Custom greetings require BOSS automatic greetings to be off. Click “一键关闭 BOSS 自动招呼” in Greeting settings or the application confirmation dialog to turn them off for the current BOSS account. The assistant checks the switch, clicks at most once and reopens settings to verify the change. This also affects manual conversations and stays in effect after the task. To turn greetings back on, open 头像 → 消息通知 → 设置打招呼语 on BOSS.
+
+The assistant checks the switch again before contact and requires an empty first-contact editor for the same job. All application paths record the attempt before clicking and skip previously attempted jobs and identifiable recruiters. Uncertain results remain pending and are never retried automatically.
 
 ### Broad matching
 

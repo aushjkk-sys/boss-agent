@@ -623,7 +623,7 @@ function wire() {
   aiPanel = createAiPanel({ api, click, listen, modal, closeDialog, toast, alertUser, onError });
   applicationPanel = createApplicationPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,clearDialog:feedback.clearDialog,
     state, source, prefs, keyOf, navigate, updateUsage, outcome:feedback.outcome, refresh:() => preview(true) });
-  taskPanel = createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError,
+  taskPanel = createTaskPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, clearDialog:feedback.clearDialog,
     state, prefs, updateUsage, split, fmt, outcome:feedback.outcome });
   greetingPanel = createGreetingPanel({ api, toast, alertUser, listen, click, modal, closeDialog, onError });
   followupPanel = createFollowupPanel({ api, toast, alertUser, listen, click, modal, closeDialog, esc, onError, navigate, outcome:feedback.outcome });

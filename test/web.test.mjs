@@ -40,6 +40,44 @@ async function setup(t, handlers = {}, options = {}) {
   return { home, server, url, api };
 }
 
+test('关闭自动招呼要求本机明确操作，拒绝跨站、错误范围、并发和其他进程持锁',async t=>{
+  let release,started,calls=0;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const {home,api,url}=await setup(t,{},{
+    probe:async()=> 'on',
+    disableGreeting:async(env,{verifyScope})=>{
+      verifyScope('test-account');
+      calls++;
+      started();
+      return new Promise(resolve=>{release=resolve;});
+    },
+  });
+  const route='greetings/disable', args={source:'settings',confirm:true};
+  const foreign=await fetch(url+'/api/'+route,{method:'POST',headers:{
+    'content-type':'application/json','x-boss-local':'1',origin:'https://example.com'},body:JSON.stringify(args)});
+  assert.equal(foreign.status,403);
+  for (const invalid of [{},{source:'settings'},{...args,confirm:'true'},{...args,source:'unknown'},
+    {...args,source:'applications'},{...args,source:'tasks',token:'bad',id:'bad'},
+    {...args,token:'bad'},{...args,source:'applications',token:'bad'},{...args,source:'tasks',token:'bad'}]) {
+    await api(route,invalid,400);
+  }
+  const lock=write(home,'apply.lock',{pid:process.pid});
+  await api(route,args,400);
+  rmSync(lock);
+  await api('greetings/platform');
+  assert.equal(calls,0);
+  const pending=api(route,args);
+  await Promise.race([ready,pending]);
+  try {
+    assert.ok(existsSync(lock));
+    await api(route,args,400);
+    await api('greetings/platform',{},400);
+    assert.equal(calls,1);
+  } finally { release({status:'off',changed:true}); }
+  assert.deepEqual(await pending,{status:'off',changed:true});
+  assert.equal(existsSync(lock),false);
+});
+
 test('管理台区分文件权限、磁盘空间、断连、超时及内部错误，不回显内部异常',()=>{
   const err = new TypeError('private-account.js');
   assert.equal(publicError(err).code,'internal');

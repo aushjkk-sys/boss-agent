@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CDP, evalJs, listTargets, sleep } from './cdp.mjs';
 import { readRuntime } from './runtime.mjs';
+import { sessionIdentity } from './session.mjs';
 import { detectRiskState, PAGE_RISK_EXPR } from './safety.mjs';
 import { cleanDraft, GreetingError, validateSequence } from './greetings.mjs';
 import { INBOX_API_EXPR, normalizeInboxItem, conversation } from './chat.mjs';
@@ -10,14 +11,15 @@ import { record } from './diagnostics.mjs';
 
 const settingsUrl = 'https://www.zhipin.com/web/geek/notify-set';
 
-// Read the switch in a separate background tab. No writes to BOSS preferences.
+// Only the dedicated disable command can request a click. Ordinary reads may
+// select the settings section, but never change a preference.
 // Unknown markup, a stale page or a partially loaded switch must never mean "off".
-function inspectSettings() {
+function inspectSettings(disable = false) {
   if (location.origin !== 'https://www.zhipin.com' || location.pathname !== '/web/geek/notify-set') return 'unknown';
   const nav = [...document.querySelectorAll('li.nav-list')].filter(n => n.offsetWidth && n.innerText.trim() === '设置打招呼语');
   if (nav.length !== 1) return 'unknown';
   if (!nav[0].classList.contains('active')) {
-    nav[0].click();
+    if (!disable) nav[0].click();
     return 'unknown';
   }
   const switches = [...document.querySelectorAll('.content .writer h4 .ui-switch')]
@@ -26,15 +28,26 @@ function inspectSettings() {
   const sw = switches[0];
   const value = sw.querySelector('input[type="hidden"]')?.value;
   const on = sw.classList.contains('ui-switch-checked');
-  if (on && value === '1') return 'on';
+  if (on && value === '1') {
+    if (!disable) return 'on';
+    // Check the page and the exact switch again in the same JS turn as the click.
+    const visible = n => n.offsetWidth && n.offsetHeight && getComputedStyle(n).visibility === 'visible';
+    const blockers = '.header-login-btn,.dialog-wrap,.ui-dialog,[role="dialog"],[role="alertdialog"],.ui-loading';
+    if (document.readyState !== 'complete' || !visible(sw) || !visible(nav[0]) ||
+        sw.closest('[disabled],[aria-disabled="true"],[aria-busy="true"],.disabled,.ui-switch-disabled,.ui-switch-loading') ||
+        getComputedStyle(sw).pointerEvents === 'none' || [...document.querySelectorAll(blockers)].some(visible) ||
+        /安全验证|请完成验证|滑块验证|账号异常|操作频繁|请先登录|扫码登录/.test(document.body.innerText)) return 'unknown';
+    sw.click();
+    return 'clicked';
+  }
   if (!on && value === '0') return 'off';
   return 'unknown';
 }
 
 export const SETTINGS_EXPR = '(' + inspectSettings.toString() + ')()';
-export async function readPlatformGreeting(env = process.env, { includeSample = false } = {}) {
-  const port = readRuntime(env)?.port;
-  if (!port) return 'unknown';
+const disableExpr = '(' + inspectSettings.toString() + ')(true)';
+
+async function withSettingsPage(port, run) {
   const parent = new CDP(), tab = new CDP();
   let targetId;
   try {
@@ -45,36 +58,97 @@ export async function readPlatformGreeting(env = process.env, { includeSample = 
     const target = (await listTargets(port)).find(t => t.id === targetId);
     if (!target) return 'unknown';
     await tab.open(target.webSocketDebuggerUrl, { timeoutMs: 3000 });
-    let previous = 'unknown';
-    for (let n = 0; n < 20; n++) {
-      await sleep(350);
-      const state = await evalJs(tab, '({ href:location.href, body:document.body?.innerText.slice(0,450), ready:document.readyState })',
-        { timeoutMs: 1500 }).catch(() => null);
-      if (!state || state.ready !== 'complete') continue;
-      const risk = detectRiskState(state);
-      if (risk.risk) throw new GreetingError(risk.reason);
-      const value = await evalJs(tab, SETTINGS_EXPR, { timeoutMs: 1500 });
-      if (value === 'on' && includeSample) {
-        const sample = await evalJs(tab, "document.querySelector('.content .current-greeting p')?.innerText?.trim() || document.querySelector('.content .list-primary-item-selected')?.innerText?.trim() || ''");
-        return { status: value, sample: cleanDraft(sample) };
-      }
-      if (value === 'on' || (value === 'off' && previous === 'off' && n >= 4)) return value;
-      previous = value;
-    }
-  } catch (err) {
-    if (err instanceof GreetingError) throw err;
+    return await run(tab);
   } finally {
     tab.close();
     if (targetId) await parent.send('Target.closeTarget', { targetId }, { timeoutMs: 2500 }).catch(() => {});
     parent.close();
   }
+}
+
+async function inspectPage(tab, { includeSample, wait = sleep, stable = false, afterClick = false } = {}) {
+  let previous = 'unknown';
+  for (let n = 0; n < 20; n++) {
+    await wait(350);
+    const state = await evalJs(tab, '({ href:location.href, body:document.body?.innerText.slice(0,450), ready:document.readyState })',
+      { timeoutMs: 1500 }).catch(() => null);
+    if (!state || state.ready !== 'complete') { previous = 'unknown'; continue; }
+    const risk = detectRiskState(state);
+    if (risk.risk) throw new GreetingError(risk.type === 'login_required' ? '登录已失效，请先登录 BOSS 再检测自动招呼' : risk.reason);
+    const value = await evalJs(tab, SETTINGS_EXPR, { timeoutMs: 1500 });
+    if (value === 'on' && includeSample) {
+      const sample = await evalJs(tab, "document.querySelector('.content .current-greeting p')?.innerText?.trim() || document.querySelector('.content .list-primary-item-selected')?.innerText?.trim() || ''");
+      return { status: value, sample: cleanDraft(sample) };
+    }
+    if (value === 'off' && previous === 'off' && n >= 4) return 'off';
+    if (value === 'on' && !afterClick && (!stable || (previous === 'on' && n >= 4))) return 'on';
+    previous = value;
+  }
   return 'unknown';
+}
+
+export async function readPlatformGreeting(env = process.env, { includeSample = false } = {}) {
+  const port = readRuntime(env)?.port;
+  if (!port) return 'unknown';
+  try { return await withSettingsPage(port, tab => inspectPage(tab, { includeSample })); }
+  catch (err) {
+    if (err instanceof GreetingError) throw err;
+    return 'unknown';
+  }
+}
+
+// Never toggle twice, even if the click reply is lost. A fresh settings page
+// must independently confirm that the same account retained the change.
+export async function disablePlatformGreeting(env, { verifyScope, identity = sessionIdentity,
+  withPage = withSettingsPage, wait = sleep } = {}) {
+  const port = readRuntime(env)?.port;
+  if (!port) throw new GreetingError('请先登录 BOSS，再关闭自动招呼');
+  let attempted = false;
+  try {
+    const account = await identity(env, port);
+    if (!account) throw new GreetingError('请先登录 BOSS，再关闭自动招呼');
+    const verify = async () => {
+      if (await identity(env, port) !== account || readRuntime(env)?.port !== port) {
+        throw new GreetingError('账号已切换或专用浏览器已变化，请重新核对');
+      }
+    };
+    verifyScope(account);
+    const result = await withPage(port, async tab => {
+      const before = await inspectPage(tab, { wait, stable:true });
+      record('greeting.platform.before','info',{result:before});
+      if (before !== 'on') return before;
+      await verify();
+      verifyScope(account);
+      attempted = true;
+      const action = await evalJs(tab, disableExpr, {timeoutMs:3000});
+      record('greeting.platform.action','info',{result:action});
+      if (action !== 'clicked') { attempted = false; return action; }
+      // Keep the tab alive while the platform saves the preference.
+      await inspectPage(tab, { wait, afterClick:true });
+      return action;
+    });
+    if (result !== 'off' && result !== 'clicked') {
+      throw new GreetingError('无法确认「启用招呼语」开关，未操作。请在专用浏览器的「消息通知 → 设置打招呼语」核对');
+    }
+    await verify();
+    if (result === 'clicked') {
+      const saved = await withPage(port, tab => inspectPage(tab, { wait, stable:true }));
+      record('greeting.platform.verify',saved === 'off' ? 'ok' : 'warn',{result:saved});
+      await verify();
+      if (saved !== 'off') throw new GreetingError('重新打开设置后未确认关闭');
+    }
+    return { status:'off', changed:result === 'clicked' };
+  } catch (error) {
+    if (!attempted) throw error;
+    const reason = error instanceof GreetingError ? error.message + '。' : '';
+    throw new GreetingError(reason + '无法确认 BOSS 自动招呼已关闭。未重复点击，请先检测开关并核对当前账号。', {cause:error});
+  }
 }
 
 export async function requireManualGreeting(env, probe = readPlatformGreeting) {
   const status = await probe(env);
   record('greeting.platform',status === 'off' ? 'ok' : 'warn',{result:status});
-  if (status === 'on') throw new GreetingError('BOSS 自动招呼已开启，请在「消息通知 → 设置打招呼语」关闭后再使用自定义招呼');
+  if (status === 'on') throw new GreetingError('BOSS 自动招呼已开启，请先在「招呼语设置」一键关闭，或在 BOSS「消息通知 → 设置打招呼语」关闭');
   if (status !== 'off') throw new GreetingError('无法确认 BOSS 自动招呼已关闭，为防止重复发送已暂停');
 }
 

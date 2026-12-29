@@ -578,7 +578,7 @@
             <section class="panel guide-card">
               <h2>谁来发第一条消息？</h2>
               <p><strong>平台默认</strong>只点一次「立即沟通」。是否发消息和发什么，由 BOSS 的设置决定。</p>
-              <p><strong>自定义招呼</strong>请先在 BOSS 网页端进入「头像 → 消息通知 → 设置打招呼语」，关闭自动招呼。切换本地模式不会替你改开关。</p>
+              <p><strong>自定义招呼</strong>在「招呼语设置」或投递确认窗口点「一键关闭 BOSS 自动招呼」。该账号的手动沟通也受影响，任务结束后不会自动恢复。要重新开启，请到 BOSS 网页端「头像 → 消息通知 → 设置打招呼语」。</p>
               <p>随机模板每岗一条。组合按顺序发送 2～3 条，逐条核对回执。AI 生成需要先保存本地文字简历。图片简历默认不发，需单独勾选。</p>
               <button class="guide-link" data-view="greetings">去招呼语设置检测开关 <i data-icon="arrow" data-size="16"></i></button>
             </section>
@@ -948,6 +948,7 @@
               <div class="greet-head"><h2>平台自动招呼</h2><button class="btn" id="probeGreeting"><i data-icon="refresh" data-size="15"></i>检测开关</button></div>
               <div id="greetProbe" role="status"><span id="greetProbeDot"></span><span id="greetPlatformState">尚未检测</span></div>
               <p id="greetInstruction" role="status"></p>
+              <div id="greetSwitchAction"></div>
               <div class="greet-route">BOSS 网页端<span>›</span>头像<span>›</span>消息通知<span>›</span>设置打招呼语</div>
             </section>
             <section class="panel greet-box" id="greetAI" hidden>

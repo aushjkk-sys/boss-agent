@@ -26,6 +26,13 @@
 #greetProbeDot[data-status=warn] { background:#ea9a37; box-shadow:0 0 0 4px #fff2dd }
 .greet-route { padding:12px 15px; margin-top:17px; background:#f5f8fa; color:#455e71; flex-wrap:wrap; border-radius:8px; font-size:13px }
 .greet-route span { color:#93a7b7 }
+.platform-action { display:grid; gap:7px; margin-top:14px; padding:13px 15px; background:#f2f8f7; border-radius:9px }
+.platform-action > div { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px }
+.platform-action .btn { height:34px; font-size:13px; font-weight:600; color:var(--teal-deep); padding:0 12px; border-color:#9fd5cd }
+.platform-action .btn:disabled { opacity:1; background:#e5f4f0; border-color:transparent }
+.platform-action small,.platform-action [role=status] { font-size:13px; line-height:1.65; color:#536779; white-space:normal }
+.platform-action [data-state=off] { color:var(--teal-deep) }
+.platform-action [data-state=error] { color:#9b4b1f }
 .greet-box .select-box { padding:6px 11px; min-height:36px; min-width:0; background:white }
 .greet-box .select-box select { flex:1; width:100%; padding-right:21px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .greet-box .select-box i { pointer-events:none; position:absolute; right:10px; color:#738699 }

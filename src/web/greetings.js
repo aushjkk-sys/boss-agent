@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { greetingNotice } from './mode-notices.js';
+import { platformAction, wirePlatformAction } from './platform-greeting.js';
 
 const $ = id => document.getElementById(id);
 const labels = { platform:'BOSS 平台', template:'随机模板', fallback:'备用模板', ai:'AI 文案' };
@@ -59,8 +60,8 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     $('greetProbeDot').dataset.status = status === 'unknown' ? '' :
       (platform && status === 'on') || (!platform && status === 'off') ? 'ok' : 'warn';
     $('greetInstruction').textContent = platform ?
-      '投递时只点击一次「立即沟通」，不再发送额外消息。请在 BOSS 网页端选择要使用的招呼语。' :
-      '请在 BOSS 网页端关闭「启用招呼语」。每次投递前会重新检测，开启或无法确认时暂停沟通。只有原岗位出现空白招呼框时才会发送。';
+      '平台默认只点「立即沟通」。关闭后，BOSS 不会自动发消息，助手也不会代发。' :
+      '自定义招呼需要关闭平台自动招呼。投递前会再次检测，确认关闭且原岗位有空白招呼框才会发送。';
     if (platform) {
       const hint = status === 'off' ? '平台自动招呼已关闭，当前模式不会代发文案。' :
         status === 'unavailable' ? '请在专用浏览器登录 BOSS 后重新检测。' : '点击「检测开关」查看平台当前的招呼语示例。';
@@ -68,6 +69,10 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
         probe.sample ? '示例中的学校、学历或职位由 BOSS 在沟通时替换。' : '');
     }
   }
+  const switchRoot = $('greetSwitchAction');
+  switchRoot.innerHTML = platformAction();
+  const switchAction = wirePlatformAction(switchRoot, { api, scope:{source:'settings'}, controls:[$('probeGreeting')],
+    onError, clearError:() => alertUser(), onState:result => { probe = result; platformInfo(); } });
   async function preview(generate = false) {
     clearTimeout(timer);
     const seq = ++sequence;
@@ -206,6 +211,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     $('greetModes').disabled = true;
     $('saveGreeting').disabled = $('revertGreeting').disabled = true;
     $('probeGreeting').disabled = true;
+    switchRoot.hidden = true;
     const data = await api('greetings');
     if (request !== loading) return;
     if (!dirty()) {
@@ -233,7 +239,10 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
       const index = examples.findIndex(item => item.id === selected);
       if (index >= 0) selector.value = String(index);
     }
-    $('greetModes').disabled = $('probeGreeting').disabled = false;
+    $('greetModes').disabled = false;
+    $('probeGreeting').disabled = switchAction.pending;
+    switchRoot.hidden = false;
+    switchAction.reset();
     await render();
   }
 
@@ -303,6 +312,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     toast('已复制招呼语');
   });
   click('probeGreeting', async () => {
+    if (switchAction.pending) return;
     const btn = $('probeGreeting');
     btn.disabled = true;
     btn.classList.add('spinning');
@@ -316,6 +326,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     } finally {
       btn.disabled = false;
       btn.classList.remove('spinning');
+      switchAction.detected(probe.status === 'off');
       platformInfo();
     }
   });

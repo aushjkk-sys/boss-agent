@@ -79,6 +79,25 @@ function fixture(t, overrides = {}) {
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
 
+test('任务开关校验绑定自定义招呼、核对时的账号以及有效预览或暂停中的任务',async t=>{
+  const f=fixture(t);
+  const verify=p=>f.center.verifyGreetingAccount(p,f.actor.id);
+  const platform=await f.center.preview(params);
+  assert.throws(()=>verify(platform),/重新核对/);
+  const custom=await f.center.preview({...params,mode:'template'});
+  verify(custom);
+  assert.throws(()=>f.center.verifyGreetingAccount(custom,'other'),/账号已变化/);
+  f.tick(600000);
+  assert.throws(()=>verify(custom),/重新核对/);
+  await f.start({mode:'template'});
+  const {id}=f.center.list().task;
+  assert.throws(()=>verify({id}),/重新核对/);
+  await f.center.control({id,action:'pause'});
+  verify({id});
+  assert.throws(()=>f.center.verifyGreetingAccount({id},'other'),/账号已变化/);
+  assert.deepEqual(f.sent,[]);
+});
+
 test('任务中心从搜索到多个岗位固定同一标签页，重连错页时停止并释放连接',async t=>{
   const requested=[],closed=[];
   const f=fixture(t,{connect:async(_,pageId)=>{

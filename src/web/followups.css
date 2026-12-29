@@ -84,7 +84,7 @@
 .fu-empty { min-height:290px; padding:24px; display:flex; flex-direction:column; gap:8px; align-items:center; justify-content:center; color:var(--muted); text-align:center }
 .fu-empty svg { margin-bottom:7px; color:#6eb3aa }
 .fu-empty strong { color:var(--ink); font-size:16px }
-.fu-compose { display:grid; gap:var(--fu-gap); position:sticky; top:14px }
+.fu-compose { display:grid; gap:var(--fu-gap); position:sticky; top:calc(var(--header-height) + 14px) }
 .fu-box,.follow-progress { padding:20px 22px }
 #followFields { margin:17px 0; border:0; min-width:0; padding:0 }
 .fu-plan { padding:10px 12px; margin:0 0 14px; background:#f4f7fa; border-radius:8px }

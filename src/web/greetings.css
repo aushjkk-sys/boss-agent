@@ -12,7 +12,7 @@
 #greetModes span,.greet-box p { color:var(--muted); font-size:14px; line-height:1.7 }
 .greet-columns { display:grid; grid-template-columns:minmax(0,1.42fr) minmax(300px,1fr); align-items:start; gap:var(--g-gap) }
 .greet-stack { display:grid; min-width:0; gap:var(--g-gap) }
-.greet-stack:last-child { position:sticky; top:18px }
+.greet-stack:last-child { position:sticky; top:calc(var(--header-height) + 18px) }
 .greet-box { padding:22px 24px; min-width:0 }
 .greet-box .btn { font-size:13px; padding:0 13px; height:34px; flex-shrink:0 }
 .greet-box h2 { font-size:17px }

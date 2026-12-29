@@ -1,4 +1,6 @@
 :root {
+  --header-height:64px;
+  scroll-padding-top:calc(var(--header-height) + 12px);
   --ink:#192939; --muted:#68788a; --faint:#8a97a7; --border:#e1e7ec; --line:#e9edf1;
   --teal:#008b7d; --teal-deep:#007b70; --mint:#e5f7f2; --surface:#f4f7f9; --nav:#102334; --rail:213px;
   font:16px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
@@ -22,7 +24,7 @@ svg,i { display:block; flex-shrink:0 }
 h1 { font-size:26px; letter-spacing:-.7px; line-height:1.4; font-weight:700 }
 h2 { font-size:19px; line-height:1.5 }
 h3 { font-size:16px }
-#sidebar { position:fixed; z-index:5; inset:0 auto 0 0; width:var(--rail); color:#c5d1db; background:var(--nav); display:flex; flex-direction:column; padding:0 15px; overflow-y:auto }
+#sidebar { position:fixed; z-index:6; inset:0 auto 0 0; width:var(--rail); color:#c5d1db; background:var(--nav); display:flex; flex-direction:column; padding:0 15px; overflow-y:auto }
 .brand { display:flex; align-items:center; height:77px; flex-shrink:0; gap:10px; padding-left:10px; color:white; font-size:21px; letter-spacing:-.5px; font-family:"Segoe UI",sans-serif }
 .brand strong { font-weight:650 }
 .nav-label { font-weight:500; color:#8497a9; font-size:13px; padding:17px 15px 10px }
@@ -52,7 +54,7 @@ progress::-webkit-progress-value { background:#3ad4b5 }
 .local small { display:block; color:#8fa3b3; font-size:12px; margin-top:1px }
 main { margin-left:var(--rail) }
 header,.crumbs,.account,.page-heading,.actions,.tag-input,.tag-box,.salary-range,.field-label,.num,.second-row,.type-field,#types,.filter-tools,.result-head,.tabs,.tools,.picker,.job-main,.pages,#pager,.dialog-header,#dialogFoot,.resume-heading,.resume-footer,.batch,.batch>div { display:flex; align-items:center }
-header { height:64px; justify-content:space-between; border-bottom:1px solid var(--border); background:white; padding:0 32px; font-size:14px; color:var(--muted) }
+header { position:sticky; top:0; z-index:4; height:var(--header-height); justify-content:space-between; border-bottom:1px solid var(--border); background:white; padding:0 32px; font-size:14px; color:var(--muted) }
 .crumbs { gap:14px }
 .crumbs b { color:#263949; font-weight:500 }
 .slash { color:#bdc6cf }
@@ -149,7 +151,7 @@ header { height:64px; justify-content:space-between; border-bottom:1px solid var
 .explain { font-size:13px; color:var(--muted); align-self:center; padding-top:18px }
 .notice { font-size:14px; background:#eaf7f4; padding:12px 20px; line-height:1.7; color:#327366 }
 .problem-notice { display:grid; grid-template-columns:22px minmax(0,1fr) 28px; gap:10px; align-items:start; background:#fffdfa; border:1px solid #edcfac; border-radius:12px; padding:14px 13px 14px 16px; color:#3c3021; line-height:1.55; overflow:auto; overflow-wrap:anywhere }
-#alert { position:fixed; top:14px; right:22px; z-index:16; width:max-content; max-width:410px; max-height:min(42vh,320px); box-shadow:0 6px 26px #55300b20,0 1px 3px #1723340a }
+#alert { position:fixed; top:calc(var(--header-height) + 14px); right:22px; z-index:16; width:max-content; max-width:410px; max-height:min(42vh,320px); box-shadow:0 6px 26px #55300b20,0 1px 3px #1723340a }
 #dialogAlert { flex:none; margin:12px 20px; max-height:26vh }
 .notice-mark { width:21px; margin-top:1px; background:#a85b0e; color:white; border-radius:50%; text-align:center; font-size:15px; font-weight:600; line-height:21px }
 .notice-main strong { font-size:15px; color:#432f1c }
@@ -319,7 +321,7 @@ dialog::backdrop { background:#07192865 }
 @media(max-width:1000px) {
   #sidebar { transform:translateX(-100%); width:221px }
   body.menu-open #sidebar { transform:none }
-  #shade { position:fixed; inset:0; z-index:4; background:#10233470 }
+  #shade { position:fixed; inset:0; z-index:5; background:#10233470 }
   main { margin:0 }
 }
 @media(max-width:860px) {
@@ -340,7 +342,8 @@ dialog::backdrop { background:#07192865 }
   .tabs button[aria-pressed=true]:after { bottom:0 }
 }
 @media(max-width:720px) {
-  header { height:55px; padding:0 16px }
+  :root { --header-height:55px }
+  header { padding:0 16px }
   #section,.slash,.account .line,.avatar { display:none }
   .crumbs { gap:7px }
   .account { gap:2px }

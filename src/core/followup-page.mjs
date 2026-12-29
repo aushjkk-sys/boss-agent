@@ -78,15 +78,59 @@ export async function waitForInboxReady(probe, { cancelled = () => false, wait =
   }
 }
 
-export async function readInboxPage(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null, resolveCards = false,
-  page = 1, recent = false, progress = () => {}, cancelled = () => false, knownJobs } = {}) {
+async function fetchInboxList(cdp,page,workbench,cancelled) {
   await checkPage(cdp);
   if (cancelled()) stop('已取消同步，未发送消息');
-  const result = await evalJs(cdp, inboxPageExpression(page), { timeoutMs: 10000 });
-  if (result?.code !== 0) record('inbox.response','warn',{code:result?.code,reason:result?.error});
-  if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
+  const started = Date.now();
+  if (workbench) record('workbench.list','start',{page});
+  try {
+    const result = await evalJs(cdp,inboxPageExpression(page,{workbench}),{timeoutMs:workbench ? 30000 : 10000});
+    if (workbench && result?.timeout) stop('读取会话列表超时');
+    if (result?.code !== 0) record('inbox.response','warn',{page,code:result?.code,reason:result?.error});
+    if (result?.code !== 0 || !Array.isArray(result.list)) stop('无法读取 BOSS 会话，请检查登录状态和页面提示');
+    if (workbench) record('workbench.list','ok',{page,count:result.list.length,elapsedMs:Date.now()-started});
+    return result;
+  } catch (err) {
+    if (!workbench) throw err;
+    if (cancelled()) stop('已取消同步，未发送消息');
+    const cause = /timeout|超时/i.test(err.message)
+      ? new FollowupError('读取第 '+page+' 页会话列表超时，请检查专用浏览器和网络后重新同步',{cause:err}) : err;
+    failure('workbench.list',cause,{page,elapsedMs:Date.now()-started});
+    throw cause;
+  }
+}
+
+// A single slow conversation may be skipped only for a read-only import.
+// Never soften the checks used to select a recipient or confirm a send.
+async function readImportHistory(cdp,query,{page,index,verify,cancelled}) {
+  const start = Date.now();
+  let history;
+  try {
+    try { history = await evalJs(cdp,query,{timeoutMs:10000}); }
+    catch (err) {
+      if (err.message !== 'CDP timeout: Runtime.evaluate') throw err;
+      history = {readError:'timeout'};
+    }
+    if (history?.replyHistory === 'blocked') stop('BOSS 暂时无法读取聊天历史，已停止核对，请检查登录状态或页面提示');
+    if (history?.readError && !cancelled()) {
+      const reason = history.readError === 'timeout' ? '读取聊天历史超时' : '读取聊天历史时网络异常';
+      record('workbench.history','warn',{page,index,elapsedMs:Date.now()-start,code:history.readError,
+        reason:'第 '+page+' 页第 '+index+' 段会话'+reason+'，已跳过，下次同步会重新核对'});
+      await checkPage(cdp);
+      await verify?.();
+    }
+    return history;
+  } catch (err) {
+    if (!cancelled()) failure('workbench.history',err,{page,index,elapsedMs:Date.now()-start});
+    throw err;
+  }
+}
+
+export async function readInboxPage(cdp, { historyFor = false, initiatorFor = false, imageReceipt = null, resolveCards = false,
+  page = 1, recent = false, progress = () => {}, cancelled = () => false, knownJobs, verify } = {}) {
+  const result = await fetchInboxList(cdp,page,!!knownJobs,cancelled);
   const items = [];
-  for (const raw of recent ? result.list.slice(0, 50) : result.list) {
+  for (const [offset,raw] of (recent ? result.list.slice(0, 50) : result.list).entries()) {
     if (cancelled()) stop('已取消同步，未发送消息');
     let item = conversation(raw);
     if (!item) continue;
@@ -95,7 +139,7 @@ export async function readInboxPage(cdp, { historyFor = false, initiatorFor = fa
     // history request, even when the latest message or the HR has changed.
     if (knownJobs?.has(item.jobId)) {
       items.push(item);
-      progress(items.length);
+      await progress(items.length,items);
       continue;
     }
     if (imageReceipt && item.bossId === imageReceipt.bossId && item.mid === imageReceipt.mid &&
@@ -121,7 +165,9 @@ export async function readInboxPage(cdp, { historyFor = false, initiatorFor = fa
         self:direction === 'incoming' ? raw.lastMessageInfo.toId : raw.lastMessageInfo.fromId,
         source:raw.friendSource, securityId:raw.securityId };
       const query = '(' + inspectConversationHistory.toString() + ')(' + JSON.stringify(target) + ')';
-      const history = await evalJs(cdp, query, { timeoutMs:10000 });
+      const history = knownJobs ? await readImportHistory(cdp,query,{page,index:offset+1,verify,cancelled}) :
+        await evalJs(cdp, query, { timeoutMs:10000 });
+      if (knownJobs && history?.readError) item.readError = history.readError;
       if (history?.replyHistory === 'blocked') stop('BOSS 暂时无法读取聊天历史，已停止核对，请检查登录状态或页面提示');
       if (checkCard) {
         item = withVerifiedCard(item,history);
@@ -137,37 +183,68 @@ export async function readInboxPage(cdp, { historyFor = false, initiatorFor = fa
       }
     }
     items.push(item);
-    progress(items.length);
+    await progress(items.length,items);
   }
   return { items, more:result.more };
 }
 
 // A short page is not an end marker. In the current client the final request
 // succeeds with an empty list. Freeze the list before any send can reorder it.
-export async function collectInboxPages(readPage, { all = true, onProgress = () => {} } = {}) {
+export async function collectInboxPages(readPage, { all = true, onProgress = () => {}, onCheckpoint } = {}) {
   const items = [], seen = new Map();
-  let pages = 0, duplicates = 0;
+  let pages = 0, duplicates = 0, checkpointed = false;
   for (let page = 1; ; page++) {
-    const batch = await readPage(page, count => onProgress({page, count:items.length + count, duplicates}));
+    const size = items.length;
+    let partial, consumed = 0, changed = false;
+    const merge = rows => {
+      for (; consumed < rows.length; consumed++) {
+        const item = rows[consumed];
+        const prior = item.bossId && seen.get(item.bossId);
+        if (prior) {
+          duplicates++;
+          if (!sameThread(prior,item) || prior.mid !== item.mid || prior.time !== item.time ||
+              prior.lastMsg !== item.lastMsg || prior.direction !== item.direction || item.reason) {
+            prior.reason = '同步时会话发生变化或身份不唯一';
+            if (prior.position) changed = true;
+            delete prior.position;
+          }
+          continue;
+        }
+        if (item.bossId) seen.set(item.bossId,item);
+        if (item.position) changed = true;
+        items.push(item);
+      }
+    };
+    const flush = async rows => {
+      if (!rows || rows.length === consumed) return;
+      merge(rows);
+      // Existing jobs need neither a new storage write nor an extra cookie
+      // probe every ten rows. Session checks at page boundaries still run.
+      if (!changed) return;
+      await onCheckpoint({items,pages:page,duplicates});
+      checkpointed = true;
+      changed = false;
+    };
+    let batch;
+    try {
+      batch = await readPage(page, (count,rows) => {
+        onProgress({page,count:size+count,duplicates});
+        if (!onCheckpoint) return;
+        partial = rows;
+        if ((!checkpointed && rows?.at(-1)?.position) || count % 10 === 0) return flush(rows);
+      });
+    } catch (err) {
+      // Preserve the verified prefix of a cancelled or interrupted page.
+      // A failed identity check never gets a second chance to publish a batch.
+      if (onCheckpoint) await flush(partial);
+      throw err;
+    }
     if (!batch.items.length) {
       if (batch.more === true) stop('BOSS 返回了空白中间页，请稍后重新同步');
       break;
     }
-    const size = items.length;
-    for (const item of batch.items) {
-      const prior = item.bossId && seen.get(item.bossId);
-      if (prior) {
-        duplicates++;
-        if (!sameThread(prior,item) || prior.mid !== item.mid || prior.time !== item.time ||
-            prior.lastMsg !== item.lastMsg || prior.direction !== item.direction || item.reason) {
-          prior.reason = '同步时会话发生变化或身份不唯一';
-          delete prior.position;
-        }
-        continue;
-      }
-      if (item.bossId) seen.set(item.bossId,item);
-      items.push(item);
-    }
+    if (onCheckpoint) await flush(batch.items);
+    else merge(batch.items);
     if (items.length === size) stop('BOSS 重复返回同一页，未能完整同步会话，请稍后再试');
     pages = page;
     onProgress({page,count:items.length,duplicates});
@@ -206,8 +283,12 @@ async function usingProfile(env, task, syncOptions) {
   const identity = port && await sessionIdentity(env, port);
   if (!identity) stop('请先在专用浏览器登录 BOSS');
   const cdp = new CDP();
+  let changed = false;
   async function verify() {
-    if (readRuntime(env)?.port !== port || await sessionIdentity(env, port) !== identity) stop('登录账号已变化，请重新同步会话');
+    if (changed || readRuntime(env)?.port !== port || await sessionIdentity(env, port) !== identity) {
+      changed = true;
+      stop('登录账号已变化，请重新同步会话');
+    }
   }
   try {
     const connect = async () => {
@@ -236,16 +317,19 @@ async function usingProfile(env, task, syncOptions) {
 }
 
 export function readFollowupInbox(env, { checkHistory = false, checkInitiator = false, all = false, resolveCards = false,
-  onProgress, cancelled = () => false, knownJobs } = {}) {
+  onProgress, cancelled = () => false, knownJobs, onCheckpoint } = {}) {
   return usingProfile(env, async ({ cdp, identity, verify }) => {
     const result = await collectInboxPages(async (page,progress) => {
       if (cancelled()) stop('已取消同步，未发送消息');
       if (page > 1) { await verify(); await sleep(250); }
-      const batch = await readInboxPage(cdp, { page, progress, cancelled, recent:!all, resolveCards, knownJobs,
+      const batch = await readInboxPage(cdp, { page, progress, cancelled, recent:!all, resolveCards, knownJobs, verify,
         historyFor:checkHistory === true, initiatorFor:checkInitiator === true });
       record('inbox.page','ok',{page,count:batch.items.length});
       return batch;
-    },{all,onProgress});
+    },{all,onProgress,onCheckpoint:knownJobs && onCheckpoint && (async batch => {
+      await verify();
+      onCheckpoint({identity,...batch});
+    })});
     await verify();
     return { identity, ...result };
   },{cancelled,onProgress});

@@ -79,20 +79,23 @@ export function withVerifiedCard(item, history) {
       needsHuman:true, matchedTriggers:[title], reason } };
 }
 
-export function inboxPageExpression(page = 1) {
+export function inboxPageExpression(page = 1, { workbench = false } = {}) {
   if (!Number.isSafeInteger(page) || page < 1) throw new TypeError('会话页码无效');
   return `(async function () {
   try {
     const r = await fetch('https://www.zhipin.com/wapi/zprelation/friend/getGeekFriendList.json', {
       method: 'POST',
       credentials: 'include',
+      ${workbench ? 'signal: AbortSignal.timeout(30000),' : ''}
       headers: { 'x-requested-with': 'XMLHttpRequest', 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
       body: 'page=${page}'
     });
     const j = await r.json();
-    return { code: j.code, list: j.zpData?.result ?? [], more:j.zpData?.hasMore };
+    const more = j.zpData?.hasMore;
+    const list = j.zpData?.result ?? (${workbench} && more !== false ? undefined : []);
+    return { code: j.code, list, more };
   } catch (e) {
-    return { code: -1, error: String(e), list: [] };
+    return { code: -1, error: String(e), list: [], timeout:e?.name === 'TimeoutError' };
   }
 })()`;
 }

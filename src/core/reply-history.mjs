@@ -104,6 +104,9 @@ export async function inspectConversationHistory(target, request = fetch) {
     const response = await request('https://www.zhipin.com/wapi/zpchat/geek/' + method + '?' + query, {
       credentials:'same-origin', redirect:'error', signal, headers:{ 'x-requested-with':'XMLHttpRequest' },
     });
+    if (target.forWorkbench && [408,502,503,504].includes(response.status)) {
+      throw Object.assign(new Error('HTTP '+response.status),{temporary:true});
+    }
     if (!response.ok) return null;
     const payload = await response.json();
     return payload?.code === 0 ? payload.zpData : null;
@@ -189,6 +192,12 @@ export async function inspectConversationHistory(target, request = fetch) {
       cursor = minMsgId;
     }
   } catch (err) {
+    if (target.forWorkbench) {
+      if (err?.name === 'TimeoutError' || signal.aborted) return {...result('unknown'),readError:'timeout'};
+      if (err?.temporary || (err?.name === 'TypeError' && /failed to fetch|networkerror/i.test(err.message))) {
+        return {...result('unknown'),readError:'network'};
+      }
+    }
     return result(err?.name === 'TimeoutError' ? 'unknown' : 'blocked');
   }
 }

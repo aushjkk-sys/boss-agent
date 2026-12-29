@@ -239,16 +239,21 @@ test('WinGet 需要逐项同意，安装后无需重开窗口即可识别 Node.j
   const f = fixture(t);
   const tools = join(f.root,'模拟工具');
   mkdirSync(tools);
-  // Use Node as a local WinGet stand-in. Only the fixture's install script runs.
-  copyFileSync(process.execPath,join(tools,'winget.exe'));
+  // Keep PATH lookup and the real arguments, but never run a renamed executable
+  // from TEMP. Some Windows configurations block launching such a WinGet stub.
+  writeFileSync(join(tools,'winget.exe'),'');
+  const body=readFileSync(f.batch,'utf8'), command='"%WINGET_EXE%" install ';
+  assert.ok(body.includes(command));
+  writeFileSync(f.batch,body.replace(command,()=>'"'+process.execPath+'" install '));
   const log = join(f.local,'packages.json');
   writeFileSync(join(f.local,'install'),[
     "const fs = require('node:fs'), path = require('node:path');",
+    "if(process.env.WINGET_EXE!==path.join(process.env.TEMP,'模拟工具','winget.exe')) process.exit(2);",
     "fs.writeFileSync('packages.json',JSON.stringify(process.argv.slice(2)));",
     "if(process.argv[3]!=='OpenJS.NodeJS.LTS') process.exit(1);",
     "const target = path.join(process.env.ProgramFiles,'nodejs');",
     "fs.mkdirSync(target);",
-    "fs.linkSync(process.execPath,path.join(target,'node.exe'));",
+    "fs.copyFileSync(process.execPath,path.join(target,'node.exe'));",
   ].join('\n'));
   const declined = f.run({Path:tools},f.batch,'N\r\n');
   assert.equal(declined.status,1,declined.stdout+declined.stderr);

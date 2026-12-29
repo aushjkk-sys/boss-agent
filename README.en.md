@@ -25,7 +25,9 @@ Filter jobs, preview applications, follow up with recruiters and track interview
 
 ### Windows
 
-Download [一键安装.bat](一键安装.bat) from the repository, extract it if zipped, and double-click it. If prompted, press `Y` to install missing Git or Node.js packages through WinGet, or use the download addresses shown in the console. The installer clones `master` into `%LOCALAPPDATA%\BossAgent` and launches [一键启动.bat](一键启动.bat). Keep the console open. Run the same installer again to reuse the checkout. If you already have the full project, use the launcher in its root folder.
+Download [一键安装.bat](一键安装.bat), extract it if zipped, and double-click it. Press **Y** once if prompted, then wait for the dashboard to open in your browser. Minimize the console and keep it running. Double-click the same file next time.
+
+On supported x64 and ARM64 Windows 10/11 systems, the installer reuses existing tools and downloads only missing ones from mirrors in China. It verifies each archive against a pinned SHA-256 digest and keeps the portable Git and Node.js runtime in `%LOCALAPPDATA%\BossAgentTools`. An interrupted download can resume on the next run. The WinGet fallback asks separately before installing system software. The installer clones Gitee `master` into `%LOCALAPPDATA%\BossAgent` and runs [一键启动.bat](一键启动.bat). If you already have the project, use that launcher directly. For terminal commands, install a system copy of Node.js with npm.
 
 ### Command line
 

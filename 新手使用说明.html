@@ -37,7 +37,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <tr>
 <td>先看软件长什么样</td>
 <td><a href="#start">01 安装和启动</a></td>
-<td>浏览器、Node.js。演示不用登录</td>
+<td>Edge 或 Chrome。演示不用登录</td>
 </tr>
 <tr>
 <td>自己挑岗位，核对后再投</td>
@@ -80,9 +80,11 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <h3>Windows 首次安装，只需下载一个文件</h3>
 <ol>
 <li>准备好 Edge 或 Chrome。打开 <a href="https://gitee.com/cccrobin/boss-agent/blob/master/一键安装.bat" target="_blank" rel="noopener noreferrer">Gitee 上的一键安装.bat</a>，下载文件。请确认文件名是 <code>一键安装.bat</code>，不要把网页另存为脚本。如果拿到的是压缩包，先右键选「全部解压缩」。</li>
-<li>把 <code>一键安装.bat</code> 放在桌面，双击它。Windows 可能只显示「一键安装」。如果提示缺少 Git 或 Node.js，按 <code>Y</code> 同意用 WinGet 安装，按系统提示完成操作。若只显示下载网址，就按网址安装缺少的软件，再双击脚本。</li>
-<li>脚本会从 Gitee 下载项目并运行「一键启动」。看到管理台后，把命令窗口最小化，直接跳到下面的<strong>第 4 步</strong>。安装和启动本身不会投递或发消息。若下载失败，先检查网络和窗口中的仓库地址，再双击重试。</li>
+<li>把文件放在桌面，双击「一键安装」。如果看到「按一下键盘上的 Y 继续」，按一次键盘上的 <strong>Y</strong>，不用按回车。没出现这行就直接等。看到进度条在动，说明正在下载。</li>
+<li>浏览器自动打开 Boss Agent 管理台就成功了。把黑色窗口最小化，使用时不要关。<strong>直接跳到第 4 步</strong>，下面手动安装的步骤可以跳过。安装和启动不会投递或发消息。</li>
 </ol>
+<p><strong>下载慢或断网了怎么办？</strong> 先等它自动换下载地址。如果窗口提示「安装未完成」，网络恢复后重新双击同一个文件，程序会尝试接着下载。看到「备用方式」表示需要通过 Windows 安装软件，可能要求管理员确认。不想安装到系统就按 <strong>N</strong> 退出，稍后再试。还不行时，把窗口截图发给提供安装文件的人，发出前遮住个人信息。</p>
+<p><strong>需要先装其他软件吗？</strong> 在常见的 Windows 10/11 电脑上，脚本会自动检查并补齐 Git 和 Node.js。缺两个时一共约下载 86 MB，先从华为云和 npmmirror 获取，失败后尝试清华镜像。下载文件通过 SHA-256 校验后才解压到 <code>%LOCALAPPDATA%\BossAgentTools</code>，不会改动系统环境变量。此方式适用于 x64 和 ARM64，需要系统自带的 PowerShell 和 curl。</p>
 <p>以后双击桌面上的同一个文件就能重开。要找项目文件夹，按 <code>Win + E</code>，把 <code>%LOCALAPPDATA%\BossAgent</code> 粘贴到地址栏并回车。这个安装方式支持管理台自动更新。若提示同名目录有问题，请先保留原文件，核对窗口显示的路径。</p>
 <p><strong>已经有完整项目的用户</strong>可以直接看第 3 步。想自行下载安装时，请从第 1 步开始。</p>
 <h3>1. 准备两个软件</h3>
@@ -108,7 +110,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <li>想在桌面启动，右键脚本，选「发送到 → 桌面快捷方式」。Windows 11 可先点「显示更多选项」。请把原脚本留在项目文件夹里。</li>
 <li>提示缺少 Node.js 时，按第 1 步安装，推荐 Node.js 24。若窗口已显示「本地管理台已启动」但浏览器没打开，点<a href="http://127.0.0.1:3721/" target="_blank" rel="noopener noreferrer">本地管理台</a>。</li>
 </ul>
-<p><strong>备用方式</strong>　旧版还没有启动脚本，或需要运行下文的其他命令时，可以这样打开 PowerShell。</p>
+<p><strong>备用方式</strong>　只用网页可以跳过。要在 PowerShell 里运行命令，请先按第 1 步安装完整版 Node.js。一键安装下载的运行工具只供助手使用，不会给其他窗口添加 <code>node</code> 或 <code>npm</code> 命令。</p>
 <ol>
 <li>留在刚才的项目文件夹。按 <code>Alt + D</code> 选中窗口顶部显示文件夹路径的<strong>地址栏</strong>，输入 <code>powershell</code>，按回车。别用右边的「搜索」框。</li>
 <li>新打开的蓝色或黑色窗口就是 PowerShell。下文每个命令框都可以单独复制。点一下窗口，按 <code>Ctrl + V</code> 粘贴，再按回车。粘贴没反应就试试鼠标右键。只复制框里的文字，不要抄窗口开头的 <code>PS C:\…&gt;</code>。</li>
@@ -355,7 +357,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 </tbody>
 </table>
 <h3>1. 安装并确认 Codex 能用</h3>
-<p>先完成第 01 章。在项目文件夹按 <code>Alt + D</code>，输入 <code>powershell</code> 并回车，<strong>另开一个窗口</strong>。之前的管理台可以保留，但请先暂停正在操作 BOSS 的任务。Codex 可以直接调用项目工具，无需依赖管理台网页。</p>
+<p>先完成第 01 章。如果之前只用过「一键安装」，请先按第 01 章第 1 步安装带 npm 的完整版 Node.js。在项目文件夹按 <code>Alt + D</code>，输入 <code>powershell</code> 并回车，<strong>另开一个窗口</strong>。之前的管理台可以保留，但请先暂停正在操作 BOSS 的任务。Codex 可以直接调用项目工具，无需依赖管理台网页。</p>
 <p>已经能运行 <code>codex.cmd --version</code> 的用户，跳过安装。其他用户用随 Node.js 安装的 npm 下载 Codex。等第一条执行完成，再运行第二条。</p>
 <div class="snippet cmd"><div><span>粘到 PowerShell，按回车</span><button type="button" class="copy" aria-live="polite">复制命令</button></div><pre><code>npm.cmd install -g @openai/codex</code></pre></div>
 <div class="snippet cmd"><div><span>粘到 PowerShell，按回车</span><button type="button" class="copy" aria-live="polite">复制命令</button></div><pre><code>codex.cmd --version</code></pre></div>

@@ -8,6 +8,12 @@
 
 ## Run this fork
 
+**First install on Windows**　Ask the person sharing the project for [一键安装.bat](一键安装.bat). This is the only file you need. Extract it first if it came in a ZIP. For a private repository, accept your Gitee invitation before running the script.
+
+1. Double-click `一键安装.bat`. If Git or Node.js is missing, press `Y` when prompted to install it with WinGet. If WinGet is unavailable, use the download address in the console, then run the script again.
+2. If Git prompts you to sign in, use a Gitee account with repository access. The script clones `master` into `%LOCALAPPDATA%\BossAgent` and runs `一键启动.bat`. Keep the console open while using the dashboard.
+3. Double-click the same installer again to reuse that checkout. The version menu in the dashboard controls updates. If you already have a project folder, use the launcher below.
+
 We recommend Node.js 24 and Chrome or Edge. Node.js 20 can still use an existing JSON profile.
 
 **Windows**　Double-click `一键启动.bat` in the cloned or extracted project folder. The default browser opens when the dashboard is ready. Keep the terminal open while using the dashboard. Double-click again to reopen the same running dashboard. For desktop access, create a shortcut and leave the script in the project folder.

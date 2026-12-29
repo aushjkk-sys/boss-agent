@@ -76,6 +76,14 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 </blockquote>
 </header>
 <section id="start"><h2><span>01</span>安装和启动</h2>
+<h3>收到「一键安装」文件，走这条路最快</h3>
+<ol>
+<li>准备好 Edge 或 Chrome。私有仓库需要先接受分享者的 Gitee 邀请。请分享者把 <code>一键安装.bat</code> 单独发给你。收到只含脚本的压缩包时，右键选「全部解压缩」。</li>
+<li>把 <code>一键安装.bat</code> 放在桌面，双击它。Windows 可能只显示「一键安装」。如果提示缺少 Git 或 Node.js，按 <code>Y</code> 同意用 WinGet 安装，按系统提示完成操作。若只显示下载网址，就按网址安装缺少的软件，再双击脚本。</li>
+<li>如果下载时弹出登录窗口，请使用接受邀请的 Gitee 账号。看到管理台后，把命令窗口最小化，直接跳到下面的<strong>第 4 步</strong>。安装和启动本身不会投递或发消息。</li>
+</ol>
+<p>以后双击桌面上的同一个文件就能重开。要找项目文件夹，按 <code>Win + E</code>，把 <code>%LOCALAPPDATA%\BossAgent</code> 粘贴到地址栏并回车。这个安装方式支持管理台自动更新。若提示同名目录有问题，请先保留原文件，核对窗口显示的路径。</p>
+<p><strong>已经有完整项目的用户</strong>可以直接看第 3 步。想自行下载安装时，请从第 1 步开始。</p>
 <h3>1. 准备两个软件</h3>
 <ul>
 <li><strong>浏览器</strong>　电脑里有 Microsoft Edge 或 Google Chrome 就能用。两个都没有时，装一个 <a href="https://www.microsoft.com/zh-cn/edge/download" target="_blank" rel="noopener noreferrer">Edge</a> 或 <a href="https://www.google.com/intl/zh-CN/chrome/" target="_blank" rel="noopener noreferrer">Chrome</a>。</li>
@@ -447,7 +455,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <section id="help"><h2><span>07</span>下次启动和常见问题</h2>
 <h3>下次打开，只需这几步</h3>
 <ol>
-<li>双击项目文件夹里的 <code>一键启动.bat</code> 或它的桌面快捷方式。已在网页保存的模型配置会自动生效。</li>
+<li>双击之前收到的 <code>一键安装.bat</code>，也可以双击项目文件夹里的 <code>一键启动.bat</code> 或它的桌面快捷方式。已在网页保存的模型配置会自动生效。</li>
 <li>浏览器打开后，确认右上角登录状态。平时只用 Codex 时，从项目目录运行 <code>codex.cmd</code>，不必重装 Skill 或重复添加 MCP。</li>
 <li>用完后，先在管理台暂停或停止任务，等正在处理的一条完成，再到启动窗口按 <code>Ctrl + C</code>。如果询问是否终止批处理，输入 <code>Y</code> 并回车。需要恢复时先核对任务记录，不要直接新建同一任务。</li>
 </ol>

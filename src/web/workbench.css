@@ -1,8 +1,9 @@
 #wbSync { display:flex; align-items:center; gap:14px; margin-bottom:16px; padding:15px 20px; border-color:#bde5dc; background:#f3fcf9; color:var(--teal-deep) }
-#wbSync [role=status] { flex:1; min-width:0 }
+#wbSync { flex-wrap:wrap }
+#wbSync [role=status] { flex:1 1 310px; min-width:0 }
 #wbSync strong,#wbSync span { display:block }
 #wbSync span { margin-top:4px; font-size:13px; line-height:1.65; color:#52687a; overflow-wrap:anywhere }
-#wbSync[data-state=failed] { background:#fff8ef; color:#a55620; border-color:#f1d2ae }
+#wbSync[data-state=failed],#wbSync[data-state=interrupted],#wbSync[data-state=cancelled] { background:#fff8ef; color:#a55620; border-color:#f1d2ae }
 #wbSync[data-state=reading] { border-left:4px solid var(--teal) }
 #wbHideSync { padding:6px; color:var(--muted) }
 #wbHideSync:hover { color:var(--ink) }

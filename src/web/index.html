@@ -282,6 +282,8 @@
           <i data-icon="history" data-size="20"></i>
           <div role="status"><strong id="wbSyncTitle"></strong><span id="wbSyncDetails"></span></div>
           <button class="btn" id="wbStopSync" hidden>取消同步</button>
+          <button class="btn primary" id="wbUsePartial" hidden>导入已核实岗位</button>
+          <button class="btn" id="wbDiscardPartial" hidden>放弃本次结果</button>
           <button class="btn" id="wbImported" hidden>查看导入记录</button>
           <button class="btn" id="wbSyncLogin" hidden>登录 BOSS</button>
           <button class="btn" id="wbSyncTrace" hidden>查看日志</button>
@@ -556,7 +558,7 @@
               <div><button data-view="jobs"><i data-icon="search"></i>岗位筛选</button><p>想先挑名单，用「搜索岗位」再勾选。点「一键海投」看名单，未勾选会使用全部符合项。确认后请留在本页。</p></div>
               <div><button data-view="tasks"><i data-icon="grid"></i>任务中心</button><p>想连续投多组城市和关键词，用后台任务。关闭管理台页面仍会执行，需保留本机服务和浏览器。可随时暂停或停止。</p></div>
               <div><button data-view="followups"><i data-icon="followups"></i>HR 跟进</button><p>选「全部会话」「仅我先发」「从未回复」。第一次跟进选「第一轮」，已跟进一次选「第二轮」。可为每轮单独设置等待时间和文案，限制每家公司 1 位。填人数点「选取」，核对名单和文案后再确认。</p></div>
-              <div><button data-view="tracker"><i data-icon="briefcase"></i>投递工作台</button><p>本机投递自动收录。点「同步 BOSS 历史投递」补录你主动沟通的岗位，保留本地进度，不会发消息。点「手动添加」补录其他渠道，点「更新进度」记录面试、Offer 和复盘。进入笔试或面试的 BOSS 岗位会跳过批量跟进。</p></div>
+              <div><button data-view="tracker"><i data-icon="briefcase"></i>投递工作台</button><p>本机投递自动收录。点「同步 BOSS 历史投递」补录你主动沟通的岗位，不会发消息。取消或中断后可选择导入已核实岗位或放弃本次结果。再次同步会跳过已有岗位的聊天历史。点「手动添加」补录其他渠道，点「更新进度」记录面试、Offer 和复盘。进入笔试或面试的 BOSS 岗位会跳过批量跟进。</p></div>
             </div>
           </section>
         </article>

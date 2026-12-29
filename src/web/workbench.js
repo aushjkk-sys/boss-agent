@@ -124,20 +124,23 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     const current = ++generation;
     syncJob = job;
     const running = job?.state === 'reading';
-    $('wbImport').disabled = running;
-    $('wbSync').hidden = !job || dismissed === job.id;
+    const pending = !!job?.pending;
+    $('wbImport').disabled = running || pending;
+    $('wbImport').title = pending ? '请先处理上次同步的临时结果' : '';
+    $('wbSync').hidden = !job || (!pending && dismissed === job.id);
     if ($('wbSync').hidden) return;
     $('wbSync').dataset.state = job.state;
     $('wbStopSync').hidden = !running;
     $('wbStopSync').disabled = !!job.cancelling;
+    $('wbUsePartial').hidden = $('wbDiscardPartial').hidden = !pending;
     $('wbImported').hidden = job.state !== 'done' || !rows.some(r=>r.imported && !r.archived);
     $('wbSyncLogin').hidden = job.state !== 'failed' || !/登录 BOSS|登录态失效|扫码/.test(job.reason);
-    $('wbSyncTrace').hidden = job.state !== 'failed' || !job.trace;
-    $('wbHideSync').hidden = running;
+    $('wbSyncTrace').hidden = !job.trace || !(job.state === 'failed' || job.state === 'interrupted' || job.counts?.readErrors);
+    $('wbHideSync').hidden = running || pending;
     const title = $('wbSyncTitle'), details = $('wbSyncDetails');
     if (running) {
       title.textContent = job.cancelling ? '正在取消同步…' : job.waitingForPage ? '等待专用浏览器加载 BOSS…' : '正在核对历史投递…';
-      details.textContent = '第 '+job.page+' 页 · 已读取 '+job.count+' 段会话 · 已用 '+
+      details.textContent = '第 '+job.page+' 页 · 已读取 '+job.count+' 段会话 · 已暂存 '+(job.staged || 0)+' 个新岗位 · 已用 '+
         Math.max(0,Math.floor((Date.now()-job.startedAt)/1000))+' 秒。同步期间请保持专用浏览器打开。';
       timer = setTimeout(async()=>{
         if ($('workbench').hidden) return;
@@ -152,10 +155,19 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
           details.textContent = err.message+' 请点击上方「刷新」核对结果。';
         }
       },800);
+    } else if (pending) {
+      title.textContent = (job.state === 'cancelled' ? '已取消同步' : '同步中断')+' · '+job.pending+' 个已核实岗位待处理';
+      details.textContent = (job.reason ? job.reason.replace(/[。！]$/,'')+'。' : '')+
+        time(job.startedAt)+' 开始同步，结果已暂存在本机。导入时会保留已有记录。';
     } else if (job.state === 'done') {
-      const {total,added,existing,hr,unknown,duplicates} = job.counts;
-      title.textContent = '同步完成 · 新增 '+added+' 个岗位';
-      details.textContent = '读取 '+total+' 段会话 · 本地已有 '+existing+' · HR 先发 '+hr+' · 无法核实 '+unknown+' · 重复 '+duplicates;
+      const {total,added,existing,hr,unknown,duplicates,readErrors} = job.counts;
+      title.textContent = (job.partial ? '已导入部分结果' : '同步完成')+' · 新增 '+added+' 个岗位';
+      details.textContent = '读取 '+total+' 段会话 · 本地已有 '+existing+' · HR 先发 '+hr+' · 无法核实 '+unknown+' · 重复 '+duplicates+
+        (readErrors ? '。其中 '+readErrors+' 段会话读取异常，下次同步会重新核对。' : '。')+
+        (job.partial ? '其余岗位可重新同步补录。' : '');
+    } else if (job.state === 'discarded') {
+      title.textContent = '已放弃本次同步结果';
+      details.textContent = '本地投递记录保持不变。需要时可以重新同步。';
     } else if (job.state === 'cancelled') {
       title.textContent = '已取消同步';
       details.textContent = '本次没有新增记录。';
@@ -168,7 +180,8 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     modal('同步 BOSS 历史投递','<div class="wb-import-info">'+
       '<p>从专用浏览器当前登录的 BOSS 账号读取会话，核对谁先发消息。只导入<strong>你主动沟通</strong>的岗位，跳过 HR 先发和无法核实的会话。</p>'+
       '<p>新记录标为<strong>已投递</strong>，渠道为「BOSS 自动导入」。已有记录保持不变。日期取首次主动沟通时间，缺失的信息可以稍后补充。</p>'+
-      '<p>只保存岗位基本信息，不保存聊天正文，不发送消息。同步过程中可以取消。</p></div>',
+      '<p>每次都从第一页开始读取会话列表，已有岗位跳过聊天历史。只保存岗位基本信息，不保存聊天正文，不发送消息。</p>'+
+      '<p>同步完成后自动导入。取消或中断后，可选择导入已核实岗位或放弃本次结果。</p></div>',
       '<button class="btn" id="wbBack">取消</button><button class="btn primary" id="wbBegin">开始同步</button>');
     click('wbBack',closeDialog);
     click('wbBegin',async()=>{
@@ -179,6 +192,26 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
         const job=await api('workbench/import',{confirm:true});
         if (button.isConnected && $('dialog').open) closeDialog();
         showImport(job);
+      } finally { button.disabled=false; }
+    });
+  }
+  function confirmPartial(action) {
+    const {id,pending} = syncJob;
+    const use = action === 'import';
+    const title = use ? '导入已核实岗位' : '放弃本次结果';
+    const copy = use ? '将暂存的 '+pending+' 个岗位补录到投递工作台。导入时会再次去重，保留本地记录。' :
+      '将删除本次暂存的 '+pending+' 个岗位。已在工作台的记录不受影响，以后可以重新同步。';
+    modal(title,'<p class="wb-import-info">'+esc(copy)+'</p>',
+      '<button class="btn" id="wbBack">返回</button><button class="btn primary" id="wbDecide">'+(use?'确认导入':'确认放弃')+'</button>');
+    click('wbBack',closeDialog);
+    click('wbDecide',async()=>{
+      const button=$('wbDecide');
+      if (button.disabled) return;
+      button.disabled=true;
+      try {
+        await api('workbench/import-decision',{id,action,confirm:true});
+        if (button.isConnected && $('dialog').open) closeDialog();
+        await open();
       } finally { button.disabled=false; }
     });
   }
@@ -334,6 +367,8 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
 
   click('wbAdd',()=>edit());
   click('wbImport',confirmImport);
+  click('wbUsePartial',()=>confirmPartial('import'));
+  click('wbDiscardPartial',()=>confirmPartial('discard'));
   click('wbSyncLogin',login);
   click('wbSyncTrace',()=>openTrace(syncJob.trace));
   click('wbStopSync',async()=>{

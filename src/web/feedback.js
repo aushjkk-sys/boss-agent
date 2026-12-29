@@ -21,6 +21,60 @@ export async function requestApi(route, data = {}, send = fetch) {
   return payload;
 }
 
+// Only the read-only connection check may run automatically. A login, search
+// or send always needs a separate user action.
+export function createLoginSync({ read, update, expired, enabled, onFailure,
+  win = window, doc = document, now = Date.now }) {
+  let pending, timer, until = 0, wasOpen = false, suspended = false, recheck = false;
+  const visible = () => !suspended && !doc.hidden && enabled();
+  function schedule() {
+    win.clearTimeout(timer);
+    if (!visible() || pending) return;
+    if (until && now() >= until) {
+      until = 0;
+      expired();
+    }
+    if (!until && !recheck) return;
+    const delay = recheck ? 120 : Math.min(2000, until - now());
+    timer = win.setTimeout(() => {
+      if (!visible()) return;
+      if (!recheck && now() >= until) return schedule();
+      check().catch(onFailure);
+    }, delay);
+  }
+  function waitForScan() {
+    until = now() + 5 * 60_000;
+    wasOpen = true;
+    schedule();
+  }
+  function check() {
+    if (pending) return pending;
+    win.clearTimeout(timer);
+    recheck = false;
+    pending = Promise.resolve().then(read).then(result => {
+      const waiting = !!until;
+      if (result.loggedIn) until = 0;
+      // A reload during a scan should resume watching, without renewing the
+      // deadline on every negative response from the same open browser.
+      else if (result.open && !wasOpen && !until) waitForScan();
+      wasOpen = result.open;
+      update(result, waiting);
+      return result;
+    }).finally(() => { pending = undefined; schedule(); });
+    return pending;
+  }
+  function resume() {
+    if (!visible()) return;
+    recheck = true;
+    schedule();
+  }
+  win.addEventListener('focus', resume);
+  doc.addEventListener('visibilitychange', () => doc.hidden ? win.clearTimeout(timer) : resume());
+  win.addEventListener('pagehide', () => { suspended = true; win.clearTimeout(timer); });
+  win.addEventListener('pageshow', event => { suspended = false; if (event.persisted) resume(); });
+  return { check, waitForScan, schedule, get needsCheck() { return !!(pending || recheck || until); } };
+}
+
 const names = {
   'exceptions':'读取异常设置','exceptions/save':'保存异常设置','exceptions/review':'标记已查看',
   'exceptions/log':'读取异常日志',

@@ -11,7 +11,7 @@ import { activityPicker } from './activity.js';
 import { exclusionEditor } from './exclusions.js';
 import { createImagePanel } from './resume-image.js';
 import { createDiagnostics, createTraceViewer } from './diagnostics.js';
-import { createFeedback, requestApi } from './feedback.js';
+import { createFeedback, createLoginSync, requestApi } from './feedback.js';
 import { createAiPanel } from './ai-config.js';
 import { initialDashboard, wireUpdates } from './updates.js';
 import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy } from './job-types.js';
@@ -190,32 +190,67 @@ async function selectBatch(id, reset = false) {
   if (reset && source()) populate({ directions:source().directions, cities:source().cities, ...exclusions.read() });
   await preview();
 }
+function loginPrompt() { return $('dialog').open && $('loginStatus'); }
+function loginHint(text) {
+  const hint = loginPrompt();
+  if (hint && hint.textContent !== text) hint.textContent = text;
+}
+const loginSync = createLoginSync({
+  read: () => api('connection'),
+  enabled: () => !state.busy && !$('connect').disabled &&
+    (loginPrompt() || !['#exceptions','#guide/logs'].includes(location.hash)),
+  update(result, waiting) {
+    const prompt = loginPrompt();
+    state.connected = result.loggedIn;
+    const label = state.connected ? 'BOSS 已登录' : '登录 BOSS';
+    if ($('connection').textContent !== label) $('connection').textContent = label;
+    $('dot').classList.toggle('on', state.connected);
+    if (state.connected) {
+      if (prompt) closeDialog();
+      if (waiting && !$('dialog').open) toast('BOSS 登录成功');
+    } else if (prompt && !result.open) {
+      loginHint('暂时连不上专用窗口。请确认窗口还开着，关闭后可重新点击「登录 BOSS」。');
+    } else if (prompt) {
+      loginHint(waiting ? '正在等待手机确认，登录成功后这里会自动关闭。' :
+        '还没检测到登录。请在专用窗口扫码，完成手机确认后再点击下方按钮。');
+    }
+  },
+  expired: () => loginHint('已停止自动检查。完成手机确认后，请点击下方按钮检查登录状态。'),
+  onFailure: () => loginHint('暂时无法检查登录状态，请确认管理台服务仍在运行。'),
+});
 async function refreshConnection(show = false) {
   if (state.busy) return;
   $('check').classList.add('spinning');
   $('check').disabled = true;
   try {
-    const result = await api('connection');
-    state.connected = result.loggedIn;
-    $('connection').textContent = state.connected ? 'BOSS 已登录' : '登录 BOSS';
-    $('dot').classList.toggle('on', state.connected);
-    if (show) toast(state.connected ? 'BOSS 登录状态正常' : '尚未登录，请点击「登录 BOSS」');
+    const result = await loginSync.check();
+    if (show && !loginPrompt()) toast(result.loggedIn ? 'BOSS 登录状态正常' :
+      result.open ? '请在专用窗口扫码，并在手机上确认登录' : '未连接专用窗口，请点击「登录 BOSS」');
+    return result;
   } finally {
     $('check').disabled = false;
     $('check').classList.remove('spinning');
   }
 }
 async function login(force = false) {
-  if (state.connected && !force) return refreshConnection(true);
-  if (state.busy) return;
+  if (state.busy || $('connect').disabled) return;
   $('connect').disabled = true;
   try {
+    if (state.connected && !force) return await refreshConnection(true);
+    // A click may beat the debounced focus check after a successful scan.
+    // Check first so reopening the login page cannot interrupt that session.
+    if (loginSync.needsCheck && (await loginSync.check()).loggedIn && !force) return toast('BOSS 登录状态正常');
     const result = await api('login');
-    if (result.loggedIn) return await refreshConnection(true);
-    modal('登录 BOSS 直聘', '<p>请在打开的专用浏览器窗口中扫码登录。完成后回到这里刷新连接状态。</p>',
+    if (result.loggedIn && (await refreshConnection())?.loggedIn) return toast('BOSS 登录状态正常');
+    modal('登录 BOSS 直聘', '<p>请在助手刚打开的专用窗口扫码，并在手机上确认登录。请保留这个窗口，平时使用的 Edge 或 Chrome 不共享登录状态。</p>' +
+      '<p id="loginStatus" role="status">正在等待手机确认，登录成功后这里会自动关闭。</p>',
       '<button class="btn primary" id="retry">我已登录，刷新状态</button>');
-    click('retry', () => { closeDialog(); return refreshConnection(true); });
-  } finally { $('connect').disabled = false; }
+    loginSync.waitForScan();
+    click('retry', () => refreshConnection(true));
+  } finally {
+    $('connect').disabled = false;
+    loginSync.schedule();
+  }
 }
 async function search() {
   if (state.busy) return;
@@ -240,6 +275,7 @@ async function search() {
     else toast('本次搜索获取 ' + result.source.count + ' 个岗位');
   } finally {
     state.busy = false;
+    loginSync.schedule();
     applicationPanel.update();
     $('search').classList.remove('spinning');
     $('search').querySelector('span').textContent = '搜索岗位';
@@ -494,6 +530,7 @@ async function navigate(view, batchId) {
   $('advancedButton').hidden = settings;
   setAdvanced(settings || state.advanced);
   window.scrollTo(0,0);
+  loginSync.schedule();
   if (view === 'exceptions') return exceptionLog.open();
   if (view !== 'guide' || batchId !== 'logs') initialConnection ??= refreshConnection().catch(onError);
   if (view === 'guide' && batchId === 'logs') {
@@ -503,7 +540,7 @@ async function navigate(view, batchId) {
   if (view === 'ai') await aiPanel.open();
   if (view === 'greetings') await greetingPanel.open(batchId);
   if (view === 'followups') {
-    // Both the startup login check and inbox sync need exclusive browser access.
+    // Finish the first status check before opening the inbox on older services.
     await initialConnection;
     if (state.view === 'followups') await followupPanel.open(batchId);
   }

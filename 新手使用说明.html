@@ -132,7 +132,7 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <ol>
 <li>回到管理台，点右上角「登录 BOSS」。电脑会打开一个专用的 Chrome 或 Edge 窗口。即使平时的浏览器已登录，也要看这个新窗口里显示的是哪个账号。</li>
 <li>在专用窗口找到登录二维码，打开手机上的 BOSS 直聘，用「扫一扫」扫码并在手机确认。若出现验证，请本人按平台提示完成。</li>
-<li>回到管理台，点「我已登录，刷新状态」。弹窗已经关闭时，点右上角的圆形刷新箭头。看到 <strong>「BOSS 已登录」</strong> 就成功了。保留专用窗口。</li>
+<li>切回管理台，看到右上角变成 <strong>「BOSS 已登录」</strong> 就成功了。保留专用窗口。等待扫码时，管理台在前台每 2 秒自动检查一次，最多等 5 分钟。超过 5 分钟仍可切回页面，或点「我已登录，刷新状态」手动检查。</li>
 <li>在 BOSS 上核对姓名、工作意向和在线简历。真实开聊后，招聘者可能看到这份资料。管理台的「我的简历」只保存本机副本，改它不会更新 BOSS 在线简历。</li>
 </ol>
 <h3>2. 以杭州 Java 校招为例</h3>
@@ -503,8 +503,8 @@ dialog{border:0;padding:0;background:#fff;max-width:97vw;max-height:96vh;border-
 <td>先检查已有启动窗口。脚本只会复用同一项目、同一数据目录的管理台。确认 3721 被其他软件占用时，在项目文件夹打开 PowerShell，运行 <code>node src/cli.mjs web --open --port 3722</code></td>
 </tr>
 <tr>
-<td>平时浏览器已登录，管理台仍说没登录</td>
-<td>看专用窗口，完成手机确认再刷新状态。窗口没打开时，另开项目 PowerShell 运行 <code>node src/cli.mjs doctor</code>，查看「浏览器」一行是否找到 Chrome 或 Edge</td>
+<td>扫码后管理台仍显示「登录 BOSS」</td>
+<td>先确认扫码的是点「登录 BOSS」后打开的专用窗口。平时使用的 Edge 或 Chrome 和它不共享账号。完成手机确认后切回管理台，仍没变化可点右上角的圆形刷新箭头。专用窗口已关闭时，点「登录 BOSS」重新打开</td>
 </tr>
 <tr>
 <td>搜不到岗位 / 预览为零</td>

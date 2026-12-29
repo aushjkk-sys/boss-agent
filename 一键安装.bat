@@ -12,6 +12,7 @@ set "GIT_INDEX_FILE="
 set "GIT_OBJECT_DIRECTORY="
 set "GIT_ALTERNATE_OBJECT_DIRECTORIES="
 set "GIT_EXE="
+set "BA_OLD_GIT="
 set "NODE_EXE="
 set "WINGET_EXE="
 set "ROOT_PUSHED="
@@ -33,11 +34,13 @@ if not defined WINGET_EXE if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.
 call :find_git
 call :find_node
 if defined GIT_EXE if defined NODE_EXE goto tools_ready
+if defined BA_OLD_GIT if not defined GIT_EXE echo 电脑上的 Git 版本较旧，旧版管理台需要 Git 2.29 或更高版本才能更新。
+
 if /i not "%BA_ARCH%"=="AMD64" if /i not "%BA_ARCH%"=="ARM64" goto system_tools
 if not exist "%BA_PS%" goto system_tools
 if not exist "%BA_CURL%" goto system_tools
 
-echo 首次使用，需要从国内下载以下工具，只供 Boss Agent 使用。
+echo 需要从国内下载以下工具，只供 Boss Agent 使用，保留电脑原有的软件。
 
 if not defined GIT_EXE echo   - Git     约 50 MB，用来下载和更新软件
 
@@ -70,8 +73,8 @@ if not defined NODE_EXE (
     if not defined NODE_EXE goto need_node
 )
 :tools_ready
-for %%G in ("%GIT_EXE%") do set "PATH=%%~dpG;%PATH%"
 for %%N in ("%NODE_EXE%") do set "PATH=%%~dpN;%PATH%"
+for %%G in ("%GIT_EXE%") do set "PATH=%%~dpG;%PATH%"
 
 if exist "%DEST%" goto existing
 echo [2/3] 正在下载 Boss Agent。完成后会自动打开，请不要关闭窗口。
@@ -97,6 +100,8 @@ goto launch
 
 :existing
 echo [2/3] 检查已安装的项目，保留当前版本和本地改动。
+
+if defined BA_OLD_GIT echo 已选用兼容的 Git。如果管理台仍提示无法核对工作区，请关闭旧管理台的黑色窗口，再双击本文件。
 
 set "CHECKOUT=%DEST%"
 call :verify
@@ -126,9 +131,31 @@ exit /b %ERRORLEVEL%
 
 :find_git
 for %%G in (git.exe) do set "GIT_EXE=%%~$PATH:G"
-if not defined GIT_EXE if exist "%ProgramFiles%\Git\cmd\git.exe" set "GIT_EXE=%ProgramFiles%\Git\cmd\git.exe"
-if not defined GIT_EXE if exist "%LOCALAPPDATA%\Programs\Git\cmd\git.exe" set "GIT_EXE=%LOCALAPPDATA%\Programs\Git\cmd\git.exe"
-if not defined GIT_EXE if exist "%BA_TOOLS%\git\cmd\git.exe" set "GIT_EXE=%BA_TOOLS%\git\cmd\git.exe"
+if defined GIT_EXE call :check_git
+if defined GIT_EXE exit /b 0
+for %%G in ("%BA_TOOLS%\git\cmd\git.exe" "%ProgramFiles%\Git\cmd\git.exe" "%LOCALAPPDATA%\Programs\Git\cmd\git.exe") do (
+    if exist "%%~G" (
+        set "GIT_EXE=%%~G"
+        call :check_git
+        if defined GIT_EXE exit /b 0
+    )
+)
+exit /b 0
+
+:check_git
+rem Existing management consoles use fetch --no-write-fetch-head (Git 2.29+).
+rem Keep paths containing spaces, ampersands or parentheses out of the nested cmd.
+set "BA_GIT_OK="
+for %%G in ("%GIT_EXE%") do pushd "%%~dpG" || goto unusable_git
+for /f "tokens=3,4 delims=. " %%A in ('.\git.exe --version') do (
+    if %%A GTR 2 set "BA_GIT_OK=1"
+    if %%A EQU 2 if %%B GEQ 29 set "BA_GIT_OK=1"
+)
+popd
+if defined BA_GIT_OK exit /b 0
+:unusable_git
+set "BA_OLD_GIT=1"
+set "GIT_EXE="
 exit /b 0
 
 :find_node
@@ -237,7 +264,7 @@ if defined ROOT_PUSHED popd
 exit /b 1
 
 :need_git
-echo 还缺少下载工具 Git。可以换个网络后再双击本文件，也可以从下面的网址手动安装。
+echo 需要 Git 2.29 或更高版本。可以换个网络后再双击本文件，也可以从下面的网址手动安装。
 
 echo https://git-scm.com/download/win
 goto failed

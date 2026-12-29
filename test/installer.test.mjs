@@ -80,6 +80,33 @@ function mockDownload(f,script) {
   writeFileSync(f.batch,body.replace(command,()=>script+';'));
 }
 
+test('旧 Git 不会被当作可用的更新工具，拒绝后保留原安装，2.29 起可直接启动',windows,t=>{
+  const f=fixture(t);
+  const body=readFileSync(f.batch,'utf8');
+  const probe='.\\git.exe --version';
+  assert.ok(body.includes(probe));
+  const launchWith=version=>{
+    // Only replace the version probe in the downloaded copy. Clone and verify using real Git.
+    writeFileSync(f.batch,body.replace(probe,'echo git version '+version));
+    return f.run({PROCESSOR_ARCHITECTURE:'AMD64'},f.batch,'N\r\n');
+  };
+  const initial=launchWith('2.29.0.windows.1');
+  assert.equal(initial.status,0,initial.stdout+initial.stderr);
+  writeFileSync(join(f.home,'settings.json'),'keep');
+  for (const version of ['2.20.1.windows.1','2.28.0.windows.1']) {
+    const r=launchWith(version);
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/Git 版本较旧/);
+    assert.match(r.stdout,/已取消/);
+    assert.doesNotMatch(r.stdout,/Node\.js|正在下载/);
+  }
+  assert.equal(f.launches().length,1);
+  assert.deepEqual(readdirSync(f.local),['BossAgent']);
+  assert.equal(f.git(f.dest,'status','--porcelain'),'');
+  assert.equal(readFileSync(join(f.home,'settings.json'),'utf8'),'keep');
+  assert.equal(launchWith('3.0.0.windows.1').status,0);
+});
+
 test('缺少两项工具时只确认一次，拒绝后不下载也不启动备用安装',windows,t=>{
   const f=fixture(t);
   const r=f.run({Path:f.root,PROCESSOR_ARCHITECTURE:'AMD64'},f.batch,'N\r\n');

@@ -101,6 +101,7 @@ export function wireUpdates({api,toast,click,listen,modal}) {
     $('releaseLatest').textContent = state.latest || (state.justUpdated ? state.current : '暂未获取');
     $('releaseTime').textContent = state.checkedAt ? '上次检查 ' + new Date(state.checkedAt).toLocaleString('zh-CN',{hour12:false}) :
       state.justUpdated ? '刚刚完成更新' : '尚未检查';
+    if (state.checkSource==='https') $('releaseTime').textContent += '（已通过 HTTPS 复查）';
     $('releaseMode').value = state.mode;
     $('releasePolicy').textContent = state.mode==='idle' ?
       '本地服务每 5 分钟检查一次，关闭网页也有效。发现新版后空闲时自动安装并重启，任务运行时会等待。编辑过的页面不会强制刷新。' :

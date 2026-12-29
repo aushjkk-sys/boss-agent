@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { acquireApplyLock, applyOwner } from './apply-lock.mjs';
 import { dataDir } from './paths.mjs';
 import { record } from './diagnostics.mjs';
+import { publicRelease, remoteReason } from './update-remote.mjs';
 import { changesBetween, compareVersions, latestRelease, parseChangelog, releaseInbox, stable, UpdateError } from './releases.mjs';
 export { compareVersions, latestRelease, UpdateError };
 
@@ -34,7 +35,7 @@ export async function runGit(root,args) {
 }
 
 // No URL, directory, refspec, shell or command is supplied by the browser.
-export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.now,
+export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.now,request=fetch,
   idle=()=>true,managed=true,justUpdated}={}) {
   const running = readPackage(root);
   const current = 'v' + running.version;
@@ -77,7 +78,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     const waiting = managed && available() && !blocked && !issue && !installing && occupied();
     const reason = !managed ? '请通过 npm run web 启动管理台后安装更新' :
       blocked || (waiting ? taskBusy : '');
-    return {current, latest:release?.tag, available:available(), mode, checkedAt, checking:!!pending, justUpdated:justUpdated===current,
+    return {current, latest:release?.tag, checkSource:release?.source, available:available(), mode, checkedAt, checking:!!pending, justUpdated:justUpdated===current,
       waitingForIdle:mode==='idle' && waiting,
       nextCheckInMs:mode==='manual' ? null : checkDelay(), checkOnReturn:mode!=='manual' && checkDelay(true)===0,
       installing, installed, issue:issue || settingsIssue, blocked:reason, managed, notesPending:inbox.pending(),
@@ -122,11 +123,26 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
   }
   async function remote() {
     check(stable.test(current),'本地版本号不属于正式版，无法自动比较，请手动核对版本');
-    await verifyOrigin();
-    const refs = await call('ls-remote','origin','refs/tags/v*');
+    const origin = await verifyOrigin();
+    let refs;
+    try { refs = await call('ls-remote','origin','refs/tags/v*'); }
+    catch (err) {
+      const reason = remoteReason(err);
+      record('updates.remote','warn',{transport:'git',reason,exitCode:Number.isInteger(err.code) ? err.code : undefined});
+      // Only the verified public HTTPS origin may use the anonymous endpoint.
+      // An SSH checkout should continue to respect its own access settings.
+      if (!/^https:/i.test(origin)) throw new UpdateError('Git 查询失败：'+reason);
+      try { return {...await publicRelease(request),source:'https'}; }
+      catch (fallback) {
+        const other = remoteReason(fallback);
+        record('updates.remote','warn',{transport:'https',reason:other});
+        throw new UpdateError(reason===other ? 'Git 和 HTTPS 查询均失败：'+reason :
+          'Git 查询失败：'+reason+'。HTTPS 复查失败：'+other);
+      }
+    }
     const latest = latestRelease(refs);
     check(latest,'没有找到可安装的正式版本');
-    return latest;
+    return {...latest,source:'git'};
   }
   // Preview only when the user opens the version panel. Reuse the clone's Git
   // credentials, and fetch objects without writing tags, branches or FETCH_HEAD.
@@ -187,10 +203,11 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
           try { await verifyCheckout(); }
           catch (err) { blocked = err instanceof UpdateError ? err.message : '无法核对 Git 工作区，请检查本地仓库'; }
         }
-        record('updates.checked','ok',{result:release.tag});
+        record('updates.checked','ok',{result:release.tag,transport:release.source});
       } catch (err) {
-        token = '';
-        issue = err instanceof UpdateError ? err.message : '暂时无法连接 Gitee，请检查网络和 Git 访问权限后重试';
+        release = undefined;
+        token = blocked = '';
+        issue = err instanceof UpdateError ? err.message : '未能核实更新来源，请检查本地项目目录和 Git 安装';
         record('updates.checked','warn',{reason:issue});
       } finally { checkedAt=now(); }
     })();
@@ -214,8 +231,12 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       const tag='refs/tags/'+target.tag;
       // Verify the downloaded tag before creating a local ref. A tag moved
       // in transit must not leave a conflicting local tag behind.
-      await call('fetch','--no-tags','--no-recurse-submodules','origin',
-        tag,'refs/heads/master:refs/remotes/origin/master');
+      try {
+        await call('fetch','--no-tags','--no-recurse-submodules','origin',
+          tag,'refs/heads/master:refs/remotes/origin/master');
+      } catch (err) {
+        throw new UpdateError('已查到 '+target.tag+'，但 Git 下载失败：'+remoteReason(err)+'。当前版本未更改。');
+      }
       check(await call('rev-parse','FETCH_HEAD')===target.object &&
         await call('rev-parse','FETCH_HEAD^{commit}')===target.commit,'下载的版本与预览不一致，请重新检查');
       const ancestor=(a,b)=>call('merge-base','--is-ancestor',a,b).then(()=>true,()=>false);

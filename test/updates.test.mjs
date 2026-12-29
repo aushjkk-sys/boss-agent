@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { acquireApplyLock } from '../src/core/apply-lock.mjs';
 import { createUpdater, latestRelease, runGit } from '../src/core/updates.mjs';
+import { publicRelease, remoteReason } from '../src/core/update-remote.mjs';
+import { readDiagnostics } from '../src/core/diagnostics.mjs';
 import { changesBetween, parseChangelog, releaseInbox } from '../src/core/releases.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { versionNotice } from '../src/web/updates.js';
@@ -56,7 +58,7 @@ function fixture(t) {
     }
     return runGit(dir,args);
   }
-  const options = {root,git,env};
+  const options = {root,git,env,request:async()=>{throw new Error('offline');}};
   function changelog(text) {
     writeFileSync(join(source,'CHANGELOG.md'),text);
     publish('add','CHANGELOG.md');
@@ -66,6 +68,107 @@ function fixture(t) {
 
 const logEntry = (version,title='新增',item='变更 '+version) =>
   '## ['+version+'] - 2026-12-28\n\n### '+title+'\n- '+item+'\n';
+
+const media='application/x-git-upload-pack-advertisement';
+function wireRefs(lines) {
+  const frame = s => (Buffer.byteLength(s)+4).toString(16).padStart(4,'0')+s;
+  return frame('# service=git-upload-pack\n')+'0000'+frame(hash(1)+' HEAD\0multi_ack agent=server\n')+
+    lines.map(line=>frame(line.replace('\t',' ')+'\n')).join('')+'0000';
+}
+const response = data=>new Response(data,{headers:{'content-type':media}});
+
+test('公开 HTTPS 只接受完整的 Git 标签列表，不采信登录页、重定向、截断或过大的响应',async()=>{
+  const data=wireRefs([hash(1)+'\trefs/heads/测试',ref(1,'v1.2.1'),ref(2,'v1.10.1'),
+    ref(3,'v1.10.1^{}'),ref(4,'v1.11.0-rc')]);
+  assert.deepEqual(await publicRelease(async()=>response(data)),{tag:'v1.10.1',object:hash(2),commit:hash(3)});
+  for (const body of [data.slice(0,-4),data.slice(0,-7),'html',data+'0000',wireRefs([]),
+    wireRefs([ref(1,'v1.2.0'),ref(2,'v1.2.0')]),'x'.repeat(2*1024*1024+1)]) {
+    await assert.rejects(publicRelease(async()=>response(body)),/标签数据/);
+  }
+  await assert.rejects(publicRelease(async()=>new Response(data)),/标签数据/);
+  await assert.rejects(publicRelease(async()=>new Response('',{status:302})),/HTTP 302/);
+});
+
+test('更新提示区分超时、代理、证书、域名和访问权限，隐藏原始错误',()=>{
+  for (const [err,pattern] of [[{killed:true},/超时/],[{stderr:'Could not resolve proxy'},/代理/],
+    [{stderr:'SSL certificate problem'},/验证/],[{cause:{code:'ENOTFOUND'}},/域名/],
+    [{stderr:'Authentication failed'},/权限/],[{stderr:'returned error: 429'},/频繁/]]) {
+    const text=remoteReason({...err,message:'https://private-secret@example.invalid'});
+    assert.match(text,pattern);
+    assert.doesNotMatch(text,/private-secret/);
+  }
+});
+
+test('Git 查询失败后管理台通过固定 HTTPS 地址复查，失败时清空旧令牌并记录两条原因，恢复后优先使用 Git',async t=>{
+  const f=fixture(t);
+  const secret='hidden-credential';
+  let badGit=true,badWeb=false,requests=0;
+  const options={...f.options,now:()=>100000,git:async(dir,args)=>{
+    if(badGit && args[0]==='ls-remote') throw Object.assign(new Error(secret),{code:128,stderr:'Could not resolve proxy: '+secret});
+    return f.options.git(dir,args);
+  },request:async(url,init)=>{
+    requests++;
+    assert.equal(url,origin+'/info/refs?service=git-upload-pack');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.credentials,'omit');
+    if (badWeb) throw Object.assign(new Error(secret),{cause:{code:'ENOTFOUND'}});
+    return response(wireRefs([ref(2,'v1.3.0')]));
+  }};
+  const {post}=await serve(t,f,{updateOptions:options,onUpdated:()=>assert.fail('检查不应重启')});
+  const check=()=>post('updates/check',{force:true,url:'https://example.invalid',request:'bad'});
+  f.local('remote','set-url','origin','https://gitee.com/other/repo.git');
+  assert.match((await check()).issue,/origin/);
+  assert.equal(requests,0);
+  f.local('remote','set-url','origin',origin);
+  const ok=await check();
+  assert.equal(ok.latest,'v1.3.0');
+  assert.equal(ok.checkSource,'https');
+  assert.equal(ok.issue,'');
+  assert.ok(ok.token);
+  assert.equal(ok.nextCheckInMs,300000);
+  badWeb=true;
+  const failed=await check();
+  assert.match(failed.issue,/代理.*HTTPS.*域名/);
+  assert.equal(failed.latest,undefined);
+  assert.equal(failed.available,false);
+  assert.equal(failed.token,'');
+  assert.equal(failed.nextCheckInMs,60000);
+  const log=JSON.stringify(readDiagnostics(f.env));
+  assert.match(log,/updates.remote/);
+  assert.match(log,/代理/);
+  assert.match(log,/域名/);
+  assert.doesNotMatch(log+JSON.stringify(failed),/hidden-credential/);
+  badGit=false;
+  const restored=await check();
+  assert.equal(restored.latest,'v1.2.0');
+  assert.equal(restored.checkSource,'git');
+  assert.equal(restored.issue,'');
+  assert.equal(requests,2);
+});
+
+test('HTTPS 复查后安装仍须 Git 下载、核验注释标签和提交；下载失败保留原版',async t=>{
+  const f=fixture(t);
+  const target=f.release('1.3.0');
+  f.publish('tag','-a','v1.3.0','-m','stable');
+  const tag=f.publish('rev-parse','refs/tags/v1.3.0');
+  let download=false,claimed=hash(2);
+  const u=f.make({git:async(dir,args)=>{
+    if (args[0]==='ls-remote') throw new Error('offline');
+    if (!download && args[0]==='fetch') throw Object.assign(new Error('timeout'),{killed:true});
+    return f.options.git(dir,args);
+  },request:async()=>response(wireRefs([tag+'\trefs/tags/v1.3.0',claimed+'\trefs/tags/v1.3.0^{}']))});
+  const install=async()=>u.install({confirm:true,token:(await u.inspect({force:true})).token});
+  await assert.rejects(install(),/Git 下载失败.*超时/);
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  assert.equal(existsSync(join(f.home,'apply.lock')),false);
+  download=true;
+  await assert.rejects(install(),/预览不一致/);
+  assert.equal(f.local('tag','-l','v1.3.0'),'');
+  assert.equal(f.local('rev-parse','HEAD'),f.start);
+  claimed=target;
+  assert.equal((await install()).installed,'v1.3.0');
+  assert.equal(f.local('rev-parse','HEAD'),target);
+});
 
 test('更新日志只接收二开版正式章节，按数值排序并限定升级范围',()=>{
   const entries=parseChangelog([logEntry('1.9.0'),logEntry('1.10.0','修复','<b>不会当作网页渲染</b>'),

@@ -332,13 +332,16 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         try {
           if (expand) {
             const includeFilters = data.includeFilters === true;
-            const result = await expandKeywords({keywords,jobTypes:prefs.jobTypes,includeFilters},env);
-            const expanded = searchSuggestions(result,keywords,prefs.jobTypes);
+            // Before the first combined extraction the type picker can still
+            // be empty, even when the user's query names the hiring type.
+            const jobTypes = prefs.jobTypes.length ? prefs.jobTypes : programKeywords(keywords).jobTypes;
+            const result = await expandKeywords({keywords,jobTypes,includeFilters},env);
+            const expanded = searchSuggestions(result,keywords,jobTypes);
             if (includeFilters) {
               expanded.filters = keywordSuggestions(result,keywords);
-              const specified = prefs.jobTypes.length ? prefs.jobTypes : programKeywords(keywords).jobTypes;
-              if (specified.length) expanded.filters.jobTypes = specified;
+              if (jobTypes.length) expanded.filters.jobTypes = jobTypes;
             }
+            record('ai.expand','ok',{total:result.suggestions.length,count:expanded.suggestions.length});
             return expanded;
           }
           return keywordSuggestions(await extractKeywords(keywords, env), keywords);

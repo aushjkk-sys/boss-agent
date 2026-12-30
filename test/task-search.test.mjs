@@ -109,7 +109,7 @@ test('扩展需明确点击，拦截并发和过期配置，合并提取后编�
   for(const route of ['expand','extract']) assert.equal((await post(route,args)).status,400);
   release();
   const {suggestions,filters}=await (await first).json();
-  assert.deepEqual(requests,[{keywords:args.keywords,jobTypes:[],includeFilters:true}]);
+  assert.deepEqual(requests,[{keywords:args.keywords,jobTypes:['实习'],includeFilters:true}]);
   assert.deepEqual(suggestions,['智能体实习']);
   assert.deepEqual(filters.directions,['Agent','智能体']);
   assert.deepEqual(filters.jobTypes,['实习']);
@@ -132,4 +132,9 @@ test('扩展需明确点击，拦截并发和过期配置，合并提取后编�
   const failed=await post('expand',args);
   assert.equal(failed.status,400);
   assert.doesNotMatch(await failed.text(),/provider-secret/);
+  await post('expand',{...args,keywords:['Java 校招']});
+  assert.deepEqual(requests.at(-1).jobTypes,['校招']);
+  const override=await (await post('expand',{...args,keywords:['Java 校招'],jobTypes:['社招']})).json();
+  assert.deepEqual(requests.at(-1).jobTypes,['社招']);
+  assert.deepEqual(override.filters.jobTypes,['社招']);
 });

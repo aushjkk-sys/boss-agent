@@ -79,6 +79,41 @@ function fixture(t, overrides = {}) {
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
 
+test('增量刷新仅回传变化部分，跨窗口同一时刻保存、切换旧任务和结束均能识别',async t=>{
+  const f=fixture(t);
+  const first=await f.start();
+  const initial=f.center.list();
+  const revision=({historyRevision,detailRevision})=>({historyRevision,detailRevision});
+  const poll=f.center.list(revision(initial));
+  assert.equal(poll.items,undefined);
+  assert.equal(poll.task,undefined);
+  assert.equal(poll.activeId,first.id);
+  assert.equal(typeof poll.delayMs,'number');
+  await f.step();
+  const scanned=f.center.list(revision(initial));
+  assert.equal(scanned.task.counts.scanned,3);
+  assert.equal(scanned.items,undefined);
+  assert.equal(scanned.activeItem.counts.scanned,3);
+  assert.doesNotMatch(JSON.stringify(scanned),/private-|内部招聘者|securityId/);
+  await f.center.control({id:first.id,action:'pause'});
+  const paused=f.center.list(revision(scanned));
+  assert.equal(paused.task.state,'paused');
+  assert.equal(paused.activeId,null);
+  const other=createTaskStore(f.env,f.now);
+  const old=other.read(first.id);
+  other.write({...old,reason:'另一个窗口的修改'});
+  const modified=f.center.list(revision(paused));
+  assert.equal(modified.task.reason,'另一个窗口的修改');
+  const second=await f.start({name:'新任务'});
+  const latest=f.center.list();
+  assert.equal(latest.task.id,second.id);
+  const switched=f.center.list({...revision(latest),id:first.id});
+  assert.equal(switched.items,undefined);
+  assert.equal(switched.task.reason,'另一个窗口的修改');
+  assert.equal(switched.activeId,second.id);
+  assert.equal(f.center.list().items.length,2);
+});
+
 test('按最终确认的搜索词逐组搜索，保留来源，复用条件不重新扩词', async t => {
   const f = fixture(t,{search:async()=>page([])});
   const prefs = { ...params.prefs,cities:['杭州','上海'],keywords:['Java 校招','Java 应届生','Java 春招'] };

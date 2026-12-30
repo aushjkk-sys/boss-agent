@@ -461,6 +461,13 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     setHtml('taskLog',task.log.map(e => '<div class="tc-log-item" data-kind="' + esc(e.kind) + '"><time>' +
       clock(e.at) + '</time><div>' + esc(e.title) + (e.note ? '<small>' + esc(e.note) + '</small>' : '') + '</div></div>').join(''));
   }
+  let drawnHistory, drawnSelection, drawnActive;
+  function historyButton(t) {
+    return '<button data-id="' + esc(t.id) + '" aria-pressed="' +
+      (!editing && t.id === data.task?.id) + '"><span class="tc-row"><b>' + esc(t.name) +
+      '</b><span class="tc-badge" data-status="' + esc(t.state) + '">' + titles[t.state] +
+      '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>';
+  }
   function draw() {
     if (!viewing || !data) return;
     const follow = data.followup;
@@ -474,11 +481,19 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskNew').disabled = !!data.activeId;
     if (!editing) monitor(data.task);
     summary();
-    setHtml('taskHistory', data.items.map(t => '<button data-id="' + esc(t.id) + '" aria-pressed="' +
-      (!editing && t.id === data.task?.id) + '"><span class="tc-row"><b>' + esc(t.name) +
-      '</b><span class="tc-badge" data-status="' + esc(t.state) + '">' + titles[t.state] +
-      '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>').join('') ||
-      '<div class="tc-empty">' + icon('history',22) + '<p>还没有任务记录</p><small>启动后可在这里查看进度、复用条件</small></div>');
+    const highlight = !editing && data.task?.id;
+    const current = data.activeItem || data.items.find(t=>t.id===data.activeId);
+    const currentHtml = current && historyButton(current);
+    if (!data.historyRevision || drawnHistory!==data.historyRevision || drawnSelection!==highlight) {
+      drawnHistory=data.historyRevision;
+      drawnSelection=highlight;
+      $('taskHistory').innerHTML = data.items.map(historyButton).join('') ||
+        '<div class="tc-empty">' + icon('history',22) + '<p>还没有任务记录</p><small>启动后可在这里查看进度、复用条件</small></div>';
+    } else if (current && currentHtml!==drawnActive) {
+      const button=$('taskHistory').querySelector('[data-id="'+CSS.escape(current.id)+'"]');
+      if (button) button.outerHTML=currentHtml;
+    }
+    drawnActive=currentHtml;
     alertUser(data.damaged ? '有 ' + data.damaged + ' 份任务记录无法读取，请到「使用说明 → 排查日志」检查本机存储状态。' : null,'task-files');
     alertUser(data.defaults.settingsError,'task-settings');
     outcome('task','自动海投',editing ? null : data.task,true);
@@ -488,10 +503,13 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const stamp = ++generation;
     let poll = true;
     try {
-      const next = await call('list',{ id:selected });
+      const next = await call('list',{id:selected,historyRevision:data?.historyRevision,detailRevision:data?.detailRevision});
       if (stamp !== generation) return;
       alertUser(null,'task-sync');
       const previous = data?.activeId;
+      if (!next.items) next.items=data.items;
+      if (next.activeItem) next.items=next.items.map(item=>item.id===next.activeId ? next.activeItem : item);
+      if (!Object.hasOwn(next,'task')) next.task={...data.task,delayMs:next.delayMs};
       data = next;
       $('taskActive').hidden = !data.activeId;
       $('followActive').hidden = data.followup?.state !== 'running';
@@ -517,7 +535,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       onError(err,'task-sync');
     } finally {
       if (poll && stamp === generation && (viewing || data?.activeId)) {
-        timer = setTimeout(() => refresh().catch(onError), data?.activeId && viewing ? 1000 : 5000);
+        timer = setTimeout(() => refresh().catch(onError), document.hidden ? 30000 : data?.activeId && viewing ? 1000 : 5000);
       }
     }
   }
@@ -675,6 +693,12 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   click('taskImport',() => { fromPreferences(); toast('已带入岗位筛选条件'); });
   click('taskNew',() => {
     editing = true; selected = ''; fromPreferences(); draw(); alertUser(); $('taskName').focus();
+  });
+  listen(document,'visibilitychange',()=>{
+    if (!viewing && !data?.activeId) return;
+    clearTimeout(timer);
+    if (!document.hidden) return refresh();
+    timer=setTimeout(()=>refresh().catch(onError),30000);
   });
   click('tasksRefresh',()=>{alertUser(null,'task-sync');return refresh();});
   click('taskHistory',async e => {

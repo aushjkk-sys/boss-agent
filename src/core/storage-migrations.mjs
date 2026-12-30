@@ -135,5 +135,25 @@ function followupQueue(db, home) {
   return {queue:1,steps:steps.length,damaged};
 }
 
+// A lightweight change token per checkpoint. Other processes can update the
+// source table directly, even several times in the same millisecond.
+function taskRevisions(db) {
+  db.exec(`
+    CREATE TABLE task_revisions (revision INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE);
+    INSERT INTO task_revisions(id) SELECT id FROM application_tasks;
+    CREATE TRIGGER task_added AFTER INSERT ON application_tasks BEGIN
+      INSERT INTO task_revisions(id) VALUES (new.id);
+    END;
+    CREATE TRIGGER task_changed AFTER UPDATE ON application_tasks BEGIN
+      DELETE FROM task_revisions WHERE id=old.id;
+      INSERT INTO task_revisions(id) VALUES (new.id);
+    END;
+    CREATE TRIGGER task_removed AFTER DELETE ON application_tasks BEGIN
+      DELETE FROM task_revisions WHERE id=old.id;
+    END;
+  `);
+  return {};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs, workbench, attempts, tasks, followups, followupQueue];
+export const migrations = [jobs, workbench, attempts, tasks, followups, followupQueue, taskRevisions];

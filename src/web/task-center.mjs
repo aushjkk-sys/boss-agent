@@ -62,10 +62,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const info = applyOwner(env);
     return info?.taskId && !info.dead ? info : null;
   }
-  function list({ id } = {}) {
-    const { items, damaged } = store.list();
-    const selected = items.find(task => task.id === id) || items[0];
+  function list({ id, historyRevision, detailRevision } = {}) {
     const info = owner();
+    const {items,task,damaged}=store.dashboard(id,info,now());
     let settings, settingsError;
     try { settings = loadGreetingSettings(env); }
     catch {
@@ -74,9 +73,13 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       settings = { mode:'platform' };
     }
     const model = aiStatus(env);
+    const active = info && items.find(item=>item.id===info.taskId);
+    const history = settingsVersion(items.map(item=>item===active ? item.id : item));
+    const detail = task && settingsVersion({...task,delayMs:0});
     return {
-      items:items.map(task => publicTask(task, info?.port, now())),
-      task:selected ? publicTask(selected, info?.port, now(), true) : null,
+      historyRevision:history, detailRevision:detail,
+      ...(history!==historyRevision ? {items} : active ? {activeItem:active} : {}),
+      ...(task && detail===detailRevision ? {delayMs:task.delayMs} : {task}),
       activeId:info?.taskId || null, damaged, usage:getDailyUsage(env, now()),
       defaults:{ mode:settings.mode, provider:settings.provider, settingsError, hasSequence:!!settings.sequence,
         modelAvailable:model.available, modelLabel:model.label, apiVersion:model.version },

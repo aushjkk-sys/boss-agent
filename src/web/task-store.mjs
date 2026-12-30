@@ -12,6 +12,8 @@ export const activeState = state => ['running','pausing','stopping'].includes(st
 
 export function createTaskStore(env, now) {
   const dir = join(dataDir(env), 'tasks');
+  // Cache only public summaries. Never use these for resume, control or sends.
+  const summaries = new Map();
   const location = id => {
     check(typeof id === 'string' && validId.test(id), '无效的任务编号');
     return join(dir, id + '.json');
@@ -85,7 +87,45 @@ export function createTaskStore(env, now) {
     items.sort((a,b) => Number(activeState(b.state)) - Number(activeState(a.state)) || b.updated - a.updated);
     return { items, damaged };
   }
-  return { write, read, list };
+  function dashboard(id,owner,at) {
+    return withDatabase(env,db=>{
+      if (!db) {
+        const {items,damaged}=list();
+        const selected=items.find(t=>t.id===id) || items[0];
+        return {items:items.map(t=>publicTask(t,owner?.port,at)),damaged,
+          task:selected ? publicTask(selected,owner?.port,at,true) : null};
+      }
+      const items = [], live = new Set();
+      let damaged=0;
+      // Read the revisions, changed cards and selected checkpoint from one
+      // snapshot, even if another dashboard has just taken over a task.
+      db.exec('BEGIN');
+      try {
+        const get = db.prepare('SELECT body FROM application_tasks WHERE id=?');
+        for (const {id:key,revision} of db.prepare('SELECT id,revision FROM task_revisions').all()) {
+          live.add(key);
+          let cached=summaries.get(key);
+          if (cached?.revision !== revision || cached.port !== (owner?.taskId===key ? owner.port : null)) {
+            const body=get.get(key)?.body;
+            let item;
+            try { item=publicTask(decode(key,owner,body),owner?.port,at); }
+            catch { /* Isolate a corrupt card without hiding other tasks. */ }
+            cached={revision,port:owner?.taskId===key ? owner.port : null,item};
+            summaries.set(key,cached);
+          }
+          if (!cached.item) { damaged++; continue; }
+          // Countdown belongs to the detailed monitor, not the history token.
+          items.push({...cached.item,delayMs:0});
+        }
+        for (const key of summaries.keys()) if (!live.has(key)) summaries.delete(key);
+        items.sort((a,b)=>Number(activeState(b.state))-Number(activeState(a.state)) || b.updated-a.updated);
+        const selected=items.find(t=>t.id===id) || items[0];
+        const task=selected ? publicTask(decode(selected.id,owner,get.get(selected.id).body),owner?.port,at,true) : null;
+        return {items,task,damaged};
+      } finally { db.exec('ROLLBACK'); }
+    });
+  }
+  return { write, read, list, dashboard };
 }
 
 // Deliberate allowlist. IDs for recruiters, the session fingerprint and the

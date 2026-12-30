@@ -15,7 +15,8 @@ Filter jobs, preview applications, follow up with recruiters and track interview
 - **Filter and review** by location, salary, hiring type and recruiter activity. Exclude companies, locations, industries or terms. Review a shortlist or set up a background search with deduplication.
 - **Follow up by round** using the conversation initiator, reply history and waiting time. Preview recipients, templates and optional images before confirming.
 - **Track your search** by importing BOSS conversations you started or adding applications from other channels. The import skips existing records and sends no messages. Record interviews, offers and rejection reasons, then export a filtered CSV.
-- **Choose where AI helps** with editable search queries, separate role filters, job description review or greetings. One click expands a single query into multiple searches. Use local rules, a compatible API, a local model or an external agent.
+- **Choose where AI helps** with editable search queries, separate role filters, job description review or greetings. With a configured model, new tasks recommend **AI 扩展搜索词和筛选词**. Click once to generate both lists, then use local matching. Without a model, tasks default to local parsing.
+- **Choose a filter level**. A listing explicitly open to both interns and campus hires can match either type. **不限招聘类型** ignores only hiring type. **不筛选** also bypasses location, role, pay, experience, activity, exclusions and AI job review. Out-of-scope recommendations may go through. Recruiter and job checks, deduplication and limits still apply.
 
 | [Task center](docs/images/task-plan.png) | [Recruiter follow-ups](docs/images/followups.png) |
 | --- | --- |
@@ -44,6 +45,19 @@ Open the [local dashboard](http://127.0.0.1:3721/). Try **使用说明 → 快�
 **Confirming a task can contact real recruiters without another prompt for each job.** Closing the tab leaves background tasks running. Stop them in the dashboard before pressing `Ctrl+C` in the console. Check the original conversation before retrying any uncertain delivery.
 
 Data defaults to `~/.dsh-boss-job/`, configurable with `BOSS_JOB_HOME`. Back up the entire folder before moving it. Keys entered and saved in the dashboard are stored as plaintext. Depending on the AI feature, a provider may receive search terms, job descriptions or résumé excerpts. Remove sensitive information before sharing diagnostic details.
+
+## Live tests, December 28–30, 2026
+
+The test account recorded **346 confirmed new contacts** and **62 follow-ups** in Beijing time. A receipt does not establish that a recruiter read the message or replied.
+
+| Date | Scenario | Confirmed | Elapsed | Outcome |
+| --- | --- | --- | --- | --- |
+| Dec 30 | Nationwide Java campus jobs | 144 / 150 | 47 min 13 s | First attempt stopped at login with zero contacts. A fresh run finished 100 pages without a restart. |
+| Dec 29 | Nationwide Agent internships | 120 / 150 | 31 min 20 s | Attempt 121 paused on a work experience warning. The run was never resumed. |
+| Dec 28 | Batch regression and exclusions | 60 + 20 | 24 min 09 s and 7 min 51 s | Eight regression batches and four exclusion runs. Two separate image tests also confirmed two contacts. |
+| Dec 28 | Follow-ups | 30 + 30 + 2 | 8 min 02 s, 7 min 42 s, 5 s and 6 s | Two no-reply batches plus two round transitions. |
+
+Both 150-job tests used ten manually supplied queries and the previous one-job-per-company limit. Neither tested automatic expansion or unfiltered applications. Of 120 internship descriptions reviewed, 99 were clear matches, 14 uncertain and 7 mismatches. Only 81 of 144 Java cards explicitly indicated campus hiring. The 96% completion figure measures progress toward the target. See the [detailed test notes in Chinese](docs/reference.md#week-20261228).
 
 ## Project history and license
 

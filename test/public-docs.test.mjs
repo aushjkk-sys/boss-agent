@@ -6,6 +6,26 @@ const root = new URL('../', import.meta.url);
 const read = name => readFileSync(new URL(name, root), 'utf8');
 const guides = ['README.md', 'README.en.md', 'docs/新手使用说明.md', '新手使用说明.html'];
 
+test('实测记录与 README 逐行一致，区别历史投递、完成率和新版只读验证', () => {
+  const readme = read('README.md').split('## 真实测试记录')[1].split('## 数据、实测')[0];
+  const section = read('src/web/index.html').split('id="guide-week-20261228"')[1].split('</section>')[0];
+  const rows = [...section.matchAll(/<tr><th scope="row">(.+?)<\/tr>/g)].map(([, cells]) =>
+    [...('<th>' + cells).matchAll(/<t[hd]>([^<]+)<\/t[hd]>/g)].map(([, text]) => text));
+  assert.equal(rows.length,7);
+  for (const values of rows) {
+    assert.equal(values.length,5);
+    assert.ok(readme.includes('| ' + values.join(' | ') + ' |'));
+  }
+  for (const content of [readme,section]) {
+    for (const marker of ['346 次新沟通','62 次 HR 跟进','手填 10 组搜索词','96% 是目标完成率',
+      '82.5%','67 个','8 个仅正文接受 Java','未新增投递']) assert.ok(content.includes(marker),marker);
+  }
+  for (const file of guides) {
+    const doc = read(file);
+    for (const label of ['AI 扩展搜索词和筛选词','不限招聘类型','不筛选']) assert.ok(doc.includes(label),file + label);
+  }
+});
+
 test('public installation guides link to the installer without requiring an invitation', () => {
   for (const file of guides) {
     const text = read(file);

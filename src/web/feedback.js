@@ -82,7 +82,7 @@ const names = {
   'workbench/import':'同步 BOSS 历史投递','workbench/import-status':'查看历史投递同步进度',
   'workbench/import-decision':'处理历史投递临时结果',
   'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/control':'操作任务','tasks/list':'刷新任务进度',
-  'tasks/extract':'提取关键词','ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
+  'tasks/extract':'提取关键词','tasks/expand':'扩展搜索词','ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
   'applications/preview':'生成海投预览','applications/start':'启动海投','applications/next':'确认投递结果',
   'applications/status':'刷新海投进度','followups/sync':'同步会话','followups/scan':'同步全部会话',
   'followups/status':'刷新跟进进度','followups/preview':'生成跟进预览','followups/start':'启动跟进',

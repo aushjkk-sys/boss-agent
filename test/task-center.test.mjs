@@ -79,6 +79,22 @@ function fixture(t, overrides = {}) {
   return { home,env,center,deps,actor,sent,pages,now,start,step,drain,waits,tick:ms=>{ clock+=ms; } };
 }
 
+test('按最终确认的搜索词逐组搜索，保留来源，复用条件不重新扩词', async t => {
+  const f = fixture(t,{search:async()=>page([])});
+  const prefs = { ...params.prefs,cities:['杭州','上海'],keywords:['Java 校招','Java 应届生','Java 春招'] };
+  const searchSources = ['original','ai','manual'];
+  await f.start({prefs,keywordSource:'local',searchSources});
+  const task = await f.drain();
+  assert.equal(task.state,'done');
+  assert.deepEqual(f.pages,prefs.cities.flatMap(city=>prefs.keywords.map(word=>['code-'+city,word,1])));
+  assert.deepEqual(task.config.searchSources,searchSources);
+  const preview = await f.center.preview(task.config);
+  assert.equal(preview.total,6);
+  assert.deepEqual(preview.config.searchSources,searchSources);
+  assert.deepEqual(preview.config.prefs.keywords,prefs.keywords);
+  assert.equal(f.sent.length,0);
+});
+
 test('任务开关校验绑定自定义招呼、核对时的账号以及有效预览或暂停中的任务',async t=>{
   const f=fixture(t);
   const verify=p=>f.center.verifyGreetingAccount(p,f.actor.id);

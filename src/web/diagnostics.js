@@ -4,7 +4,7 @@ const names = {
   'workbench/import':'同步 BOSS 历史投递','workbench/import-decision':'处理历史投递临时结果',
   'followups/next':'HR 跟进', 'followups/preview':'跟进预览', 'followups/sync':'同步会话',
   'applications/next':'一键海投', 'applications/preview':'海投预览', 'applications/start':'启动海投',
-  'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/extract':'提取关键词','tasks/control':'任务操作',
+  'tasks/preview':'核对任务','tasks/start':'启动任务','tasks/extract':'提取关键词','tasks/expand':'扩展搜索词','tasks/control':'任务操作',
   'greetings/preview':'招呼语预览','greetings/platform':'平台招呼检查','greetings/disable':'关闭 BOSS 自动招呼','resume/image/save':'保存图片',
   'ai/test':'测试 AI 连接','ai/save':'保存 AI 配置','ai/reset':'清除 AI 配置',
   'updates/check':'检查新版本','updates/auto':'启动时自动更新','updates/save':'更新偏好','updates/install':'安装新版本',

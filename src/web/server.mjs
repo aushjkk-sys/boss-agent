@@ -13,8 +13,8 @@ import { dashboardId } from './launcher.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
 import { resumeImage, saveResumeImage, removeResumeImage, ResumeImageError } from '../core/resume-image.mjs';
 import { GREETING_DEFAULTS, GreetingError, loadGreetingSettings, saveGreetingSettings,
-  validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords, usesModelApi } from '../core/greetings.mjs';
-import { check, keywordSuggestions } from './task-rules.mjs';
+  validateGreetingSettings, prepareGreeting, settingsVersion, generateTaskKeywords, generateSearchQueries, usesModelApi } from '../core/greetings.mjs';
+import { check, keywordSuggestions, searchSuggestions } from './task-rules.mjs';
 import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { disablePlatformGreeting, readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
@@ -117,6 +117,7 @@ export function publicError(err) {
 
 export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLERS,
   probe = readPlatformGreeting, disableGreeting = disablePlatformGreeting, generate, extractKeywords = generateTaskKeywords,
+  expandKeywords = generateSearchQueries,
   followupOptions, applicationOptions, taskOptions, updateOptions, onUpdated, workbenchInbox } = {}) {
   const workspace = createWorkspace(env);
   const applications = createApplications({ generate, ...applicationOptions, env, workspace });
@@ -314,21 +315,37 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         return {...readDiagnostics(env,{trace,runId,limit,errorsOnly:errorsOnly===true}),storage:storageStatus(env)};
       }
       case '/api/tasks/list': return { ...tasks.list(data), followup:followups.summary() };
+      case '/api/tasks/expand':
       case '/api/tasks/extract': {
-        const keywords = uniqueTerms(validatePrefs({ keywords:data.keywords }).keywords);
+        const expand = route === '/api/tasks/expand';
+        const prefs = validatePrefs({ keywords:data.keywords, jobTypes:expand ? data.jobTypes : [] });
+        const keywords = uniqueTerms(prefs.keywords);
         check(keywords.length, '请先填写搜索关键词');
-        if (data.source === 'local') return keywordSuggestions(programKeywords(keywords));
-        check(data.source === 'ai' && data.confirmRemote === true, '请明确选择使用 AI 提取关键词');
+        if (!expand && data.source === 'local') return keywordSuggestions(programKeywords(keywords));
+        check(data.source === 'ai' && data.confirmRemote === true, expand ? '请明确选择使用 AI 扩展搜索词' : '请明确选择使用 AI 提取关键词');
+        if (expand) check(keywords.length < 60,'搜索词已达 60 个，请先删除部分搜索词');
         const model = aiStatus(env);
         check(model.available, model.error || '请先在「AI 配置」设置模型服务');
-        check(data.apiVersion === undefined || data.apiVersion === model.version,'AI 设置已变化，请刷新后再提取');
-        check(!extracting, '正在提取关键词，请稍候');
+        check(data.apiVersion === undefined || data.apiVersion === model.version,'AI 设置已变化，请刷新后再试');
+        check(!extracting, '正在处理关键词，请稍候');
         extracting = true;
         try {
+          if (expand) {
+            const includeFilters = data.includeFilters === true;
+            const result = await expandKeywords({keywords,jobTypes:prefs.jobTypes,includeFilters},env);
+            const expanded = searchSuggestions(result,keywords,prefs.jobTypes);
+            if (includeFilters) {
+              expanded.filters = keywordSuggestions(result,keywords);
+              const specified = prefs.jobTypes.length ? prefs.jobTypes : programKeywords(keywords).jobTypes;
+              if (specified.length) expanded.filters.jobTypes = specified;
+            }
+            return expanded;
+          }
           return keywordSuggestions(await extractKeywords(keywords, env), keywords);
         } catch (err) {
-          failure('ai.keywords',err);
+          failure(expand ? 'ai.expand' : 'ai.keywords',err);
           if (err instanceof InputError || err instanceof GreetingError || err instanceof AiConfigError) throw err;
+          if (expand) throw new InputError('AI 扩展失败，已保留原来的搜索词。请重试或手动添加');
           throw new InputError('AI 提取失败，未改动筛选条件。请重试或切换到程序提取');
         } finally { extracting = false; }
       }

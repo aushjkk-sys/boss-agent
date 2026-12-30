@@ -1,6 +1,6 @@
 import { applyFilters } from '../core/filter.mjs';
 import { filterPrefs, JOB_TYPES } from '../core/matching.mjs';
-import { classifyJobType, loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
+import { checkSearchText, classifyJobType, loadGreetingSettings, validateGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { failure, record } from '../core/diagnostics.mjs';
 import { ItemError } from '../core/task-exceptions.mjs';
 import { loadResume } from '../core/resume.mjs';
@@ -32,6 +32,21 @@ export function keywordSuggestions(data, search) {
   return { directions, jobTypes, ...(changed ? { modelDirections:[...data.directions] } : {}) };
 }
 
+export function searchSuggestions(data, keywords, jobTypes) {
+  check(Array.isArray(data?.suggestions), 'AI 未返回搜索词列表，请重试或手动添加');
+  const words = validatePrefs({keywords:data.suggestions}).keywords;
+  checkSearchText(words);
+  const allowed = jobTypes.length ? jobTypes : programKeywords(keywords).jobTypes;
+  const candidates = uniqueTerms([...keywords,...words]).slice(keywords.length).filter(word => {
+    const parsed = programKeywords([word]);
+    if (!parsed.directions.length) return false;
+    if (!allowed.length) return !parsed.jobTypes.length;
+    return parsed.jobTypes.length && parsed.jobTypes.every(type => allowed.includes(type) ||
+      (allowed.includes('校招') && ['春招','秋招'].includes(type)));
+  });
+  return { suggestions:candidates.slice(0,Math.min(9,60-keywords.length)) };
+}
+
 export function taskConfig(input) {
   const name = typeof input?.name === 'string' ? input.name.trim() : '';
   check(name && name.length <= 60 && !/[\r\n]/.test(name), '请填写任务名称，最多 60 个字');
@@ -40,6 +55,11 @@ export function taskConfig(input) {
   check(['manual','local','ai'].includes(keywordSource), '请选择关键词提取方式');
   prefs.directions = unique(prefs.directions);
   prefs.keywords = unique(prefs.keywords.length ? prefs.keywords : prefs.directions);
+  const { searchSources } = input;
+  if (searchSources !== undefined) {
+    check(Array.isArray(searchSources) && searchSources.length === prefs.keywords.length &&
+      searchSources.every(source => ['original','manual','ai','saved'].includes(source)), '搜索词来源已变化，请重新核对');
+  }
   if (keywordSource === 'local' && !prefs.directions.length) {
     const parsed = keywordSuggestions(programKeywords(prefs.keywords));
     prefs.directions = parsed.directions;
@@ -56,7 +76,7 @@ export function taskConfig(input) {
   check(input.ai == null || typeof input.ai === 'boolean', '请检查 AI 判断选项');
   check(input.onePerCompany == null || typeof input.onePerCompany === 'boolean', '请检查公司去重选项');
   const picture = imageId(input.imageId);
-  return { name, prefs, mode:input.mode, keywordSource, ai:input.ai === true, limit:input.limit ?? null,
+  return { name, prefs, mode:input.mode, ...(searchSources ? {searchSources} : {}), keywordSource, ai:input.ai === true, limit:input.limit ?? null,
     pages:input.pages ?? null, ...(input.onePerCompany ? {onePerCompany:true} : {}), ...(picture ? {imageId:picture} : {}) };
 }
 

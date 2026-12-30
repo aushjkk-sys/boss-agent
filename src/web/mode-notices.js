@@ -32,7 +32,8 @@ export function taskNotice(config, pending) {
   if (!live) parts.push('投递时不调用 AI。');
   parts.push(config.mode === 'platform' ? '如需平台代发，请在 BOSS 开启自动招呼。' :
     '请在投递确认窗口一键关闭 BOSS 自动招呼。' + (config.mode === 'sequence' ? '每位 HR 会收到 2～3 条消息。' : ''));
-  return { title:presets[key] + ' · ' + greetingLabels[config.mode], text:parts.join(''), billable };
+  const label = key === 'off' && config.searchSources?.includes('ai') ? 'AI 已扩展搜索词 · 本地筛选' : presets[key];
+  return { title:label + ' · ' + greetingLabels[config.mode], text:parts.join(''), billable };
 }
 
 export function followupNotice(mode, available, modelLabel = '所选模型') {

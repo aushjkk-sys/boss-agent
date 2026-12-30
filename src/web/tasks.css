@@ -40,6 +40,14 @@
 .tc-source-line .btn,.tc-direction-add .btn { color:var(--teal-deep); border-color:#a4dbd3; font-weight:600 }
 .tc-source-line .btn { height:42px; background:var(--mint) }
 .tc-source-line .btn:hover,.tc-direction-add .btn:hover { background:#d4f5ee }
+.tc-search .tc-source-line { align-items:flex-start }
+.tc-search .tag-input { flex:1 1 230px; padding-block:5px; background:white }
+.tc-search .tag-input input { min-width:min(175px,100%); height:30px }
+.tc-search .tag-add { top:auto; bottom:7px }
+.tc-search p { margin:0; font-size:13px; color:var(--muted); line-height:1.5 }
+.tc-search .tc-link { font-size:13px }
+#taskSearchStatus { color:var(--teal-deep) }
+#taskSearchStatus[data-warn=true] { color:#915817 }
 .tc-extract { margin-top:-9px }
 .tc-extract p,.tc-presets p { margin:0; font-size:13px; color:var(--muted); line-height:1.6; overflow-wrap:anywhere }
 .tc-extract[data-remote=true] p { color:#94601a }

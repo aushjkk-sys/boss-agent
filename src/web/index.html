@@ -334,11 +334,26 @@
                 <div class="tc-guidance"><small id="taskAiStatus"></small><p id="taskPresetHint"></p></div>
               </div>
               <div class="tc-fields">
-                <div class="field tc-full"><label for="taskName">任务名称</label><input id="taskName" autocomplete="off" maxlength="60" placeholder="根据城市和关键词自动命名"></div>
+                <div class="field"><label for="taskName">任务名称</label><input id="taskName" autocomplete="off" maxlength="60" placeholder="根据城市和关键词自动命名"></div>
                 <div class="field"><label for="taskCities">工作城市 <small>可填全国或多个城市</small></label><input id="taskCities" required autocomplete="off" placeholder="杭州，上海"></div>
-                <div class="field"><label for="taskKeywords">搜索关键词 <small>多个用逗号分隔</small></label><input id="taskKeywords" required autocomplete="off" placeholder="校招外卖员，Java 后端应届生"></div>
+                <div class="field tc-full tc-search">
+                  <div class="tc-row">
+                    <label class="field-label" for="taskKeywords">搜索关键词 <small id="taskSearchCount"></small></label>
+                    <button type="button" class="tc-link" id="taskSearchClearAI" hidden>移除 AI 建议</button>
+                  </div>
+                  <div class="tc-source-line">
+                    <div class="tag-input">
+                      <div class="tag-box" id="taskSearchTags" role="group" aria-label="已添加的搜索词"></div>
+                      <input id="taskKeywords" autocomplete="off" aria-describedby="taskSearchHint taskSearchStatus" placeholder="例如 Java 校招，回车添加">
+                      <button type="button" class="tag-add" id="taskSearchAdd" aria-label="添加搜索词" title="添加搜索词"><i data-icon="plus" data-size="18"></i></button>
+                    </div>
+                    <button type="button" class="btn" id="taskExpand"><i data-icon="spark" data-size="16"></i><span id="taskExpandLabel">AI 扩展搜索词</span></button>
+                  </div>
+                  <p id="taskSearchHint"></p>
+                  <p id="taskSearchStatus" role="status" hidden></p>
+                </div>
                 <div class="field" id="taskSourceField">
-                  <label for="taskKeywordSource">关键词提取</label>
+                  <label for="taskKeywordSource">筛选词提取</label>
                   <div class="tc-source-line">
                     <div class="select-box"><select id="taskKeywordSource"><option value="local">程序提取 · 本地</option><option value="ai">AI 提取</option><option value="manual">手动填写</option></select><i data-icon="down" data-size="16"></i></div>
                     <button class="btn" type="button" id="taskExtract" hidden>用 AI 提取一次</button>

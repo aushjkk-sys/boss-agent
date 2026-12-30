@@ -11,6 +11,45 @@ export function uniqueTerms(list) {
   return list.map(word => word.trim()).filter(word => word && !seen.has(key(word)) && seen.add(key(word)));
 }
 
+// Search queries are executed in order. Keep their provenance separate from
+// the method used to derive the direction filter (keywordSource).
+export function createSearchDraft(words = [], sources = []) {
+  let items = uniqueTerms(words).map((word,i) => ({ word,
+    source:['original','manual','ai'].includes(sources?.[i]) ? sources[i] : 'saved' }));
+  const removed = new Set();
+  return {
+    get items() { return items; },
+    preview(input = []) {
+      const original = items.map(item => item.word);
+      const keywords = uniqueTerms([...original,...input]);
+      const searchSources = keywords.map((_,i) => items[i]?.source ?? (items.length ? 'manual' : 'original'));
+      const error = keywords.length > 60 ? '最多可添加 60 个搜索词，请减少后再试。' :
+        keywords.some(word => word.length > 100) ? '每个搜索词最多 100 个字符，请缩短后再试。' : '';
+      return { keywords, searchSources, error };
+    },
+    add(input) {
+      const { keywords, searchSources, error } = this.preview(input);
+      if (error) return { error };
+      const added = keywords.length - items.length;
+      items = keywords.map((word,i) => ({word,source:searchSources[i]}));
+      return { added };
+    },
+    expand(suggestions) {
+      const words = items.map(item => item.word);
+      const added = uniqueTerms([...words,...suggestions]).slice(items.length)
+        .filter(word => !removed.has(key(word))).slice(0, Math.min(9,60-items.length));
+      items = [...items,...added.map(word => ({word,source:'ai'}))];
+      return added.length;
+    },
+    remove(index) {
+      if (!items[index]) return;
+      removed.add(key(items[index].word));
+      items = items.filter((_,i) => i !== index);
+    },
+    clearAI() { items = items.filter(item => item.source !== 'ai'); },
+  };
+}
+
 export function programKeywords(terms) {
   const types = new Set();
   const directions = terms.map(term => {

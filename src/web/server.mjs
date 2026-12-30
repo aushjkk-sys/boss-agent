@@ -7,7 +7,7 @@ import { BrowserRuntimeError } from '../core/cdp.mjs';
 import { browserKind } from '../core/chrome.mjs';
 import { AI_DEFAULTS, AiConfigError, aiStatus, resetAiConfig, saveAiConfig, testAiConfig } from '../core/ai-config.mjs';
 import { withApplyLock } from '../core/apply-lock.mjs';
-import { StorageError, storageStatus } from '../core/database.mjs';
+import { retryLocalStorage, StorageError, storageStatus } from '../core/database.mjs';
 import { createUpdater, UpdateError } from '../core/updates.mjs';
 import { dashboardId } from './launcher.mjs';
 import { loadResume, saveResume } from '../core/resume.mjs';
@@ -71,6 +71,9 @@ const assets = new Map([
   ['/style.css', ['style.css', 'text/css']],
   ['/mark.svg', ['mark.svg', 'image/svg+xml']],
 ]);
+
+// Strict allowlist. In particular, never replay /start, /next or an import.
+const localReadsAndEdits = new Set(['workbench','workbench/save','history','tasks/list','preview']);
 
 async function jsonBody(req, limit = 1024 * 1024) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new InputError('请求必须为 JSON');
@@ -570,7 +573,11 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         const track = !operation.startsWith('updates/');
         if (track) requests++;
         let result;
-        try { result = await api(route,body, route === '/api/login' ? browserKind(req.headers['user-agent']) : undefined); }
+        const execute=()=>api(route,body, route === '/api/login' ? browserKind(req.headers['user-agent']) : undefined);
+        try {
+          result=localReadsAndEdits.has(operation)
+            ? await retryLocalStorage(execute,{cancelled:()=>closing || res.destroyed}) : await execute();
+        }
         finally { if (track) requests--; }
         if (operation==='updates/install' && result?.installed) {
           // Do not lose a completed installation when the initiating tab closes.

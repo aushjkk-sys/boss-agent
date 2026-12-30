@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { publicError, startWeb } from '../src/web/server.mjs';
+import { databaseFile, withDatabase, retryLocalStorage, storageBusy } from '../src/core/database.mjs';
 import { storageSummary } from '../src/web/diagnostics.js';
 import { main } from '../src/cli.mjs';
 import { handleMessage } from '../src/mcp.mjs';
@@ -330,6 +331,55 @@ test('保存偏好允许清空数组，保留城市编码和隐藏字段，拒�
   assert.equal((await api('state')).damaged,true);
   await api('preferences',{ prefs:{} },400);
   assert.equal(readFileSync(file,'utf8'),'broken');
+});
+
+const nativeSqlite=process.getBuiltinModule?.('node:sqlite');
+test('数据库锁等待期间管理台仍可响应，解除后仅保存一次，重复读取不丢详情',{skip:!nativeSqlite},async t=>{
+  const {api,home,url}=await setup(t);
+  const env={BOSS_JOB_HOME:home};
+  withDatabase(env,()=>{},{write:true});
+  const blocker=new nativeSqlite.DatabaseSync(databaseFile(env));
+  const form={key:'manual-'+randomUUID(),revision:'',company:'公司',title:'测试',channel:'官网',stage:'applied',appliedOn:'2026-01-01'};
+  try {
+    blocker.exec('BEGIN EXCLUSIVE');
+    let saved=false;
+    const write=api('workbench/save',form).then(value=>{saved=true;return value;});
+    const read=api('tasks/list');
+    await new Promise(resolve=>setTimeout(resolve,80));
+    assert.equal((await fetch(url+'/workbench.js')).status,200);
+    assert.equal(saved,false);
+    blocker.exec('ROLLBACK');
+    const [result,state]=await Promise.all([write,read]);
+    assert.equal(state.items.length,0);
+    const page=await api('workbench',{action:'page'});
+    assert.equal(page.total,1);
+    assert.equal(page.rows[0].events,undefined);
+    const detail=await api('workbench',{action:'detail',key:result.key});
+    assert.equal(detail.row.events.length,1);
+    assert.equal(detail.row.revision,result.revision);
+    assert.equal((await api('workbench',{action:'export',selected:[form.key]})).count,1);
+    assert.equal((await api('workbench',{action:'analyze'})).info.total,1);
+    await api('workbench',{action:'page',filters:{sort:'constructor'}},400);
+    await api('workbench',{action:'detail',key:'not-found'},400);
+  } finally { blocker.close(); }
+});
+
+test('锁等待超时或客户端取消即停止，非锁错误从不重试',{skip:!nativeSqlite}, async t=>{
+  const {home}=await setup(t), env={BOSS_JOB_HOME:home};
+  withDatabase(env,()=>{},{write:true});
+  const blocker=new nativeSqlite.DatabaseSync(databaseFile(env));
+  try {
+    blocker.exec('BEGIN EXCLUSIVE');
+    let tries=0;
+    const attempt=()=>{tries++;return withDatabase(env,()=>assert.fail('不应获得锁'));};
+    await assert.rejects(retryLocalStorage(attempt,{cancelled:()=>true}),storageBusy);
+    assert.equal(tries,1);
+    await assert.rejects(retryLocalStorage(attempt,{timeout:80}),storageBusy);
+    assert.ok(tries>=2 && tries<10);
+    tries=0;
+    await assert.rejects(retryLocalStorage(()=>{tries++;throw Error('invalid');}),/invalid/);
+    assert.equal(tries,1);
+  } finally { blocker.close(); }
 });
 
 test('投递工作台独立维护自定义渠道，同公司同岗位不同来源互不覆盖，也不进入 BOSS 历史',async t=>{

@@ -1,4 +1,6 @@
 import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
 import { dataDir } from './paths.mjs';
 import { applyOwner } from './apply-lock.mjs';
@@ -8,6 +10,26 @@ export { StorageError };
 export const databaseFile = env => join(dataDir(env), 'boss-agent.sqlite');
 const applicationId = 0x424a4f42; // BJOB
 const sessions = new Map();
+const interactive = new AsyncLocalStorage();
+export const storageBusy = err => err instanceof StorageError && [5,6].includes(err.cause?.errcode);
+
+// Only call for repeatable local reads or a single transactional edit. Do not
+// replay browser operations, reservations, queued actions or remote requests.
+// Each attempt closes its connection before yielding to other Web requests.
+export async function retryLocalStorage(operation,{timeout=10000,cancelled=()=>false}={}) {
+  const end=performance.now()+timeout;
+  let pause=20;
+  for (;;) {
+    try { return await interactive.run(true,operation); }
+    catch (err) {
+      const left=end-performance.now();
+      if (!storageBusy(err) || left<=0 || cancelled()) throw err;
+      await delay(Math.min(left,pause));
+      if (cancelled()) throw err;
+      pause=Math.min(pause*2,200);
+    }
+  }
+}
 const unavailable = '本机已有 SQLite 数据，请使用支持 node:sqlite 的 Node.js（建议 24）启动。为避免读取过期记录，已停止操作';
 const missing = '已迁移的本地数据库缺失或不完整，请停止服务并从备份恢复整个数据目录，勿删除防重记录';
 const newer = '本地数据库由更新版本创建，请先升级程序，已停止操作';
@@ -59,7 +81,7 @@ function transaction(session, fn) {
 
 function prepare(session, env, stamp) {
   const { db } = session;
-  db.exec('PRAGMA busy_timeout = 10000; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL');
+  db.exec('PRAGMA busy_timeout = '+(interactive.getStore() ? 15 : 10000)+'; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL');
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
   const check = n => {
     if (n > migrations.length) throw new StorageError(newer);

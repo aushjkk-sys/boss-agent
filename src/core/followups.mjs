@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dataDir, replyLogFile } from './paths.mjs';
-import { StorageError, withDatabase } from './database.mjs';
+import { StorageError, storageBusy, withDatabase } from './database.mjs';
 import { aiStatus } from './ai-config.mjs';
 import { acquireApplyLock, withApplyLock } from './apply-lock.mjs';
 import { createFollowupStore } from './followup-store.mjs';
@@ -679,6 +679,7 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
   function summary() {
     try { expire(); }
     catch (err) {
+      if (storageBusy(err)) throw err;
       failure('followup.restore',err);
       return {state:'damaged',reason:safeMessage(err)};
     }

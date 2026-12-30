@@ -127,6 +127,16 @@ export function createDirectionDraft(terms, directions, reused = false, modelDir
   };
 }
 
+// Only suggest expansion for a new draft. Reusing a plan must not replace
+// its reviewed terms or trigger another model request.
+export function initialKeywordSource(config, available) {
+  if (config.keywordSource) return config.keywordSource;
+  const { directions = [], keywords = [] } = config.prefs;
+  if (config.name || (directions.length && keywords.length &&
+      JSON.stringify(directions) !== JSON.stringify(keywords))) return 'manual';
+  return available ? 'ai' : 'local';
+}
+
 export function aiPreset({ keywordSource, ai, mode, prefs }) {
   if (!ai && prefs?.jobTypeMode === 'smart' && prefs.jobTypes?.length) return 'custom';
   const extract = keywordSource === 'ai', greet = mode === 'ai';

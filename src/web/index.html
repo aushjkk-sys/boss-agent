@@ -327,7 +327,7 @@
                 <div class="ai-entry"><span id="taskModelInfo"></span><button class="ai-link" type="button" data-view="ai">AI 配置<i data-icon="arrow" data-size="14"></i></button></div>
                 <div id="taskPresets" role="group" aria-label="AI 使用方式">
                   <button type="button" data-preset="off">不用 AI</button>
-                  <button type="button" data-preset="keywords">AI 只提关键词 <span class="tc-recommended">推荐</span></button>
+                  <button type="button" data-preset="keywords">AI 扩展搜索词和筛选词 <span class="tc-recommended">推荐</span></button>
                   <button type="button" data-preset="jd">AI 逐岗读 JD</button>
                   <button type="button" data-preset="all">全程 AI</button>
                 </div>
@@ -356,7 +356,7 @@
                   <label for="taskKeywordSource">筛选词提取</label>
                   <div class="tc-source-line">
                     <div class="select-box"><select id="taskKeywordSource"><option value="local">程序提取 · 本地</option><option value="ai">AI 提取</option><option value="manual">手动填写</option></select><i data-icon="down" data-size="16"></i></div>
-                    <button class="btn" type="button" id="taskExtract" hidden>用 AI 提取一次</button>
+                    <button class="btn" type="button" id="taskExtract" hidden>只提取筛选词</button>
                   </div>
                 </div>
                 <div class="field" id="taskDirectionField"><label for="taskDirections">岗位方向 <small>多个方向命中任一即可</small></label><input id="taskDirections" autocomplete="off" placeholder="例如外卖员，配送骑手"></div>
@@ -543,7 +543,7 @@
               <p>先试试本地演示，无需登录。平台对第三方自动化访问有限制，确认投递后会联系真实招聘者。连接账号前请阅读<a class="guide-link" href="https://gitee.com/cccrobin/boss-agent/blob/master/RISKS.md" target="_blank" rel="noopener noreferrer">使用风险说明</a>和<a class="guide-link" href="https://gitee.com/cccrobin/boss-agent/blob/master/PRIVACY.md" target="_blank" rel="noopener noreferrer">隐私政策</a>。</p>
               <ol class="guide-steps">
                 <li><strong>登录 BOSS，核对在线简历</strong><p>点右上角「登录 BOSS」。用 Edge 打开管理台时会优先启动专用 Edge 窗口。请在提示的专用窗口扫码并在手机上确认，切回管理台核对「BOSS 已登录」旁的浏览器名称。请保留专用窗口。</p></li>
-                <li><strong>海投推荐「AI 只提关键词」</strong><p>在「任务中心」选择这个模式，城市填「全国」，搜索词填「Java 校招」。点「AI 扩展搜索词」，一次生成搜索词和筛选词，再核对执行计划。首次使用请先打开「AI 配置」设置模型，也可以直接选「不用 AI」。</p></li>
+                <li><strong>海投推荐「AI 扩展搜索词和筛选词」</strong><p>配置好模型后，新建任务默认选中推荐模式。城市填「全国」，只需输入「Java 校招」，点同名扩展按钮。检查两组词和招聘类型，保持「宽松」再核对计划。没有模型时默认选「不用 AI」。</p></li>
                 <li><strong>核对招呼语，试投数量填 1</strong><p>第一次建议用「平台默认」，先核对 BOSS 的自动招呼开关。要发自己的话，可改用随机模板并关闭平台自动招呼。薪资、经验等没有要求就留空。</p></li>
                 <li><strong>核对范围，再决定是否启动</strong><p>点「核对并启动」只看计划。点「确认启动海投」后会自动搜索和沟通。到「投递工作台」查看结果，再决定是否扩大范围。</p></li>
               </ol>
@@ -578,29 +578,30 @@
         <article id="guide-modes" hidden>
           <section class="panel guide-card">
             <div class="guide-heading"><h2>任务中心的四种模式</h2><button class="guide-link" data-guide="results">看实测数据 <i data-icon="arrow" data-size="16"></i></button></div>
-            <p>海投推荐「AI 只提关键词」。启动前由 AI 提取一次，之后由本地规则逐岗筛选，省去逐岗调用模型的时间和费用。AI 可能漏掉别称，请核对提取结果。切换模式只更改任务草稿，关键词提取、逐岗判断和首次招呼语可以分别调整。</p>
+            <p>海投推荐「AI 扩展搜索词和筛选词」。配置模型后，新任务默认选中此项。只需填城市和一个岗位，点扩展后再检查两组词。默认由程序宽松筛选，不逐岗调用 AI。切换模式不会调用模型，复用任务和单独填过的筛选方向会沿用原设置。</p>
             <div class="guide-compare">
-              <div><strong>AI 只提关键词 <span class="guide-tag">推荐</span></strong><p>点「用 AI 提取一次」只发送搜索词。提取后可直接增删筛选词，核对招聘类型后按本地规则投递。翻页、继续和复用都不会重复提取。</p></div>
+              <div><strong>AI 扩展搜索词和筛选词 <span class="guide-tag">推荐</span></strong><p>搜索词决定去 BOSS 搜几组，筛选词决定哪些标题和标签能通过。点一次生成两组可编辑的词。只想搜自己填的词，可点「只提取筛选词」。翻页、继续和复用不会重复提取。</p></div>
               <div><strong>不用 AI</strong><p>未配置密钥或希望在本地提取时选用。程序拆分关键词，按标题、标签和经验字段判断，全程不调用模型。</p></div>
               <div><strong>AI 逐岗读 JD</strong><p>标题含糊、应届要求写在正文时再开。所选模型读取岗位方向、标题、经验和职位描述片段，判断方向和招聘类型。这个环节不读简历。</p></div>
               <div><strong>全程 AI</strong><p>想为每个岗位定制开场白。除提取和判断外，还会把标题、JD 和本地简历片段交给所选模型写招呼语。生成失败会用备用模板。</p></div>
             </div>
             <h3>招聘类型怎么筛？</h3>
-            <p>在「岗位筛选」或「任务中心」的「招聘类型」下面选择「类型筛选」。海投可先用默认的宽松模式。选「校招」也接受春招、秋招。未选类型时不限制招聘类型。</p>
+            <p>在「岗位筛选」或「任务中心」的「招聘类型」下面选择「筛选模式」。选「校招」也接受春招、秋招。明确写「校招 / 实习」的岗位两边都能匹配。只写「实习」并带平台通用的「在校/应届」标签，仍按实习处理。</p>
             <div class="guide-compare">
               <div><strong>宽松（默认）</strong><p>筛除明确不符的岗位，保留类型不明的岗位，可能混入其他类型。「经验不限」和「1 年以内」本身不能证明是社招。</p></div>
               <div><strong>严格</strong><p>只保留能确认符合所选类型的岗位。旧版暂停任务继续沿用严格规则。</p></div>
               <div><strong>智能补判</strong><p>确认投递后，仅对类型不明的岗位把标题、经验和 JD 片段交给 AI。可能收费。仍不明确就跳过，调用失败会跳过本岗并记一次异常。开启逐岗读 JD 时不重复调用。</p></div>
-              <div><strong>不限制</strong><p>忽略选中的招聘类型。岗位方向、城市、薪资、招聘者活跃状态和去重仍生效。</p></div>
+              <div><strong>不限招聘类型</strong><p>仅忽略招聘类型。方向、城市、薪资、招聘者活跃状态和「不投哪些」仍生效。</p></div>
+              <div><strong>不筛选</strong><p>搜到什么投什么。城市和关键词只用于搜索。异地、跨方向、低薪或命中「不投哪些」的结果也可能投递。跳过逐岗 AI 判断，仍会核实身份、去重并遵守数量和平台限制。</p></div>
             </div>
-            <p>想记住选择，在「岗位筛选」点「保存偏好」。任务中心里修改只影响本次任务。切回「不用 AI」或「AI 只提关键词」会把智能补判改回宽松。</p>
+            <p>想记住选择，在「岗位筛选」点「保存偏好」。任务中心里修改只影响本次任务。切回「不用 AI」或「AI 扩展搜索词和筛选词」会把智能补判改回宽松。</p>
             <h3>怎样指定不投的岗位、公司或地点？</h3>
             <p>在「岗位筛选」或「任务中心」展开「不投哪些」。例如工作城市选「全国」，在排除的「工作地点」中填「上海、余杭区」，就能继续搜索其他地区。公司名称可填简称或全名中的一段。多个词用逗号分隔，命中任一项就跳过。</p>
             <p>「通用关键词」查标题、标签和 JD。只想排除销售岗位，可以把「销售」填在「仅岗位标题」，避免把提到销售团队的研发岗一起排除。匹配不区分英文大小写，也不判断否定语义，「外包」会命中「非外包」。</p>
             <p>搜索时先查卡片，开聊前再核对平台展示的详情。未展示的信息不能用于匹配。命中后不会占用沟通名额，开启 AI 也不会改判。到「已筛除」或任务记录查看原因。要长期使用，请在「岗位筛选」点「保存偏好」，已创建的任务沿用核对时的条件。</p>
             <h3>怎样让 BOSS 多搜几种写法？</h3>
-            <p>填一个词，例如「Java 校招」，点「AI 扩展搜索词」。保留原词，每次最多补充 9 个新词，总共最多 60 个。每个词都会在选定的每个城市单独搜索。点 × 删除，输入后按回车或点 + 添加，点「移除 AI 建议」可批量撤掉建议。</p>
-            <p>扩展只发送当前搜索词和招聘类型，可能产生费用。选择「AI 只提关键词」或「全程 AI」且尚未提取时，一次请求会同时提取筛选词。已核对过的 AI 筛选词会保留，点「重新提取筛选词」才会再次提取并覆盖。核对计划前不会启动投递。</p>
+            <p>在推荐模式填一个词，例如「Java 校招」，点「AI 扩展搜索词和筛选词」。保留原词，每次最多补充 9 个新词，总共最多 60 个。每个词都会在选定的每个城市单独搜索。点 × 删除，输入后按回车或点 + 添加，点「移除 AI 建议」可批量撤掉建议。</p>
+            <p>扩展只发送当前搜索词和招聘类型，可能产生费用。有了筛选词后，按钮变为「AI 扩展搜索词」。继续扩展会保留已有筛选词，点「重新提取筛选词」才会再次提取并覆盖。核对计划前不会启动投递。</p>
             <h3>怎样修改 AI 提取的筛选词？</h3>
             <p>每次新提取都默认保留去掉招聘类型后的原词，AI 补充简短别称。输入「agent实习」会保留「agent」，能匹配「Agent 工程师」和「Agent 产品实习生」里的方向。自己写的「Java后端工程师」也会完整保留。</p>
             <p>「岗位方向筛选词」会标明来源。程序会合并多余的职称变体，缩短过的词标为「AI 建议简化」。展开「查看 AI 原始返回词」可对照模型输出。点 × 删除任意词，输入新词后按回车或点「添加」，多个词用逗号分隔。点「未选原词」旁的 + 补回原词，或点「恢复提取结果」撤销修改，无需再次调用 AI。</p>
@@ -762,7 +763,7 @@
               <p>第一轮有 4 个方向不匹配，2 个招聘类型不符或未标明，2 个详情页缺少可核实的公司信息。第二轮对应数量为 2 个、7 个和 2 个。两轮去重跳过均为 0。</p>
             </details>
             <p><strong>第二轮投后复核</strong>　30 个标题都符合。逐条查看 JD，26 个明确涉及智能体研发、产品、应用或评测，3 个只部分相关，1 个量化岗仅用 Agent 辅助编程。明确匹配占 26 / 30（86.7%）。第一轮未逐条复核完整 JD。</p>
-            <p class="guide-note"><strong>如何选择</strong>　海投推荐「AI 只提关键词」，提取后请核对别称。两轮岗位不同，不能据此判断哪种方式更准。想区分「开发 Agent」和「用 Agent 工作」时，需要查看 JD。两次均未见平台限制，其他批次仍可能触发验证。</p>
+            <p class="guide-note"><strong>如何选择</strong>　当前海投推荐「AI 扩展搜索词和筛选词」。上表测的是旧版，两个批次的岗位不同，不能据此判断哪种方式更准。想区分「开发 Agent」和「用 Agent 工作」时，需要查看 JD。两次均未见平台限制，其他批次仍可能触发验证。</p>
           </section>
           <section class="panel guide-card">
             <div class="guide-heading"><h2>跨页跟进，关闭管理台后继续发送</h2><time datetime="2026-12-27">2026 年 12 月 27 日</time></div>

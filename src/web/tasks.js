@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { aiPreset, createDirectionDraft, createSearchDraft, presetOptions, programKeywords } from './task-keywords.js';
+import { aiPreset, createDirectionDraft, createSearchDraft, initialKeywordSource, presetOptions, programKeywords } from './task-keywords.js';
 import { greetingNotice, taskNotice } from './mode-notices.js';
 import { DEFAULT_TYPE_MODE, effectivePrefs, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary, unfiltered } from './job-types.js';
 import { activityPicker, activityLabel } from './activity.js';
@@ -114,11 +114,11 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskKeywords').placeholder = search.items.length ? '回车添加，多个用逗号分隔' : '例如 Java 校招，回车添加';
     $('taskSearchAdd').disabled = !searchInput().length || !!error;
     $('taskExpand').disabled = !available || !keywords.length || full || !!error || !!extracting || busy;
-    $('taskExpandLabel').textContent = expanding ? '正在扩展…' : 'AI 扩展搜索词';
+    $('taskExpandLabel').textContent = expanding ? '正在扩展…' : needsExtraction() ? 'AI 扩展搜索词和筛选词' : 'AI 扩展搜索词';
     $('taskSearchHint').textContent = full ? '最多 60 个搜索词，请先删除部分搜索词再扩展。' :
       !available ? '可直接手动添加。使用 AI 扩展请先在「AI 配置」设置模型。' :
-      '点击扩展会把搜索词和招聘类型发给模型，可能收费。保留原词，最多新增 9 个' +
-      (needsExtraction() ? '，同时提取筛选词。' : '。不会自动投递。');
+      '只发送搜索词和招聘类型，可能收费。保留原词，最多新增 9 个搜索词。' +
+      (needsExtraction() ? '同时生成筛选词，两组词都能增删。' : '不会自动投递。');
     const status = $('taskSearchStatus');
     status.textContent = error || searchFeedback;
     status.hidden = !status.textContent;
@@ -276,7 +276,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskDirections').placeholder = source()==='manual' ? '留空使用搜索关键词' : '例如外卖员，配送骑手';
     $('taskExtract').hidden = !pending && !changedSearch();
     $('taskExtract').disabled = !available || !terms().length || !!searchPlan().error || !!extracting || hasPendingTerm();
-    $('taskExtract').textContent = extracting === 'extract' ? '正在提取…' : pending ? '用 AI 提取一次' : '重新提取筛选词';
+    $('taskExtract').textContent = extracting === 'extract' ? '正在提取…' : pending ? '只提取筛选词' : '重新提取筛选词';
     let hint = ai ? pending ? '默认保留原词，AI 补充简短别称。仅发送搜索词，可能产生费用。不会发送简历或 JD。' :
       (extracted.draft.reused ? '已载入上次保存的筛选词。' : '默认保留原词，可删除任意词。') + '增删筛选词不会再次调用 AI。' :
       source() === 'manual' ? '不提取。岗位方向留空时，按完整搜索关键词匹配。' :
@@ -323,11 +323,10 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     set('taskPages',config.pages);
     set('taskLimit',config.limit);
     excluded.fill(p);
-    const explicit = p.directions?.length && keywords(p.directions) !== keywords(terms);
-    set('taskKeywordSource',config.keywordSource || (explicit || config.name ? 'manual' : 'local'));
+    set('taskKeywordSource',initialKeywordSource(config,data.defaults.modelAvailable));
     manualDirections = source() === 'local' && !!config.name &&
       keywords(p.directions) !== keywords(programKeywords(terms).directions);
-    if (source() === 'ai') rememberDirections(terms,{ directions:p.directions, jobTypes:types },true);
+    if (config.keywordSource === 'ai') rememberDirections(terms,{ directions:p.directions, jobTypes:types },true);
     if (source() === 'local' && !config.keywordSource) syncKeywords();
     else set('taskDirections',keywords(p.directions));
     $('taskAi').checked = !!config.ai;
@@ -414,7 +413,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskPreview').disabled = following || !!data.activeId || !!defaults.settingsError || busy || extracting || !!searchError ||
       missingModel || needsExtraction() || hasPendingTerm() || !config.prefs.directions.length;
     $('taskPreview').title = defaults.settingsError || searchError || (following ? '请先暂停 HR 跟进' : data.activeId ? '请先暂停或结束当前任务' :
-      extracting ? '正在处理关键词，请稍候' : missingModel ? '请先在「AI 配置」中设置模型' : needsExtraction() ? '请先扩展搜索词或提取 AI 筛选词' :
+      extracting ? '正在处理关键词，请稍候' : missingModel ? '请先在「AI 配置」中设置模型' : needsExtraction() ? '请先点「AI 扩展搜索词和筛选词」或「只提取筛选词」' :
       hasPendingTerm() ? '请先添加或清空输入中的筛选词' : !config.prefs.directions.length ? '请先填写搜索关键词和岗位方向' : '');
     const hint = $('taskPreview').title || '核对任务后才能发起真实沟通';
     if ($('taskPreviewHint').textContent !== hint) $('taskPreviewHint').textContent = hint;

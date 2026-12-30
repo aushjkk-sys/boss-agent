@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateSearchQueries } from '../src/core/greetings.mjs';
-import { createSearchDraft } from '../src/web/task-keywords.js';
+import { createSearchDraft, initialKeywordSource } from '../src/web/task-keywords.js';
 import { searchSuggestions, taskConfig } from '../src/web/task-rules.mjs';
 import { taskNotice } from '../src/web/mode-notices.js';
 import { startWeb } from '../src/web/server.mjs';
@@ -14,6 +14,24 @@ function isolated(t) {
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   return { BOSS_JOB_HOME:dir, DEEPSEEK_API_KEY:'mock' };
 }
+
+test('配置模型才默认推荐同时扩词，保留旧任务、独立方向和手选来源',()=>{
+  const prefs={keywords:['Java 校招'],directions:[]};
+  assert.equal(initialKeywordSource({prefs},true),'ai');
+  assert.equal(initialKeywordSource({prefs},false),'local');
+  assert.equal(initialKeywordSource({prefs:{}},true),'ai');
+  assert.equal(initialKeywordSource({prefs:{...prefs,directions:['后端']}},true),'manual');
+  assert.equal(initialKeywordSource({prefs,name:'旧任务'},true),'manual');
+  for (const keywordSource of ['manual','local','ai']) {
+    assert.equal(initialKeywordSource({prefs,keywordSource},false),keywordSource);
+  }
+  const notice = taskNotice({keywordSource:'ai',mode:'platform'},true);
+  assert.match(notice.title,/AI 扩展搜索词和筛选词.*推荐/);
+  assert.match(notice.text,/一次生成搜索词和筛选词/);
+  const skip = taskNotice({prefs:{jobTypeMode:'unfiltered'},mode:'platform'},true);
+  assert.equal(skip.billable,false);
+  assert.match(skip.title,/不筛选/);
+});
 
 test('未按回车也能预览，保留原词和手动词，逐项删除后再次扩展不会加回', () => {
   const draft = createSearchDraft();

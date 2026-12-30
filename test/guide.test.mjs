@@ -39,7 +39,7 @@ test('说明页可直达各章节，导航、前端资源和历史数据完整',
   assert.deepEqual(recommended,['keywords']);
   for (const section of ['start','modes','results']) {
     const content = html.split('<article id="guide-'+section+'" hidden>')[1].split('</article>')[0];
-    assert.ok(content.includes('海投推荐「AI 只提关键词」'),section);
+    assert.ok(content.includes('海投推荐「AI 扩展搜索词和筛选词」'),section);
   }
   const results = html.split('<article id="guide-results" hidden>')[1].split('</article>')[0];
   const selection = results.split('id="guide-followup-selection"')[1].split('</section>')[0];

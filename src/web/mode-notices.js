@@ -1,7 +1,7 @@
 import { aiPreset } from './task-keywords.js';
 import { typeMode, unfiltered } from './job-types.js';
 
-const presets = { off:'不用 AI', keywords:'AI 只提关键词（推荐）', jd:'AI 逐岗读 JD', all:'全程 AI', custom:'自定义组合' };
+const presets = { off:'不用 AI', keywords:'AI 扩展搜索词和筛选词（推荐）', jd:'AI 逐岗读 JD', all:'全程 AI', custom:'自定义组合' };
 const greetingLabels = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 招呼语' };
 
 export function greetingNotice(mode, provider = 'api') {
@@ -26,7 +26,7 @@ export function taskNotice(config, pending) {
   const smart = typeMode(config.prefs) === 'smart';
   const live = config.ai || write || smart, billable = live || (extract && pending);
   const parts = [];
-  if (extract) parts.push(pending ? '点击提取后默认保留原词，AI 补充简短别称。' : '使用当前选中的筛选词。');
+  if (extract) parts.push(pending ? '填一个岗位，点下方扩展按钮。AI 一次生成搜索词和筛选词，默认保留原词。' : '按已确认的词搜索和筛选。');
   if (config.ai) parts.push('逐岗发送方向、标题、经验和 JD 片段。');
   else if (smart) parts.push('本地判断方向，仅类型不明时发送标题、经验和 JD 片段给 AI 补判。');
   else if (config.prefs && typeMode(config.prefs) === 'off') parts.push('本地判断方向，不限制招聘类型。');

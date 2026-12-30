@@ -28,7 +28,7 @@
 .tc-guidance p { flex:1 1 260px }
 .tc-guidance[data-remote=true] #taskAiStatus { color:#915817 }
 .tc-presets .tc-link { font-size:13px; gap:5px }
-#taskPresets { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px }
+#taskPresets { display:grid; grid-template-columns:1fr 1.8fr 1.15fr 1fr; gap:6px }
 #taskPresets button { min-height:35px; padding:5px 3px; font-weight:500; font-size:13px; border:1px solid var(--line); background:white; border-radius:7px }
 #taskPresets button[aria-pressed=true] { color:white; background:var(--teal-deep); border-color:var(--teal-deep) }
 #taskPresets [data-preset=keywords] { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px 5px }

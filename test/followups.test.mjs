@@ -424,6 +424,25 @@ test('旧版消息上限不截断跟进组合，使用保存的跟进间隔，�
   assert.equal(sent.length,4);
 });
 
+test('跨批预览保留顺序，重新核实跟进和工作台进度，批次之间让出事件循环',async t=>{
+  const f=setup(t,Array.from({length:403},(_,i)=>conversation(raw(i+1))));
+  const jobs=f.items.map(e=>({id:e.jobId,status:'applied',company:e.company,title:'开发',updatedAt:'2026-02-10'}));
+  const rows=listWorkbench(f.env,jobs);
+  const {items}=await f.service.sync({all:true});
+  saveWorkbench(f.env,{...rows[199],stage:'r3'},()=>jobs);
+  const changed = new Promise(resolve=>setImmediate(()=>{
+    saveFollowupHistory(f.env,f.items[402],{pending:false,hashes:['a'.repeat(64)]});
+    resolve();
+  }));
+  const result=await f.service.preview({keys:items.map(e=>e.key),background:true,settings:f.service.config().settings});
+  await changed;
+  assert.deepEqual(result.entries.map(e=>e.key),items.map(e=>e.key));
+  assert.match(result.entries[199].reason,/工作台.*三面/);
+  assert.match(result.entries[402].reason,/跟进记录|已排除/);
+  assert.equal(result.count,401);
+  assert.deepEqual(f.sent,[]);
+});
+
 test('工作台在同步、预览、执行前以及实际发送前拦截新进展，手动录入不影响同名 BOSS 岗位',async t=>{
   let beforeReserve;
   const f=setup(t,[1,2,3,4,5].map(i=>conversation(raw(i))),{

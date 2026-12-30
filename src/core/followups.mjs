@@ -10,7 +10,7 @@ import { hasFollowup, roundInfo, roundProblem, reservePart, confirmPart, recover
 import { matchesRound, planFor, roundGroups } from './followup-plan.mjs';
 import { dateKey, getDailyUsage, recordReplyUsage } from './safety.mjs';
 import { loadTracker, recruiterKey, trackedJob } from './tracker.mjs';
-import { workbenchBlock } from './workbench.mjs';
+import { workbenchBlock, workbenchBlocks } from './workbench.mjs';
 import { companyKey } from './company.mjs';
 import { cleanDraft, chooseGreeting, generateFollowup, settingsVersion, validateGreetingSettings } from './greetings.mjs';
 import { deliverFollowup, FollowupError, FollowupSkip, readFollowupInbox, sameThread } from './followup-page.mjs';
@@ -92,13 +92,20 @@ export function saveFollowupHistory(env,item,log) {
   },{write:true});
 }
 export function followupHistory(env, item) {
-  const log = withDatabase(env,db=>{
+  return withDatabase(env,db=>{
     const empty = {pending:false,hashes:[]};
-    if (!db) return read(logFile(env,item),empty);
+    if (!db) return validateHistory(read(logFile(env,item),empty));
     const row = db.prepare('SELECT body FROM followup_history WHERE id=?').get(recruiterKey(item));
-    try { return row ? JSON.parse(row.body) : empty; }
-    catch { fail('本地跟进记录损坏，请核实原会话和备份，已拦截发送'); }
+    return storedHistory(row?.body);
   });
+}
+function storedHistory(body) {
+  let log;
+  try { log = body === undefined ? {pending:false,hashes:[]} : JSON.parse(body); }
+  catch { fail('本地跟进记录损坏，请核实原会话和备份，已拦截发送'); }
+  return validateHistory(log);
+}
+function validateHistory(log) {
   check(typeof log?.pending === 'boolean' && Array.isArray(log.hashes) &&
     log.hashes.every(h => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)), '跟进记录异常，请核实');
   check(log.rounds === undefined || (Number.isSafeInteger(log.rounds) && log.rounds >= 0 &&
@@ -109,6 +116,19 @@ export function followupHistory(env, item) {
       between(a.confirmed,log.pending ? 0 : 1,a.total-1) && log.rounds !== undefined, '本地跟进进度异常，请核实');
   }
   return log;
+}
+
+// Keep reads scoped to this pass. Validate only rows actually used, just as
+// in the single-item path. Never carry the result over to a send.
+function batchHistory(env,items) {
+  return withDatabase(env,db=>{
+    if (!db) return item=>followupHistory(env,item);
+    const keys = items.map(recruiterKey).filter(Boolean);
+    const rows = db.prepare('SELECT id,body FROM followup_history WHERE id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(keys));
+    const history = new Map(rows.map(row=>[row.id,row.body]));
+    return item=>storedHistory(history.get(recruiterKey(item)));
+  });
 }
 
 // A restored queue must only continue its own confirmed prefix. Older queues
@@ -125,15 +145,14 @@ function sameProgress(log, runId, entry) {
 
 async function migrateRounds(env, items, checked, cancelled) {
   const legacy = new Map();
-  withDatabase(env,()=>{
-    for (const item of items) {
-      if (!item.bossId) continue;
-      const log = followupHistory(env,item);
-      if (roundInfo(log).roundState !== 'unknown') continue;
-      const key = recruiterKey(item), version = settingsVersion(log);
-      if (checked.get(key) !== version) legacy.set(key,{item,log,version,receipts:[]});
-    }
-  });
+  const history = batchHistory(env,items);
+  for (const item of items) {
+    if (!item.bossId) continue;
+    const log = history(item);
+    if (roundInfo(log).roundState !== 'unknown') continue;
+    const key = recruiterKey(item), version = settingsVersion(log);
+    if (checked.get(key) !== version) legacy.set(key,{item,log,version,receipts:[]});
+  }
   if (!legacy.size) return;
   try {
     for await (const row of followupReceipts(env,cancelled)) legacy.get(recruiterKey(row))?.receipts.push(row);
@@ -324,19 +343,22 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const tracker = loadTracker(env,{ids:visible.map(item=>item.jobId),warn:fail});
       await migrateRounds(env,visible,checkedLegacy,()=>progress?.cancelled);
       check(!progress?.cancelled, '已取消同步，未发送消息');
-      const list = withDatabase(env,()=>visible.map(e => {
+      const {history,blocks} = withDatabase(env,()=>({
+        history:batchHistory(env,visible), blocks:workbenchBlocks(env,visible.map(e=>e.jobId)),
+      }));
+      const list = visible.map(e => {
         const job = tracker.jobs[e.jobId];
-        const log = e.bossId ? followupHistory(env, e) : null;
+        const log = e.bossId ? history(e) : null;
         let reason = e.reason;
         if (bosses.get(e.bossId) !== 1 || jobs.get(e.jobId) !== 1) reason = '会话身份不唯一';
         if (job?.recruiterKey && job.recruiterKey !== recruiterKey(e)) reason = '招聘者与投递记录不一致';
         if (['pending', 'ignored', 'interview'].includes(job?.status)) reason = '该岗位待核实、已忽略或已进入面试';
-        reason ||= workbenchBlock(env,e.jobId);
+        reason ||= blocks.get(e.jobId) || '';
         reason = roundProblem(log) || reason;
         if (!Number.isSafeInteger(e.time) || e.time <= 0 || e.time > now() + minute) reason = '无法核实消息时间';
         return { ...e, key: randomUUID(), title: job?.title || '', city: job?.city || '', reason, followed: hasFollowup(log),
           ...roundInfo(log), historyVersion:settingsVersion(log) };
-      }));
+      });
       snapshot = { identity, list, all:all === true, pages:pages ?? Number(!!list.length), until: now() + 30 * minute };
       record('inbox.sync','ok',{total:list.length,count:list.filter(e=>!e.reason).length,history:checkHistory===true,
         counts:checkInitiator === true ? Object.fromEntries(['me','hr','unknown'].map(who =>
@@ -404,17 +426,29 @@ export function createFollowups({ env = process.env, now = Date.now, inbox = rea
       const q = counts(env, now()), previous = previousReplies(env);
       const entries = [];
       let count = 0;
-      for (const item of selected) {
+      // Read a bounded group at a time. AI may wait on the network, so keep
+      // its checks per recipient and never hold a connection across await.
+      const batchSize = model ? 1 : 200;
+      let batch;
+      for (const [index,item] of selected.entries()) {
+        if (index % batchSize === 0) {
+          if (index && !model) await new Promise(resolve=>setImmediate(resolve));
+          const group = selected.slice(index,index+batchSize);
+          batch = withDatabase(env,()=>({
+            history:batchHistory(env,group), blocks:workbenchBlocks(env,group.map(e=>e.jobId)),
+            pictures:picture ? new Set(group.filter(e=>!e.reason && imageAttempted(env,e,picture))) : null,
+          }));
+        }
         identifyJob(item);
         const effective = planFor(settings,item);
-        let reason = dueReason(item, effective, now(), includeReplies === true) || workbenchBlock(env,item.jobId);
+        let reason = dueReason(item, effective, now(), includeReplies === true) || batch.blocks.get(item.jobId) || '';
         let messages = [];
-        const log = !reason && followupHistory(env,item);
+        const log = !reason && batch.history(item);
         if (!reason && settings.excludeFollowed && (item.followed || hasFollowup(log))) {
           reason = '本机已有该 HR 的跟进记录，已排除';
         }
         if (!reason && item.historyVersion !== settingsVersion(log)) reason = '该 HR 的跟进记录已变化，请重新同步';
-        if (!reason && picture && imageAttempted(env,item,picture)) reason = '已尝试向该招聘者发送这张图片，已跳过';
+        if (!reason && batch.pictures?.has(item)) reason = '已尝试向该招聘者发送这张图片，已跳过';
         if (!reason) {
           if (effective.mode === 'ai') check(aiStatus(env).version === model.version, 'AI 设置已变化，请刷新后再预览');
           if (!imageOnly) messages = await draft(item, effective, generate, env);

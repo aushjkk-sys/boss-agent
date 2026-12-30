@@ -107,13 +107,28 @@ function read(env,key,db) {
 
 // Read only the given job, including when verifying an in-flight follow-up.
 // No manual record, even one named “BOSS 直聘”, can affect a real conversation.
-export function workbenchBlock(env,jobId) {
-  if (!jobId) return '';
+function blocked(readRow) {
   try {
-    const row = withDatabase(env,db => read(env,bossKey(jobId),db));
+    const row = readRow();
     if (row && !canFollow(row)) return '投递工作台已标记「' + (row.archived ? '已归档' : stageName(row.stage)) + '」，已排除跟进';
     return '';
   } catch { return '无法核实投递工作台进度，已排除跟进'; }
+}
+export function workbenchBlock(env,jobId) {
+  if (!jobId) return '';
+  return blocked(() => withDatabase(env,db => read(env,bossKey(jobId),db)));
+}
+
+// For a single inbox/preview pass only. Delivery always calls workbenchBlock
+// again, inside its own reservation transaction.
+export function workbenchBlocks(env,jobIds) {
+  const ids = new Map([...new Set(jobIds.filter(Boolean))].map(id=>[bossKey(id),id]));
+  if (!ids.size) return new Map();
+  return withDatabase(env,db=>{
+    if (!db) return new Map([...ids.values()].map(id=>[id,workbenchBlock(env,id)]));
+    const matches = db.prepare(records+' WHERE w.id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...ids.keys()]));
+    return new Map(matches.map(row=>[ids.get(row.id),blocked(()=>decode(row.id,row))]));
+  });
 }
 
 function fromBoss(job) {

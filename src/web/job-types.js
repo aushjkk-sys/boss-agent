@@ -58,7 +58,7 @@ export function typeModeHint(prefs, fullAI = false) {
 export function typeSummary(prefs) {
   if (unfiltered(prefs)) return TYPE_MODES.unfiltered;
   const mode = typeMode(prefs);
-  return mode === 'off' ? '不限制' : prefs.jobTypes.join('、') + ' · ' + TYPE_MODES[mode];
+  return mode === 'off' ? TYPE_MODES.off : prefs.jobTypes.join('、') + ' · ' + TYPE_MODES[mode];
 }
 
 export function setupTypePicker(select) {

@@ -351,7 +351,9 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   }
   function fromPreferences() {
     const { mode, provider, modelAvailable } = data.defaults;
-    fill({ prefs:prefs(), mode:mode === 'ai' && (provider !== 'api' || !modelAvailable) ? 'platform' : mode });
+    // Import the draft, including temporarily inactive fields. read() strips
+    // them only for the actual preview so switching back restores the values.
+    fill({ prefs:prefs(true), mode:mode === 'ai' && (provider !== 'api' || !modelAvailable) ? 'platform' : mode });
   }
   function scope(config, withPicture = !!config.imageId) {
     const p = config.prefs;

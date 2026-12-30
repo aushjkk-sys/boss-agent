@@ -151,9 +151,9 @@ function number(id, factor = 1) {
   if (!field.value) return null;
   return factor === 1 ? Number(field.value) : Math.round(Number(field.value) * factor);
 }
-function prefs(forSave = false) {
+function prefs(includeInactive = false) {
   const search = { ...state.tags, keywords:split($('keywords').value), jobTypeMode:$('jobTypeMode').value };
-  if (!forSave && unfiltered(search)) return effectivePrefs(search);
+  if (!includeInactive && unfiltered(search)) return effectivePrefs(search);
   if (!$('activeDays').disabled && !$('activeDays').validity.valid) throw Object.assign(new Error('招聘者活跃天数应为正整数'),{field:'activeDays'});
   const p = { ...search, jobTypes:state.jobTypes,
     salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },

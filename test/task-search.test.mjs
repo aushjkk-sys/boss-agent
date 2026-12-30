@@ -7,6 +7,7 @@ import { generateSearchQueries } from '../src/core/greetings.mjs';
 import { createSearchDraft, initialKeywordSource } from '../src/web/task-keywords.js';
 import { searchSuggestions, taskConfig } from '../src/web/task-rules.mjs';
 import { taskNotice } from '../src/web/mode-notices.js';
+import { effectivePrefs, typeSummary } from '../src/web/job-types.js';
 import { startWeb } from '../src/web/server.mjs';
 
 function isolated(t) {
@@ -14,6 +15,21 @@ function isolated(t) {
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   return { BOSS_JOB_HOME:dir, DEEPSEEK_API_KEY:'mock' };
 }
+
+test('不筛选和不限类型在确认页明确区分，临时忽略的原始条件可以恢复',()=>{
+  const draft={jobTypeMode:'unfiltered',directions:['后端'],keywords:['Java 校招'],jobTypes:['校招'],
+    salary:{floor:35000},excludeCompanies:['示例']};
+  const run=effectivePrefs(draft);
+  assert.equal(typeSummary(run),'不筛选');
+  assert.deepEqual(run.directions,['Java 校招']);
+  assert.equal(run.salary.floor,null);
+  assert.equal(run.excludeCompanies,undefined);
+  const restored=effectivePrefs({...draft,jobTypeMode:'off'});
+  assert.equal(typeSummary(restored),'不限招聘类型');
+  assert.equal(restored.salary.floor,35000);
+  assert.deepEqual(restored.excludeCompanies,['示例']);
+  assert.deepEqual(restored.directions,['后端']);
+});
 
 test('配置模型才默认推荐同时扩词，保留旧任务、独立方向和手选来源',()=>{
   const prefs={keywords:['Java 校招'],directions:[]};

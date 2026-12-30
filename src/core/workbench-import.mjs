@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { dataDir } from './paths.mjs';
 import { readFollowupInbox } from './followup-page.mjs';
 import { localDay } from './workbench-model.mjs';
-import { insertImportedJobs, listWorkbench, workbenchIndex, WorkbenchError } from './workbench.mjs';
+import { existingPositions, insertImportedJobs, WorkbenchError } from './workbench.mjs';
 import { loadTracker } from './tracker.mjs';
 import { record } from './diagnostics.mjs';
 
@@ -107,15 +107,20 @@ export function resolveImport(env,history,id,action) {
 export async function importWorkbench({env, history, inbox=readFollowupInbox, onProgress, cancelled=()=>false,
   id=randomUUID(), trace, startedAt=Date.now()}) {
   if (pendingImport(env)) throw new WorkbenchError('上次同步还有待处理的岗位，请先导入或放弃临时结果');
-  const index = workbenchIndex(listWorkbench(env,history()));
-  let jobs, staged = 0, account;
+  const index = existingPositions(env,history);
+  const jobs=Object.create(null), checked=new Set();
+  let staged = 0, account;
   const snapshot = result => {
     if (account && account !== result?.identity) throw new WorkbenchError('登录账号已变化，请重新同步会话');
     account = result?.identity;
-    if (!jobs && result?.items?.some(item=>item.position)) {
-      jobs = loadTracker(env,{warn:message=>{throw new WorkbenchError(message);}}).jobs;
+    const ids=[];
+    for (const item of result?.items || []) {
+      if (!item.position || !item.jobId || index.ids.has(item.jobId) || checked.has(item.jobId)) continue;
+      checked.add(item.jobId);
+      ids.push(item.jobId);
     }
-    return prepare(result,index,jobs || {});
+    if (ids.length) Object.assign(jobs,loadTracker(env,{ids,warn:message=>{throw new WorkbenchError(message);}}).jobs);
+    return prepare(result,index,jobs);
   };
   function onCheckpoint(result) {
     const batch = snapshot(result);

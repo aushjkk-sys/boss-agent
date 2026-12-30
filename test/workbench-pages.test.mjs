@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace } from '../src/web/workspace.mjs';
 import { workbenchQuery } from '../src/web/workbench-pages.mjs';
-import { listWorkbench, insertImportedJobs, saveWorkbench, bossKey } from '../src/core/workbench.mjs';
+import { existingPositions, listWorkbench, insertImportedJobs, saveWorkbench, bossKey } from '../src/core/workbench.mjs';
 import { markJobStatus, saveTracker } from '../src/core/tracker.mjs';
 import { databaseFile, withDatabase } from '../src/core/database.mjs';
 import { migrations } from '../src/core/storage-migrations.mjs';
@@ -95,6 +95,22 @@ test('跨渠道合并保留本地进度，收录状态变化和归档能及时�
   assert.equal((await query({filters:{scope:'archived'}})).rows[0].stage,'r2');
   saveTracker({version:1,jobs:{}},env);
   assert.equal((await query({filters:{scope:'archived'}})).total,1);
+});
+
+sqlTest('同步查重只读最新索引，保留归档和手动链接，写入前重查并尊重其他窗口的操作',async t=>{
+  const {env,history,query}=fixture(t);
+  insertImportedJobs(env,positions(36),history);
+  saveWorkbench(env,{...form(),url:'https://www.zhipin.com/job_detail/by-link.html',archived:true},history);
+  saveWorkbench(env,form(),history);
+  markJobStatus(['tracked'],'applied',{env});
+  await query();
+  const index=existingPositions(env,()=>assert.fail('不应加载所有历史'));
+  for(const key of ['tracked','by-link','job-0','job-35']) assert.ok(index.ids.has(key));
+  assert.ok(index.matchesManual(form()));
+  const next={...positions(1)[0],jobId:'later'};
+  saveWorkbench(env,{...form(),url:'https://www.zhipin.com/job_detail/later.html'},history);
+  assert.equal(insertImportedJobs(env,[next],history),0);
+  assert.equal((await query()).total,39);
 });
 
 sqlTest('旧版 v1.7.10 SQLite 升级保留原文、任务、投递回执、损坏项及历史事件',async t=>{

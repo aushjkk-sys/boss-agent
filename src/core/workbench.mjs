@@ -219,7 +219,7 @@ export function saveWorkbench(env,data,history) {
 // delivery receipt, increment usage or modify a first-contact reservation.
 export function insertImportedJobs(env,positions,history) {
   return withDatabase(env,db=>{
-    const index = workbenchIndex(listWorkbench(env,history()));
+    const index = existingPositions(env,history);
     const put = db?.prepare('INSERT INTO workbench VALUES (?,?,1)');
     const append = db?.prepare('INSERT INTO workbench_events VALUES (?,1,?)');
     const exists = db?.prepare('SELECT 1 FROM workbench WHERE id=?');
@@ -254,6 +254,24 @@ function linkedJobId(url) {
     const match = /^\/job_detail\/([^/]+)\.html\/?$/.exec(parsed.pathname);
     return match ? decodeURIComponent(match[1]) : '';
   } catch { return ''; }
+}
+
+// The Web list has already resolved duplicate sources, unsafe URLs and legacy
+// records. Reuse that result only while current. A dirty or damaged index
+// always takes the original validated path, including at commit time.
+export function existingPositions(env,history) {
+  return withDatabase(env,db=>{
+    if (db && !db.prepare('SELECT 1 FROM workbench_dirty LIMIT 1').get() &&
+        !db.prepare('SELECT 1 FROM workbench_index WHERE error IS NOT NULL LIMIT 1').get()) {
+      const manual=db.prepare(`SELECT json_extract(card,'$.company') AS company,
+        json_extract(card,'$.city') AS city,json_extract(card,'$.title') AS title,
+        json_extract(card,'$.url') AS url FROM workbench_index WHERE origin='manual'`).all();
+      const index=workbenchIndex(manual.map(row=>({...row,manual:true})));
+      for(const {job} of db.prepare('SELECT job FROM workbench_index WHERE job IS NOT NULL').all()) index.ids.add(job);
+      return index;
+    }
+    return workbenchIndex(listWorkbench(env,history()));
+  });
 }
 
 export function workbenchIndex(rows) {

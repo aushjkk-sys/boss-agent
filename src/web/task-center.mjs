@@ -343,8 +343,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         return;
       }
     }
-    // A filtered listing must not lock out other openings at that employer.
-    // Reserve only at first contact and persist across pages and resumes.
+    // Only previously approved checkpoints can have a company limit. Keep
+    // their original scope on resume. New tasks deduplicate by job and HR.
     const company = config.onePerCompany ? companyKey(card.company) : '';
     if (company && task.companies?.includes(company)) {
       task.counts.duplicates++;

@@ -162,7 +162,7 @@ Run `npm run web`, sign in with the dedicated browser and open the [task center]
 
 Leave the page count blank to turn pages until the last, empty or repeated page of each group. Set a target such as 150 and start once. The progress bar counts confirmed new contacts. Skips do not count. Unverified clicks reserve a slot to prevent exceeding the authorized total. Jobs and recruiters are deduplicated, so multiple recruiters at one company may still be contacted. With both fields blank, the worker goes through all groups until completion, a manual stop or a platform restriction. It waits 8–15 seconds between applications and has no local daily cap.
 
-Select **本次每家公司只投一个岗位** for one contact per company within a task. The dashboard groups displayed names ignoring whitespace, case and character width. Different names for related companies are counted separately. Only an actual contact attempt reserves the company, including when resuming across pages.
+Previously paused tasks keep their original company limit when resumed. Use **复用条件** to create a new task without that limit. The separate company option for follow-up messages is unchanged.
 
 Open **异常设置** in the top bar to set two independent thresholds for dashboard applications and HR follow-ups. By default a run skips isolated failures and stops at the third one, even across pauses. After 50 unreviewed exceptions across runs the dashboard suggests checking local logs at preview and completion. The reminder never blocks a start or interrupts a running task. Set either number to zero to disable that rule. Click **标为已查看** to acknowledge the displayed count without deleting logs or delivery records. Account, platform, recipient and storage safeguards still apply immediately.
 

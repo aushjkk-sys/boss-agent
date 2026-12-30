@@ -20,7 +20,9 @@ test('管理台提供任务中心表单、导航和所需的本地资源', async
   const html = await (await fetch(base)).text();
   assert.match(html,/id="taskForm"/);
   assert.match(html,/data-view="tasks"/);
-  for (const id of ['taskKeywordSource','taskExtract','taskDirections','taskPresets','taskAi','taskMode','taskOnePerCompany',
+  assert.doesNotMatch(html,/taskOnePerCompany/);
+  assert.match(html,/id="followOnePerCompany"/);
+  for (const id of ['taskKeywordSource','taskExtract','taskDirections','taskPresets','taskAi','taskMode',
     'taskDirectionEditor','taskDirectionTags','taskDirectionMissing','taskDirectionInput','taskDirectionAdd','taskDirectionReset',
     'taskModelWords','taskModelDirections','taskExpand','taskSearchTags','taskSearchAdd','taskSearchClearAI','taskSearchStatus']) {
     assert.equal(html.split('id="'+id+'"').length,2);

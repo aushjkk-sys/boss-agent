@@ -313,7 +313,6 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     lastLocalGreeting = config.mode === 'ai' ? 'template' : $('taskMode').value;
     set('taskPages',config.pages);
     set('taskLimit',config.limit);
-    $('taskOnePerCompany').checked = !!config.onePerCompany;
     excluded.fill(p);
     const explicit = p.directions?.length && keywords(p.directions) !== keywords(terms);
     set('taskKeywordSource',config.keywordSource || (explicit || config.name ? 'manual' : 'local'));
@@ -338,8 +337,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
     if (!p.directions.length && source() === 'manual') p.directions = terms;
     return { name:$('taskName').value.trim() || (auto + ' 海投').slice(0,60), prefs:p, mode:$('taskMode').value,
-      searchSources, keywordSource:source(), limit:number('taskLimit'), pages:number('taskPages'), ai:$('taskAi').checked,
-      onePerCompany:$('taskOnePerCompany').checked };
+      searchSources, keywordSource:source(), limit:number('taskLimit'), pages:number('taskPages'), ai:$('taskAi').checked };
   }
   function fromPreferences() {
     const { mode, provider, modelAvailable } = data.defaults;
@@ -368,7 +366,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('招聘类型',typeSummary(p)) + value('薪资范围',salary) +
       value('每组页数',config.pages ? config.pages + ' 页' : '自动翻到末页') +
       value('投递数量',config.limit ? '确认沟通 ' + config.limit + (config.onePerCompany ? ' 家' : ' 个') : '不限') +
-      (config.onePerCompany ? value('公司去重','本次每家公司只投一个岗位') : '') +
+      value('去重规则',config.onePerCompany ? '旧任务每家公司限投 1 岗，复用条件新建可取消限制' :
+        '同公司不同 HR 可分别投递，同一岗位或同一位 HR 不重复联系') +
       value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'AI + 本地条件' :
         typeMode(p) === 'smart' ? '本地规则 + AI 补判' : '本地规则') +
       value('图片简历',withPicture ? '招呼确认后发一张' : '不发送') +
@@ -383,7 +382,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskSummaryTitle').textContent = editing ? '执行计划' : '本次设置';
     setHtml('taskSummary',scope(config,editing ? $('taskImage').checked : !!config.imageId) +
       '<div class="tc-footnote">' + icon('shield',17) +
-      '<span>后台自动翻页，按岗位和招聘者去重。投递间隔 8～15 秒。普通次数提醒自动确认，达到目标或平台上限即停止。</span></div>');
+      '<span>后台自动翻页，投递间隔 8～15 秒。普通次数提醒自动确认，达到目标或平台上限即停止。</span></div>');
     if (!editing) return;
     const enabled = ['taskMonths','taskActivity'].filter(id => $(id).value.trim()).length +
       Number($('taskSalary').value === 'overlap');

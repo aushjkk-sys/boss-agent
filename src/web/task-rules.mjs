@@ -74,10 +74,12 @@ export function taskConfig(input) {
   }
   check(['platform','template','sequence','ai'].includes(input.mode), '请选择招呼语模式');
   check(input.ai == null || typeof input.ai === 'boolean', '请检查 AI 判断选项');
-  check(input.onePerCompany == null || typeof input.onePerCompany === 'boolean', '请检查公司去重选项');
+  // An older open form may still request a narrower scope. Never discard that
+  // limit silently. New and copied forms no longer submit the option.
+  check(input.onePerCompany == null || input.onePerCompany === false, '新版已取消按公司去重，请刷新页面并重新核对投递范围');
   const picture = imageId(input.imageId);
   return { name, prefs, mode:input.mode, ...(searchSources ? {searchSources} : {}), keywordSource, ai:input.ai === true, limit:input.limit ?? null,
-    pages:input.pages ?? null, ...(input.onePerCompany ? {onePerCompany:true} : {}), ...(picture ? {imageId:picture} : {}) };
+    pages:input.pages ?? null, ...(picture ? {imageId:picture} : {}) };
 }
 
 export function settingsFor(config, env) {

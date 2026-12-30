@@ -8,7 +8,7 @@ import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
 import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
-import { combinedHiringTypes, typeMode, typeReason } from './job-types.js';
+import { combinedHiringTypes, effectivePrefs, typeMode, typeReason, unfiltered } from './job-types.js';
 
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
@@ -50,8 +50,8 @@ export function searchSuggestions(data, keywords, jobTypes) {
 export function taskConfig(input) {
   const name = typeof input?.name === 'string' ? input.name.trim() : '';
   check(name && name.length <= 60 && !/[\r\n]/.test(name), '请填写任务名称，最多 60 个字');
-  const prefs = validatePrefs(input.prefs);
-  const keywordSource = input.keywordSource ?? 'manual';
+  const prefs = validatePrefs(effectivePrefs(input.prefs));
+  const keywordSource = unfiltered(prefs) ? 'manual' : input.keywordSource ?? 'manual';
   check(['manual','local','ai'].includes(keywordSource), '请选择关键词提取方式');
   prefs.directions = unique(prefs.directions);
   prefs.keywords = unique(prefs.keywords.length ? prefs.keywords : prefs.directions);
@@ -78,7 +78,8 @@ export function taskConfig(input) {
   // limit silently. New and copied forms no longer submit the option.
   check(input.onePerCompany == null || input.onePerCompany === false, '新版已取消按公司去重，请刷新页面并重新核对投递范围');
   const picture = imageId(input.imageId);
-  return { name, prefs, mode:input.mode, ...(searchSources ? {searchSources} : {}), keywordSource, ai:input.ai === true, limit:input.limit ?? null,
+  return { name, prefs, mode:input.mode, ...(searchSources ? {searchSources} : {}), keywordSource,
+    ai:!unfiltered(prefs) && input.ai === true, limit:input.limit ?? null,
     pages:input.pages ?? null, ...(picture ? {imageId:picture} : {}) };
 }
 
@@ -139,6 +140,7 @@ export function taskCard(raw) {
 
 export function filterCard(card, config, group) {
   const { prefs, ai } = config;
+  if (unfiltered(prefs)) return '';
   if (group.city !== '全国' && cityKey(card.city) !== cityKey(group.city)) return '工作城市不符';
   const { rejected } = applyFilters([card], filterPrefs(prefs, { mode:'broad' }));
   if (rejected.length) return rejected[0].reasons.join('，');

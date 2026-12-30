@@ -22,6 +22,7 @@ import { listWorkbench, saveWorkbench, WorkbenchError } from '../core/workbench.
 import { importWorkbench, pendingImport, resolveImport } from '../core/workbench-import.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
+import { unfiltered } from './job-types.js';
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
 import { exceptionStatus, ExceptionSettingsError, saveExceptionSettings, reviewExceptions } from '../core/task-exceptions.mjs';
@@ -504,7 +505,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         if (queries.length * cities.length > 12) throw new InputError('城市和搜索词最多组合成 12 组');
         const pages = data.pages ?? 1;
         if (!Number.isInteger(pages) || pages < 1 || pages > 3) throw new InputError('每组搜索 1～3 页');
-        const result = await browser('boss_search', { queries, cities, pages, onlyNew: data.onlyNew === true });
+        const result = await browser('boss_search', { queries, cities, pages, onlyNew: !unfiltered(prefs) && data.onlyNew === true });
         const source = workspace.addSearch(result);
         return { source, warning: result.warnings?.length ? '部分结果未能获取，请检查城市名和浏览器提示' : '' };
       }

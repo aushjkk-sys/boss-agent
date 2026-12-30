@@ -1,7 +1,7 @@
 import { icon } from './icons.js';
 import { aiPreset, createDirectionDraft, createSearchDraft, presetOptions, programKeywords } from './task-keywords.js';
 import { greetingNotice, taskNotice } from './mode-notices.js';
-import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary } from './job-types.js';
+import { DEFAULT_TYPE_MODE, effectivePrefs, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary, unfiltered } from './job-types.js';
 import { activityPicker, activityLabel } from './activity.js';
 import { exclusions, exclusionEditor } from './exclusions.js';
 import { chosenImage, imageReview } from './resume-image.js';
@@ -54,9 +54,11 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   const searchPlan = () => search.preview(searchInput());
   const terms = () => searchPlan().keywords;
   const source = () => $('taskKeywordSource').value;
-  const needsExtraction = () => source() === 'ai' && !extracted;
-  const changedSearch = () => source() === 'ai' && extracted && extracted.key !== JSON.stringify(terms());
-  const currentDraft = () => source() === 'ai' && extracted ? extracted.draft : null;
+  const skipFilters = () => $('taskTypeMode').value === 'unfiltered';
+  const aiFilters = () => !skipFilters() && source() === 'ai';
+  const needsExtraction = () => aiFilters() && !extracted;
+  const changedSearch = () => aiFilters() && extracted && extracted.key !== JSON.stringify(terms());
+  const currentDraft = () => aiFilters() && extracted ? extracted.draft : null;
   const hasPendingTerm = () => !!currentDraft() && !!$('taskDirectionInput').value.trim();
   let termFeedback = '';
   function clearTermInput() {
@@ -134,7 +136,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   async function expandOnce() {
     if (!editing || !viewing || $('taskExpand').disabled || extracting || busy) return;
     const keywords = terms(), stamp = ++revision, includeFilters = needsExtraction(), activeDraft = search;
-    const jobTypes = $('taskTypeMode').value === 'off' ? [] : [...types];
+    const jobTypes = skipFilters() || $('taskTypeMode').value === 'off' ? [] : [...types];
     extracting = 'expand';
     searchFeedback = '';
     toast('');
@@ -248,11 +250,18 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     renderSearch(available);
     showTypePolicy(config.prefs, $('taskTypeHint'), $('taskTypes'), { fullAI:config.ai, available });
     $('taskModelInfo').textContent = available ? data.defaults.modelLabel : '尚未配置模型，仍可使用本地规则。';
-    const preset = aiPreset(config);
-    const pending = needsExtraction(), ai = source() === 'ai';
+    const skip = unfiltered(config.prefs);
+    const preset = skip ? null : aiPreset(config);
+    const pending = needsExtraction(), ai = aiFilters();
+    for (const id of ['taskSourceField','taskExclusions','taskAdvanced']) $(id).hidden = skip;
+    $('taskExtractHint').parentElement.hidden = skip;
+    $('taskAi').closest('.tc-option').hidden = skip;
+    $('taskFloor').closest('.field').hidden = skip;
+    for (const id of ['taskFloor','taskCeiling','taskSalary','taskMonths','taskActivity']) $(id).disabled = skip;
+    $('taskDays').disabled = skip || $('taskActivity').value !== 'custom';
     for (const button of $('taskPresets').querySelectorAll('[data-preset]')) {
       button.setAttribute('aria-pressed',String(button.dataset.preset === preset));
-      button.disabled = extracting || (!available && button.dataset.preset !== 'off');
+      button.disabled = skip || extracting || (!available && button.dataset.preset !== 'off');
       if (button.dataset.preset === 'off') button.textContent = config.searchSources.includes('ai') ? '本地筛选' : '不用 AI';
     }
     const notice = taskNotice(config,pending);
@@ -260,10 +269,10 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskAiStatus').parentElement.dataset.remote = String(notice.billable);
     $('taskPresetHint').textContent = notice.text;
     $('taskKeywordSource').options[1].disabled = !available && !extracted;
-    $('taskKeywordSource').disabled = extracting;
+    $('taskKeywordSource').disabled = skip || extracting;
     $('taskSourceField').classList.toggle('tc-full',ai);
-    $('taskDirectionField').hidden = ai;
-    $('taskDirections').disabled = ai;
+    $('taskDirectionField').hidden = skip || ai;
+    $('taskDirections').disabled = skip || ai;
     $('taskDirections').placeholder = source()==='manual' ? '留空使用搜索关键词' : '例如外卖员，配送骑手';
     $('taskExtract').hidden = !pending && !changedSearch();
     $('taskExtract').disabled = !available || !terms().length || !!searchPlan().error || !!extracting || hasPendingTerm();
@@ -330,14 +339,16 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const cities = split($('taskCities').value), {keywords:terms,searchSources} = searchPlan();
     const auto = [cities[0],terms[0]].filter(Boolean).join(' · ');
     $('taskName').placeholder = auto ? auto + ' 海投' : '根据城市和关键词自动命名';
-    const p = { cities, keywords:terms, jobTypes:types, jobTypeMode:$('taskTypeMode').value,
-      maxRequiredMonths:number('taskMonths'), ...activity.read(),
-      salary:{ mode:$('taskSalary').value, floor:number('taskFloor',1000), ceiling:number('taskCeiling',1000) } };
-    Object.assign(p, excluded.read());
-    p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
-    if (!p.directions.length && source() === 'manual') p.directions = terms;
+    const p = effectivePrefs({cities, keywords:terms, jobTypeMode:$('taskTypeMode').value});
+    const skip = unfiltered(p);
+    if (!skip) {
+      Object.assign(p, {jobTypes:types, maxRequiredMonths:number('taskMonths'), ...activity.read(), ...excluded.read(),
+        salary:{ mode:$('taskSalary').value, floor:number('taskFloor',1000), ceiling:number('taskCeiling',1000) } });
+      p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
+      if (!p.directions.length && source() === 'manual') p.directions = terms;
+    }
     return { name:$('taskName').value.trim() || (auto + ' 海投').slice(0,60), prefs:p, mode:$('taskMode').value,
-      searchSources, keywordSource:source(), limit:number('taskLimit'), pages:number('taskPages'), ai:$('taskAi').checked };
+      searchSources, keywordSource:skip ? 'manual' : source(), limit:number('taskLimit'), pages:number('taskPages'), ai:!skip && $('taskAi').checked };
   }
   function fromPreferences() {
     const { mode, provider, modelAvailable } = data.defaults;
@@ -359,16 +370,16 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     return '<div class="tc-total"><strong>' + groups + '</strong> 组搜索<span>' + p.cities.length +
       ' 个城市 × ' + p.keywords.length + ' 个关键词</span></div>' +
       '<dl class="tc-list">' +
-      value('工作城市', keywords(p.cities) || '待填写') + value('搜索关键词',keywords(p.keywords) || '待填写') +
+      value(unfiltered(p) ? '搜索城市' : '工作城市', keywords(p.cities) || '待填写') + value('搜索关键词',keywords(p.keywords) || '待填写') +
       (provenance.ai || provenance.manual ? value('搜索词来源',Object.entries(provenance).map(([s,n]) => termSources[s] + ' ' + n).join(' · ')) : '') +
-      value('筛选词提取',sourceLabel) +
+      (unfiltered(p) ? value('筛选模式','不筛选 · 搜到什么投什么') : value('筛选词提取',sourceLabel) +
       value('岗位方向',keywords(p.directions) || (config.keywordSource === 'ai' && needsExtraction() ? '待提取' : '待填写')) +
-      value('招聘类型',typeSummary(p)) + value('薪资范围',salary) +
+      value('招聘类型',typeSummary(p)) + value('薪资范围',salary)) +
       value('每组页数',config.pages ? config.pages + ' 页' : '自动翻到末页') +
       value('投递数量',config.limit ? '确认沟通 ' + config.limit + (config.onePerCompany ? ' 家' : ' 个') : '不限') +
       value('去重规则',config.onePerCompany ? '旧任务每家公司限投 1 岗，复用条件新建可取消限制' :
         '同公司不同 HR 可分别投递，同一岗位或同一位 HR 不重复联系') +
-      value('招呼语',modes[config.mode]) + value('岗位判断',config.ai ? 'AI + 本地条件' :
+      value('招呼语',modes[config.mode]) + value('岗位判断',unfiltered(p) ? '仅核实身份和去重' : config.ai ? 'AI + 本地条件' :
         typeMode(p) === 'smart' ? '本地规则 + AI 补判' : '本地规则') +
       value('图片简历',withPicture ? '招呼确认后发一张' : '不发送') +
       (p.maxRequiredMonths != null ? value('经验上限',p.maxRequiredMonths + ' 个月') : '') +
@@ -389,7 +400,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskExtraCount').textContent = enabled ? '已启用 ' + enabled + ' 项' : '';
     const defaults = data.defaults;
     keywordState(config,defaults.modelAvailable);
-    $('taskAi').disabled = !defaults.modelAvailable && !config.ai;
+    $('taskAi').disabled = unfiltered(config.prefs) || (!defaults.modelAvailable && !config.ai);
     $('taskAiHint').textContent = !defaults.modelAvailable ?
       '默认用本地规则筛选。启用 AI 请先打开「AI 配置」设置模型。' :
       config.ai ? '将岗位方向与 JD 片段发送给所选模型，仅判断方向和招聘类型。' : '默认使用本地规则。开启后仅判断方向和招聘类型，不按学历或年限打分。';
@@ -541,7 +552,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       smart && !config.ai && '仅类型不明时发送标题、经验和 JD 片段给 AI 补判，仍无法确认则跳过。',
       config.mode === 'ai' && '生成招呼语会发送简历、岗位标题和 JD 片段，生成失败时使用备用模板。'].filter(Boolean);
     return '<h3>' + esc(config.name) + '</h3>' + scope(config) +
-      (!smart || config.ai ? '<div class="notice">' + esc(typeModeHint(config.prefs,config.ai)) + '</div>' : '') +
+      (!smart || config.ai ? '<div class="notice' + (unfiltered(config.prefs) ? ' warn' : '') + '">' + esc(typeModeHint(config.prefs,config.ai)) + '</div>' : '') +
       (config.mode !== 'platform' ? '<p>自定义招呼须关闭 BOSS 自动招呼，发送前会再次核对。</p>' + platformAction() : '') +
       (remote ? '<div class="notice warn">投递时将调用 ' + esc(modelLabel) + '，可能产生费用。' + uses.join('') + '</div>' :
         '<div class="notice">投递过程中不会调用 AI。' + (config.keywordSource === 'ai' ? '按上方确认的方向和类型在本地筛选。' : '') + '</div>') +

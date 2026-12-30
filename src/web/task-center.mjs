@@ -15,7 +15,7 @@ import { contactRecruiterKey, recordSeen, trackedJob, markJobStatus } from '../c
 import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
 import { imageId } from '../core/resume-image.mjs';
 import { InputError, typeHints } from './workspace.mjs';
-import { typeMode, TYPE_CONFLICT, TYPE_UNKNOWN } from './job-types.js';
+import { typeMode, TYPE_CONFLICT, TYPE_UNKNOWN, unfiltered } from './job-types.js';
 import { bindRunPage, connectBrowser, readApplicationDetail, safeReason } from './applications.mjs';
 import { check, cityKey, companyKey, taskConfig, settingsFor, totalGroups, groupAt, taskCard, filterCard, decisionReason, judgeMissingType } from './task-rules.mjs';
 import { activeState, createTaskStore, publicTask } from './task-store.mjs';
@@ -293,7 +293,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       const card = taskCard(raw);
       if (!card) { skip('岗位卡片无效或信息缺失'); continue; }
       // An out-of-city recommendation may reappear in its own search group.
-      if (city !== '全国' && cityKey(card.city) !== cityKey(city)) { skip('工作城市不符'); continue; }
+      if (!unfiltered(config.prefs) && city !== '全国' && cityKey(card.city) !== cityKey(city)) { skip('工作城市不符'); continue; }
       if (seen.has(card.id)) { task.counts.duplicates++; continue; }
       seen.add(card.id);
       task.ids.push(card.id);

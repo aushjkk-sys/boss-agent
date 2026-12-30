@@ -14,7 +14,7 @@ import { createDiagnostics, createTraceViewer } from './diagnostics.js';
 import { createFeedback, createLoginSync, requestApi } from './feedback.js';
 import { createAiPanel } from './ai-config.js';
 import { initialDashboard, wireUpdates } from './updates.js';
-import { DEFAULT_TYPE_MODE, setupTypePicker, showTypePolicy } from './job-types.js';
+import { DEFAULT_TYPE_MODE, effectivePrefs, setupTypePicker, showTypePolicy, unfiltered } from './job-types.js';
 
 const $ = id => document.getElementById(id);
 const activity = activityPicker('activeStatus','activeDays');
@@ -132,7 +132,12 @@ function populate(p) {
   updateAdvanced();
 }
 function updateAdvanced() {
-  showTypePolicy({jobTypes:state.jobTypes,jobTypeMode:$('jobTypeMode').value}, $('jobTypeHint'), $('types'));
+  const choice = {jobTypes:state.jobTypes,jobTypeMode:$('jobTypeMode').value};
+  showTypePolicy(choice, $('jobTypeHint'), $('types'));
+  const skip = unfiltered(choice);
+  for (const id of ['floor','ceiling','mode','maxRequiredMonths','activeStatus','onlyNew']) $(id).disabled = skip;
+  $('activeDays').disabled = skip || $('activeStatus').value !== 'custom';
+  $('exclusions').hidden = skip;
   $('salaryNote').textContent = $('mode').value === 'floor' ? '起薪须达到最低值，且低于最高值。面议岗位保留。' : '岗位薪资与期望区间有交集即保留，含端点。面议岗位保留。';
   state.advanced = $('mode').value !== 'floor' || ['keywords','activeStatus','maxRequiredMonths'].some(id => $(id).value.trim());
   $('advancedButton').classList.toggle('active', state.advanced);
@@ -146,12 +151,14 @@ function number(id, factor = 1) {
   if (!field.value) return null;
   return factor === 1 ? Number(field.value) : Math.round(Number(field.value) * factor);
 }
-function prefs() {
+function prefs(forSave = false) {
+  const search = { ...state.tags, keywords:split($('keywords').value), jobTypeMode:$('jobTypeMode').value };
+  if (!forSave && unfiltered(search)) return effectivePrefs(search);
   if (!$('activeDays').disabled && !$('activeDays').validity.valid) throw Object.assign(new Error('招聘者活跃天数应为正整数'),{field:'activeDays'});
-  const p = { ...state.tags, jobTypes:state.jobTypes, jobTypeMode:$('jobTypeMode').value,
+  const p = { ...search, jobTypes:state.jobTypes,
     salary:{ floor:number('floor',1000), ceiling:number('ceiling',1000), mode:$('mode').value },
     maxRequiredMonths:number('maxRequiredMonths'), ...activity.read() };
-  return { ...p, keywords:split($('keywords').value), ...exclusions.read() };
+  return { ...p, ...exclusions.read() };
 }
 function commitTags() { addTag('directions'); addTag('cities'); }
 let timer;
@@ -670,7 +677,7 @@ function wire() {
   click('reset', () => { populate({}); $('searchPages').value = '1'; $('onlyNew').checked = false; alertUser(); schedulePreview(); });
   click('save', async () => {
     commitTags();
-    await api('preferences', { prefs:prefs() });
+    await api('preferences', { prefs:prefs(true) });
     alertUser();
     toast('偏好已保存到本机');
   });

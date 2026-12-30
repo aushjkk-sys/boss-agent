@@ -517,6 +517,15 @@ test('停止时尚未点击不计入统计，已点击回执未明会留下待�
   }
 });
 
+test('一键海投不筛选仍排除失效、已投和重复 HR，预览显示真实档位',async t=>{
+  const f = fixture(t,{data:[jobs[0],{...jobs[1],bossId:jobs[0].bossId},{...jobs[2],valid:false},jobs[3]]});
+  markJobStatus(['d'],'applied',{env:f.env});
+  const plan = await f.preview({prefs:{jobTypeMode:'unfiltered',directions:['销售'],cities:['上海'],excludeCompanies:['示例云']}});
+  assert.equal(plan.jobTypeMode,'unfiltered');
+  assert.deepEqual(plan.selected.map(job=>job.id),['a']);
+  assert.deepEqual(plan.skipped.map(job=>job.reason),['本批已包含同一位招聘者','岗位已失效','已投递']);
+});
+
 test('实时读取同一岗位 JD，允许简称、标题空格差异，拒绝更换岗位、招聘者或薪资', async () => {
   const card = { ...jobs[0],salary:jobs[0].salaryRaw };
   const raw = { ...card, title:'Java  开发 a', company:'杭州示例云技术有限公司', brands:['示例云'], url:'https://www.zhipin.com/job_detail/a.html', jd:'订单结算与开发' };
@@ -526,9 +535,12 @@ test('实时读取同一岗位 JD，允许简称、标题空格差异，拒绝�
   assert.equal(detail.verifiedBrand,card.company);
   assert.equal(detail.bossId,card.bossId);
   assert.equal(await read({}, { ...prefs,excludeJdKeywords:['订单'] }),null);
+  const all = { ...prefs,jobTypeMode:'unfiltered',activeStatus:'online',excludeJdKeywords:['订单'],salary:{floor:50000} };
+  assert.equal((await read({},all)).jd,raw.jd);
   for (const patch of [{ title:'另一个职位' },{ bossName:'其他招聘者' },{ salary:'10-15K' },{ brands:['另一家公司'] },
     { url:'https://www.zhipin.com/job_detail/other.html' },{ url:'https://example.org/job_detail/a.html' },{ jd:'' }]) {
     await assert.rejects(read(patch));
+    await assert.rejects(read(patch,all));
   }
 });
 

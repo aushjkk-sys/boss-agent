@@ -567,6 +567,31 @@ test('预览只授权搜索条件，不能注入岗位或扩大数量，单次�
   await assert.rejects(f.center.start({ token:wrong.token,confirm:true }),/账号/);
 });
 
+test('不筛选仅用城市和关键词搜索，跳过本地和 AI 匹配，保留有效性、去重和数量上限',async t=>{
+  const other = {title:'销售实习生',city:'上海',salaryRaw:'3-4K',activeText:'一月前活跃'};
+  const f = fixture(t,{
+    search:async()=>page([raw('invalid',{valid:false}),raw('a',other),raw('a',other),
+      raw('repeat',{...other,bossId:'private-id-a'}),raw('b',other),raw('extra')]),
+    judge:async()=>assert.fail('不应判断 JD'),judgeType:async()=>assert.fail('不应补判类型'),
+  });
+  const prefs = { ...params.prefs, keywords:['Java 校招'], jobTypeMode:'unfiltered', jobTypes:['校招'],
+    excludeCompanies:['示例科技'],excludeKeywords:['销售'],activeStatus:'online',maxRequiredMonths:0,salary:{floor:30000} };
+  const saved = structuredClone(prefs);
+  await f.start({prefs,keywordSource:'ai',ai:true,limit:2});
+  const task = await f.drain();
+  assert.equal(task.state,'done');
+  assert.deepEqual(f.pages,[['code-杭州','Java 校招',1]]);
+  assert.deepEqual(f.sent.map(s=>s.id),['a','b']);
+  assert.equal(task.counts.duplicates,2);
+  assert.equal(task.counts.filtered,1);
+  assert.equal(task.config.ai,false);
+  assert.equal(task.config.keywordSource,'manual');
+  assert.deepEqual(task.config.prefs.excludeCompanies,[]);
+  assert.deepEqual(prefs,saved);
+  assert.equal(filterCard(taskCard(raw('a',other)),{prefs,ai:false},{city:'杭州'}),'');
+  assert.equal(filterCard(taskCard(raw('a',other)),{prefs:{...prefs,jobTypeMode:'off'}},{city:'杭州'}),'工作城市不符');
+});
+
 test('同公司不同招聘者可分别投递，跨页暂停恢复后仍跳过同岗和同一招聘者', async t => {
   const f=fixture(t,{
     search:async ({page:n})=>n===1 ? page([raw('skip'),raw('first')],true) :

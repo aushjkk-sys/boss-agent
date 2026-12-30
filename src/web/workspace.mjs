@@ -9,7 +9,7 @@ import { EXCLUSION_KEYS } from '../core/exclusions.mjs';
 import { readCityCache } from '../core/city.mjs';
 import { getDailyUsage } from '../core/safety.mjs';
 import { trackedHistory, loadTracker } from '../core/tracker.mjs';
-import { combinedHiringTypes, DEFAULT_TYPE_MODE, TYPE_MODES, typeMode, typeReason } from './job-types.js';
+import { combinedHiringTypes, DEFAULT_TYPE_MODE, TYPE_MODES, typeMode, typeReason, unfiltered } from './job-types.js';
 
 export class InputError extends Error {}
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -201,6 +201,7 @@ export function typeHints(job, prefs) {
 }
 
 function reasonFor(job, types, prefs, source) {
+  if (unfiltered(prefs)) return job.analysis?.shouldApply === false ? '报告中已排除此岗位' : '';
   const { rejected } = applyFilters([job], filterPrefs(prefs, { mode: 'broad' }));
   if (rejected.length) return rejected[0].reasons.join('，');
   const { directions } = prefs;

@@ -19,7 +19,7 @@ import { imageId, requireImage } from '../core/resume-image.mjs';
 import { contactRecruiterKey } from '../core/tracker.mjs';
 import { InputError } from './workspace.mjs';
 import { judgeMissingType } from './task-rules.mjs';
-import { typeMode } from './job-types.js';
+import { typeMode, unfiltered } from './job-types.js';
 import { ItemError, exceptionStatus, newExceptions, noteException } from '../core/task-exceptions.mjs';
 
 const check = (ok, reason) => { if (!ok) throw new InputError(reason); };
@@ -110,10 +110,11 @@ export async function readApplicationDetail(cdp, card, prefs, evaluate = evalJs,
   check(job.company && brand && (normalize(job.company) === brand || brands.some(name => normalize(name) === brand)),
     '无法核实岗位所属公司或招聘者');
   if (titleChanged) return skip('详情页与搜索卡片的岗位标题不一致');
-  const inactive = activityReason(job,prefs,true);
-  if (inactive) return skip(inactive);
   const complete = { ...job, bossId:card.bossId, verifiedBrand:card.company,
     activeText:job.activeText || card.activeText };
+  if (unfiltered(prefs)) return complete;
+  const inactive = activityReason(job,prefs,true);
+  if (inactive) return skip(inactive);
   const { rejected } = applyFilters([complete], filterPrefs(prefs, { mode:'broad' }));
   if (rejected.length) {
     return onSkip ? skip(rejected[0].reasons.join('，')) : null;

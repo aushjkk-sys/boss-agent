@@ -268,7 +268,7 @@ test('岗位筛选默认宽松，切换模式后立即重筛，只有明确保�
   const state=await api('state'), source=state.initialSource;
   const base={directions:['Java'],jobTypes:['校招']};
   assert.equal(state.prefs.jobTypeMode,'loose');
-  for (const [mode,ids] of [['loose','ad'],['strict','d'],['smart','ad'],['off','abcd']]) {
+  for (const [mode,ids] of [['loose','ad'],['strict','d'],['smart','ad'],['off','abcd'],['unfiltered','abcde']]) {
     const prefs={...base,jobTypeMode:mode};
     const {jobs}=await api('preview',{source,prefs});
     assert.equal(jobs.filter(j=>!j.excluded).map(j=>j.id).join(''),ids);
@@ -533,6 +533,8 @@ test('搜索和读取 JD 只调用白名单处理器，校验组合上限、数�
   await api('search',{prefs,pages:4},400);
   await api('search',{prefs,pages:3,onlyNew:true});
   assert.deepEqual(calls[2],{ queries:['Java'], cities:['杭州'], pages:3, onlyNew:true });
+  await api('search',{prefs:{...prefs,jobTypeMode:'unfiltered'},pages:2,onlyNew:true});
+  assert.deepEqual(calls[3],{ queries:['Java'], cities:['杭州'], pages:2, onlyNew:false });
 });
 
 test('管理台保存后，三种模式在 Web、CLI 与 MCP 中给出一致的预演', async t => {

@@ -1,6 +1,6 @@
 import { icon } from './icons.js';
 import { activityLabel } from './activity.js';
-import { typeSummary } from './job-types.js';
+import { typeModeHint, typeSummary, unfiltered } from './job-types.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 import { platformAction, wirePlatformAction } from './platform-greeting.js';
@@ -39,7 +39,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     }).join('');
     return '<div class="apply-bar apply-summary"><strong>本次将处理 ' + selected.length + ' 个岗位</strong>' +
       '<button id="applySettings">' + icon('message',16) + esc(modes[mode]) + ' · 修改</button></div>' +
-      '<p>招聘类型 · ' + esc(typeSummary(plan)) + '</p>' +
+      '<p>筛选模式 · ' + esc(typeSummary(plan)) + '</p>' +
+      (unfiltered(plan) ? '<div class="notice warn">' + esc(typeModeHint(plan)) + '</div>' : '') +
       (plan.typeChecks && !plan.demo ? '<div class="notice warn">' + plan.typeChecks +
         ' 个岗位待补判。确认后才会将这些岗位的标题、经验和 JD 片段发给 ' + esc(plan.modelLabel) +
         '，可能产生费用。类型不符或仍不明确时跳过。</div>' : '') +

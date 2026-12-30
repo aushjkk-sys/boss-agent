@@ -1,5 +1,5 @@
 import { aiPreset } from './task-keywords.js';
-import { typeMode } from './job-types.js';
+import { typeMode, unfiltered } from './job-types.js';
 
 const presets = { off:'不用 AI', keywords:'AI 只提关键词（推荐）', jd:'AI 逐岗读 JD', all:'全程 AI', custom:'自定义组合' };
 const greetingLabels = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 招呼语' };
@@ -17,6 +17,10 @@ export function greetingNotice(mode, provider = 'api') {
 
 // Describe the effective settings, including combinations that have no preset.
 export function taskNotice(config, pending) {
+  if (unfiltered(config.prefs)) {
+    return { title:'不筛选 · ' + greetingLabels[config.mode], billable:config.mode === 'ai',
+      text:'不按方向、类型、薪资或排除项筛选，也不让 AI 读 JD 判断岗位。可在下方「筛选模式」切回宽松。' + greetingNotice(config.mode) };
+  }
   const key = aiPreset(config);
   const extract = config.keywordSource === 'ai', write = config.mode === 'ai';
   const smart = typeMode(config.prefs) === 'smart';

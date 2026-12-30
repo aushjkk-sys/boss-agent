@@ -312,8 +312,12 @@ export function createWorkspace(env) {
       return { prefs: draft, saved, damaged, sources: list, initialSource: initial?.id || '', cities: unique(catalog.map(c => str(c.name))),
         types: JOB_TYPES, usage: getDailyUsage(env) };
     },
-    history() {
-      return trackedHistory(env,{warn:() => { throw new InputError('无法读取本机岗位记录，请检查文件格式和读写权限'); }}).map(j =>
+    history(ids) {
+      const warn=() => { throw new InputError('无法读取本机岗位记录，请检查文件格式和读写权限'); };
+      const selected=ids && new Set(ids);
+      const rows=ids ? Object.values(loadTracker(env,{ids,warn}).jobs).filter(j=>j.status!=='seen' && selected.has(j.id)) :
+        trackedHistory(env,{warn});
+      return rows.map(j =>
         ({ ...publicJob(j), ...publicProgress(j), status: j.status, updatedAt: j.updatedAt }));
     },
     preview(id, data) {

@@ -19,6 +19,7 @@ import { programKeywords, uniqueTerms } from './task-keywords.js';
 import { disablePlatformGreeting, readPlatformGreeting } from '../core/greeting-guard.mjs';
 import { createFollowups } from '../core/followups.mjs';
 import { listWorkbench, saveWorkbench, WorkbenchError } from '../core/workbench.mjs';
+import { workbenchQuery } from './workbench-pages.mjs';
 import { importWorkbench, pendingImport, resolveImport } from '../core/workbench-import.mjs';
 import { FollowupError } from '../core/followup-page.mjs';
 import { attachDetail, createWorkspace, InputError, persistPrefs, validatePrefs } from './workspace.mjs';
@@ -361,14 +362,16 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/history': return { jobs: workspace.history() };
       case '/api/workbench': {
         const errors=[];
-        const rows=listWorkbench(env,workspace.history(),message=>errors.push(message));
+        const result=data.action!==undefined ? await workbenchQuery(env,workspace.history,data) :
+          {rows:listWorkbench(env,workspace.history(),message=>errors.push(message))};
+        if (data.action && data.action!=='page') return result;
         let status;
         try { status=importStatus(); }
         catch (err) {
           if (!(err instanceof WorkbenchError)) throw err;
-          return {rows,warning:err.message};
+          return {...result,warning:err.message};
         }
-        return {rows,importStatus:status,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
+        return {...result,importStatus:status,...(errors.length && {warning:errors.length+' 条记录未显示。'+errors[0]})};
       }
       case '/api/workbench/import':
         check(data.confirm === true,'请在投递工作台确认同步 BOSS 历史投递');

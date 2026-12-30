@@ -155,5 +155,36 @@ function taskRevisions(db) {
   return {};
 }
 
+// The index contains only derived data. The jobs, records and event log stay
+// authoritative. CLI, MCP, imports and other Web processes invalidate it too.
+function workbenchPages(db) {
+  db.exec(`
+    CREATE TABLE workbench_dirty (source TEXT, id TEXT, PRIMARY KEY(source,id)) WITHOUT ROWID;
+    CREATE TABLE workbench_index (
+      id TEXT PRIMARY KEY, updated TEXT, applied TEXT, next TEXT, stage TEXT, archived INTEGER,
+      origin TEXT, channel TEXT, kind TEXT, scheduled INTEGER, interview INTEGER, offered INTEGER,
+      closed INTEGER, delivery INTEGER, searched TEXT, card TEXT, error TEXT, job TEXT,
+      reached_interview INTEGER, reached_offer INTEGER, source_order INTEGER, source_time TEXT
+    );
+    CREATE INDEX wb_updated ON workbench_index(archived, updated DESC, source_time DESC, source_order, id);
+    CREATE INDEX wb_applied ON workbench_index(archived, applied DESC, updated DESC, id);
+    CREATE INDEX wb_job ON workbench_index(job);
+    CREATE INDEX wb_overview ON workbench_index(error,archived,scheduled,interview,offered,stage,origin);
+    CREATE INDEX wb_choices ON workbench_index(error,channel,kind,stage,origin);
+    INSERT INTO workbench_dirty SELECT 'jobs',id FROM jobs WHERE status <> 'seen';
+    INSERT INTO workbench_dirty SELECT 'workbench',id FROM workbench;
+  `);
+  for (const table of ['jobs','workbench','workbench_events']) {
+    for (const op of ['INSERT','UPDATE','DELETE']) {
+      const refs = op==='UPDATE' ? ['old','new'] : [op==='DELETE' ? 'old' : 'new'];
+      const source = table==='jobs' ? 'jobs' : 'workbench';
+      const changes=refs.map(ref=>`INSERT INTO workbench_dirty SELECT '${source}',${ref}.id
+        WHERE ${table==='jobs' ? ref+".status <> 'seen'" : '1'} ON CONFLICT DO NOTHING;`).join('\n');
+      db.exec(`CREATE TRIGGER wb_${table}_${op} AFTER ${op} ON ${table} BEGIN ${changes} END`);
+    }
+  }
+  return {};
+}
+
 // Append only. The version and all imported records commit in the same transaction.
-export const migrations = [jobs, workbench, attempts, tasks, followups, followupQueue, taskRevisions];
+export const migrations = [jobs, workbench, attempts, tasks, followups, followupQueue, taskRevisions, workbenchPages];

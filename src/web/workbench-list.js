@@ -13,6 +13,10 @@ export const originName = row => row.manual ? '手动添加' : row.imported ? '�
 export function scoped(rows,scope) {
   return rows.filter(row => !!row.archived === (scope === 'archived') && scopes[scope][2](row));
 }
+export function searchable(row) {
+  return [row.title,row.company,row.city,row.salary,row.channel,row.reason,row.note,row.nextAction,
+    row.jobType,stageText(row)].join(' ').toLowerCase();
+}
 export function filterRows(rows,{scope='all',query='',channel,stage,jobType,origin,from,until,sort}) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const selected = scoped(rows,scope).filter(row => {
@@ -22,8 +26,7 @@ export function filterRows(rows,{scope='all',query='',channel,stage,jobType,orig
       stage === 'done' ? !isClosed(row.stage) : stage && row.stage !== stage) return false;
     if ((from || until) && (!row.appliedOn || (from && row.appliedOn < from) || (until && row.appliedOn > until))) return false;
     if (!words.length) return true;
-    const haystack = [row.title,row.company,row.city,row.salary,row.channel,row.reason,row.note,row.nextAction,
-      row.jobType,stageText(row)].join(' ').toLowerCase();
+    const haystack = searchable(row);
     return words.every(word => haystack.includes(word));
   });
   if (sort === 'next') selected.sort((a,b)=>Number(!a.nextAt)-Number(!b.nextAt) || (a.nextAt || '').localeCompare(b.nextAt || ''));
@@ -40,12 +43,15 @@ function counts(values) {
 export function insights(rows) {
   const confirmed = rows.filter(r => !isDeliveryOnly(r.stage));
   const failed = confirmed.filter(r => r.stage === 'failed');
-  const interviews = confirmed.filter(r => [r.stage,r.failedAt,r.status,...r.events.map(e=>e.stage)].some(isInterview));
-  const offers = confirmed.filter(r => isOffer(r.stage) || r.events.some(e=>isOffer(e.stage)));
+  const interviews = confirmed.filter(r => r.reachedInterview ?? reachedInterview(r));
+  const offers = confirmed.filter(r => r.reachedOffer ?? reachedOffer(r));
   const channels = counts(confirmed.map(r=>r.channel));
   return { total:confirmed.length, interviews:interviews.length, offers:offers.length, channels,
     reasons:counts(failed.map(r=>r.reason)), failedStages:counts(failed.map(r=>stageName(r.failedAt) || '未注明环节')) };
 }
+
+export const reachedInterview = r=>[r.stage,r.failedAt,r.status,...r.events.map(e=>e.stage)].some(isInterview);
+export const reachedOffer = r=>isOffer(r.stage) || r.events.some(e=>isOffer(e.stage));
 
 export function workbenchCsv(rows) {
   const escapeCell = v => {

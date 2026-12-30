@@ -1,13 +1,12 @@
 import { icon } from './icons.js';
 import { canFollow, deliveryStates, isClosed, isDeliveryOnly, isInterview, isOffer, localDay, stageName, stageText, stages } from '../core/workbench-model.mjs';
-import { filterRows, insights, originName, scoped, scopes, workbenchCsv } from './workbench-list.js';
+import { originName, scopes } from './workbench-list.js';
 
 const $ = id => document.getElementById(id);
 const channels = ['企业官网','内推','BOSS 直聘','猎聘','智联招聘','前程无忧','拉勾','实习僧','招聘会','邮件投递','猎头推荐'];
 const types = ['社招','校招','实习','兼职','劳务派遣','其他'];
 const reasons = ['原因未知','简历筛选未通过','经验不匹配','技术能力','项目深度','沟通表现','薪资不匹配','名额已满','岗位调整'];
 const unique = list => [...new Set(list.filter(Boolean))];
-const pageSize = 15;
 const time = value => value ? new Date(value).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : '';
 const stageColor = s => s==='failed' ? 'red' : isOffer(s) ? 'green' : isInterview(s) ? 'purple' :
   isClosed(s) || s==='ignored' ? 'gray' : ['waiting','pending','negotiating'].includes(s) ? 'orange' : 'blue';
@@ -16,7 +15,7 @@ const originalJob = row => ({id:row.jobId,title:row.title,company:row.company,ci
   status:row.status,greetingProgress:row.greetingProgress});
 
 export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDialog,esc,emblem,starred,toggleFavorite,progressText,openTrace,login}) {
-  let rows = [], visible = [], chunk = [], page = 1, scope = 'all', request = 0;
+  let result, chunk = [], page = 1, scope = 'all', request = 0, debounce;
   const selected = new Set();
   const options = pairs => pairs.map(([value,label])=>'<option value="'+esc(value)+'">'+esc(label)+'</option>').join('');
   const values = items => items.map(s=>[s,s]);
@@ -30,9 +29,9 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     if (pairs.some(([key])=>key===prev)) select.value=prev;
   }
   function populate() {
-    fillSelect('wbChannel','全部渠道',values(unique(rows.map(r=>r.channel))));
-    fillSelect('wbType','全部性质',values(unique([...types,...rows.map(r=>r.jobType)])));
-    const extra = unique(rows.map(r=>r.stage)).filter(s=>/^r\d+$/.test(s) && !Object.hasOwn(stages,s));
+    fillSelect('wbChannel','全部渠道',values(result.channels));
+    fillSelect('wbType','全部性质',values(unique([...types,...result.types])));
+    const extra = result.stages.filter(s=>/^r\d+$/.test(s) && !Object.hasOwn(stages,s));
     fillSelect('wbStage','全部进度',[['active','进行中'],['done','已结束'],...Object.entries(stages),
       ...extra.map(s=>[s,stageName(s)]),...Object.entries(deliveryStates)]);
   }
@@ -65,26 +64,22 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     const s = settings();
     $('wbOverview').innerHTML = Object.entries(scopes).map(([name,[label,shape]])=>
       '<button data-scope="'+name+'" aria-pressed="'+(scope===name)+'"><span>'+icon(shape,16)+label+'</span><b>'+
-      scoped(rows,name).length+'</b></button>').join('');
+      result.overview[name]+'</b></button>').join('');
     const extras = [s.origin,s.jobType,s.from,s.until].filter(Boolean).length;
     $('wbMore').classList.toggle('wb-highlight',!!extras);
     $('wbMore').innerHTML = icon('tune',16)+'更多筛选'+(extras?' ('+extras+')':'');
-    visible = filterRows(rows,s);
-    const allowed = new Set(visible.map(r=>r.key));
-    for (const key of selected) if (!allowed.has(key)) selected.delete(key);
-    const pages = Math.ceil(visible.length/pageSize);
-    page = Math.min(Math.max(1,pages),page);
-    chunk = visible.slice((page-1)*pageSize,page*pageSize);
+    const pages = Math.ceil(result.total/result.pageSize);
+    const hasRows = result.overview.all + result.overview.archived > 0;
     $('wbExportLabel').textContent = selected.size ? '导出已选 ('+selected.size+')' : '导出';
-    $('wbExport').disabled = !visible.length;
-    $('wbStats').disabled = !visible.length;
+    $('wbExport').disabled = !result.total;
+    $('wbStats').disabled = !result.total;
     $('wbPager').hidden = !chunk.length;
     if (!chunk.length) {
       const invalid = s.from && s.until && s.from>s.until;
       $('wbList').innerHTML = '<div class="empty">'+icon('briefcase',34)+'<h3>'+
-        (invalid?'起始日期不能晚于结束日期':rows.length?'没有符合条件的记录':'还没有投递记录')+'</h3><p>'+
-        (rows.length?'可以切换进度或清除筛选，再查看其他记录。':'点击上方「同步 BOSS 历史投递」导入曾主动沟通的岗位，也可以手动添加其他渠道的记录。')+
-        '</p><button class="btn" data-empty>'+ (rows.length?'清除筛选':'手动添加第一条')+'</button></div>';
+        (invalid?'起始日期不能晚于结束日期':hasRows?'没有符合条件的记录':'还没有投递记录')+'</h3><p>'+
+        (hasRows?'可以切换进度或清除筛选，再查看其他记录。':'点击上方「同步 BOSS 历史投递」导入曾主动沟通的岗位，也可以手动添加其他渠道的记录。')+
+        '</p><button class="btn" data-empty>'+ (hasRows?'清除筛选':'手动添加第一条')+'</button></div>';
       return;
     }
     $('wbList').innerHTML = '<table><thead><tr><th class="check-cell"><input type="checkbox" id="wbAll" aria-label="选择本页"></th>'+
@@ -94,29 +89,46 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     $('wbAll').checked = count===chunk.length;
     $('wbAll').indeterminate = count>0 && count<chunk.length;
     const pager = (number,text,off=false)=>'<button data-go="'+number+'"'+(off?' disabled':'')+'>'+text+'</button>';
-    $('wbPager').innerHTML = '<span>共 '+visible.length+' 条'+(selected.size?' · 已选 '+selected.size+' 条':'')+'</span>'+
+    $('wbPager').innerHTML = '<span>共 '+result.total+' 条'+(selected.size?' · 已选 '+selected.size+' 条':'')+'</span>'+
       (pages<=1?'':'<div class="pages">'+pager(1,'首页',page===1)+pager(page-1,'上一页',page===1)+
       '<span>'+page+' / '+pages+'</span>'+pager(page+1,'下一页',page===pages)+pager(pages,'末页',page===pages)+'</div>');
   }
-  function reset() {
+  function clearFilters() {
     for (const id of Object.values(filters)) $(id).value = id==='wbSort' ? 'updated' : '';
     scope='all';
     page=1;
     selected.clear();
-    render();
   }
-  async function open() {
+  function reset() { clearFilters(); return open(); }
+  async function open(key) {
+    clearTimeout(debounce);
     const current = ++request;
+    $('wbList').inert=true;
     $('wbReload').disabled = true;
+    $('wbStats').disabled = $('wbExport').disabled = true;
     try {
-      const data = await api('workbench');
+      const filters=settings();
+      const chosen=[...selected];
+      const data = await api('workbench',{action:'page',filters,page,selected:chosen,key});
       if (current !== request) return;
-      rows = data.rows;
+      result=data;
       populate();
+      if (filters.channel!==$('wbChannel').value || filters.jobType!==$('wbType').value ||
+          filters.stage!==$('wbStage').value) return open(key);
+      const allowed=new Set(data.matches);
+      for(const id of chosen) if(!allowed.has(id)) selected.delete(id);
+      page=data.page;
+      chunk=data.rows;
       render();
       showImport(data.importStatus);
       if (!$('workbench').hidden) alertUser(data.warning,'workbench-files');
-    } finally { if (request===current) $('wbReload').disabled=false; }
+      return data;
+    } finally {
+      if (request===current) {
+        $('wbReload').disabled=false;
+        $('wbList').inert=false;
+      }
+    }
   }
   let syncJob, dismissed, timer, generation=0;
   function showImport(job) {
@@ -133,7 +145,7 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     $('wbStopSync').hidden = !running;
     $('wbStopSync').disabled = !!job.cancelling;
     $('wbUsePartial').hidden = $('wbDiscardPartial').hidden = !pending;
-    $('wbImported').hidden = job.state !== 'done' || !rows.some(r=>r.imported && !r.archived);
+    $('wbImported').hidden = job.state !== 'done' || !result?.overview.imported;
     $('wbSyncLogin').hidden = job.state !== 'failed' || !/登录 BOSS|登录态失效|扫码/.test(job.reason);
     $('wbSyncTrace').hidden = !job.trace || !(job.state === 'failed' || job.state === 'interrupted' || job.counts?.readErrors);
     $('wbHideSync').hidden = running || pending;
@@ -215,17 +227,19 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       } finally { button.disabled=false; }
     });
   }
-  function exportRows() {
-    const chosen = visible.filter(r=>!selected.size || selected.has(r.key));
+  async function exportRows() {
+    const {count,csv}=await api('workbench',{action:'export',filters:settings(),selected:[...selected]});
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([workbenchCsv(chosen)],{type:'text/csv;charset=utf-8'}));
-    a.download = '投递工作台-'+localDay()+'-'+chosen.length+'条.csv';
+    a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    a.download = '投递工作台-'+localDay()+'-'+count+'条.csv';
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-    toast('已导出 '+chosen.length+' 条投递记录，可用 Excel 打开');
+    toast('已导出 '+count+' 条投递记录，可用 Excel 打开');
   }
-  function analyze() {
-    const info = insights(visible);
+  async function analyze() {
+    const stamp=request;
+    const {info}=await api('workbench',{action:'analyze',filters:settings()});
+    if (stamp!==request || $('workbench').hidden || $('dialog').open) return;
     const rate = n=>info.total ? (100*n/info.total).toFixed(1)+'%' : '—';
     const list = (label,pairs)=>'<h3>'+label+'</h3>'+(pairs.length?pairs.map(([key,n])=>
       '<div class="wb-breakdown"><span>'+esc(key)+'</span><strong>'+n+'</strong></div>').join(''):'<p>暂无相关记录</p>');
@@ -266,7 +280,7 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
         '这条记录不计入投递分析。</div>'+timeline(row),'',true);
       return;
     }
-    const common = unique([...channels,...rows.filter(r=>r.manual).map(r=>r.channel)]).filter(s=>s!=='__custom');
+    const common = unique([...channels,...(result?.manualChannels || [])]).filter(s=>s!=='__custom');
     const editable = row.manual || row.imported;
     const manual = editable ? '<div class="wb-grid">'+
       label('公司名称 *',input('company',row.company,'required maxlength="120" placeholder="公司或机构名称"'))+
@@ -350,11 +364,11 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       try {
         await api('workbench/save',payload);
         if (form.isConnected && $('dialog').open) closeDialog();
-        await open();
-        if (creating) reset();
-        else if (archiveOnly) {scope=payload.archived?'archived':'all';page=1;render();}
+        if (creating) clearFilters();
+        else if (archiveOnly) {scope=payload.archived?'archived':'all';page=1;}
+        const updated=await open(row.key);
         toast(archiveOnly?(payload.archived?'已归档，可在「已归档」中恢复':'已恢复记录'):
-          creating?'已添加到投递工作台':visible.some(r=>r.key===row.key)?'已保存投递进度':'已保存，该记录已移出当前筛选范围');
+          creating?'已添加到投递工作台':updated?.includesKey!==false?'已保存投递进度':'已保存，该记录已移出当前筛选范围');
       } finally {
         saving=saveButton.disabled=false;
         if (archiveButton) archiveButton.disabled=false;
@@ -379,8 +393,8 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     else showImport(status);
   });
   click('wbHideSync',()=>{ dismissed=syncJob.id; $('wbSync').hidden=true; });
-  click('wbImported',()=>{ reset(); $('wbOrigin').value='imported'; $('wbExtra').hidden=false;
-    $('wbMore').setAttribute('aria-expanded','true'); render(); });
+  click('wbImported',()=>{ clearFilters(); $('wbOrigin').value='imported'; $('wbExtra').hidden=false;
+    $('wbMore').setAttribute('aria-expanded','true'); return open(); });
   click('wbReload',async()=>{ await open(); toast('已刷新本机投递记录'); });
   click('wbStats',analyze);
   click('wbExport',exportRows);
@@ -393,7 +407,7 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
     else if ($('wbSort').value==='next') $('wbSort').value='updated';
     page=1;
     selected.clear();
-    render();
+    return open();
   });
   click('wbMore',()=>{
     $('wbExtra').hidden=!$('wbExtra').hidden;
@@ -403,17 +417,22 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
   for (const id of Object.values(filters)) listen($(id),id==='wbQuery'?'input':'change',()=>{
     if (id==='wbStage' && scope!=='archived') scope='all';
     page=1;
-    render();
+    if (id!=='wbQuery') return open();
+    ++request;
+    $('wbList').inert=true;
+    clearTimeout(debounce);
+    $('wbStats').disabled=$('wbExport').disabled=true;
+    debounce=setTimeout(()=>open().catch(err=>alertUser(err.message,'workbench-files')),180);
   });
-  click('wbPager',e=>{
+  click('wbPager',async e=>{
     const button=e.target.closest('[data-go]');
     if (!button) return;
     page=Number(button.dataset.go);
-    render();
+    await open();
     $('workbench').scrollIntoView({block:'start'});
   });
-  click('wbList',e=>{
-    if (e.target.closest('[data-empty]')) return rows.length ? reset() : edit();
+  click('wbList',async e=>{
+    if (e.target.closest('[data-empty]')) return result.overview.all+result.overview.archived ? reset() : edit();
     const tr=e.target.closest('[data-row]');
     if (e.target.id==='wbAll') {
       for (const row of chunk) e.target.checked ? selected.add(row.key) : selected.delete(row.key);
@@ -421,7 +440,12 @@ export function createWorkbench({api,toast,alertUser,listen,click,modal,closeDia
       const row=chunk[Number(tr.dataset.row)];
       if (e.target.closest('.check-cell')) selected.has(row.key) ? selected.delete(row.key) : selected.add(row.key);
       else if (e.target.closest('.bookmark')) toggleFavorite(originalJob(row));
-      else return edit(row);
+      else {
+        const stamp=request;
+        const detail=await api('workbench',{action:'detail',key:row.key});
+        if (stamp===request && !$('workbench').hidden && !$('dialog').open) edit(detail.row);
+        return;
+      }
     } else return;
     render();
   });

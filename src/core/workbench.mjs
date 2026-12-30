@@ -10,7 +10,7 @@ const check = (ok, message) => { if (!ok) throw new WorkbenchError(message); };
 const directory = env => join(dataDir(env),'workbench');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const manualKey = key => typeof key === 'string' && key.startsWith('manual-') && uuid.test(key.slice(7));
-const bossKey = id => 'boss-' + createHash('sha256').update(id).digest('hex');
+export const bossKey = id => 'boss-' + createHash('sha256').update(id).digest('hex');
 const jobUrl = id => 'https://www.zhipin.com/job_detail/' + encodeURIComponent(id) + '.html';
 const file = (env,key) => join(directory(env),key + '.json');
 
@@ -140,9 +140,10 @@ function fromBoss(job) {
     appliedOn:localDay(new Date(job.updatedAt)), archived:false, events:[] };
 }
 
-export function listWorkbench(env,jobs,onDamaged) {
+export function listWorkbench(env,jobs,onDamaged,keys) {
   const savedRows = withDatabase(env,db => {
-    if (db) return db.prepare(records).all();
+    if (db) return keys ? db.prepare(records+' WHERE w.id IN (SELECT value FROM json_each(?))').all(JSON.stringify(keys))
+      : db.prepare(records).all();
     try {
       return readdirSync(directory(env)).filter(name=>name.endsWith('.json')).map(name=>({id:name.slice(0,-5)}));
     } catch (err) { if (err.code !== 'ENOENT') throw err; return []; }
@@ -159,7 +160,7 @@ export function listWorkbench(env,jobs,onDamaged) {
     try { saved = row.body === undefined ? read(env,key,null) : decode(key,row); }
     catch (err) {
       if (!(err instanceof WorkbenchError) || !onDamaged) throw err;
-      onDamaged(err.message);
+      onDamaged(err.message,key);
       rows.delete(key);
       continue;
     }
@@ -186,7 +187,11 @@ export function saveWorkbench(env,data,history) {
     const build = () => {
       const old = read(env,key,db);
       if (!manual) {
-        const job = history().find(j => j.id && bossKey(j.id) === key);
+        const indexed = old?.jobId || db?.prepare('SELECT job FROM workbench_index WHERE id=?').get(key)?.job;
+        // The hint only narrows the lookup. Recheck the source receipt in the
+        // same write transaction, never authorize edits from the index.
+        const job = history(indexed && bossKey(indexed)===key ? [indexed] : undefined)
+          .find(j => j.id && bossKey(j.id) === key);
         check(job ? ['applied','interview'].includes(job.status) : old?.imported,
           '该 BOSS 记录尚未确认投递或已变化，请刷新后核实');
       }

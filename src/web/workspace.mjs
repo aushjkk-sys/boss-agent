@@ -9,7 +9,7 @@ import { EXCLUSION_KEYS } from '../core/exclusions.mjs';
 import { readCityCache } from '../core/city.mjs';
 import { getDailyUsage } from '../core/safety.mjs';
 import { trackedHistory, loadTracker } from '../core/tracker.mjs';
-import { DEFAULT_TYPE_MODE, TYPE_MODES, typeMode, typeReason } from './job-types.js';
+import { combinedHiringTypes, DEFAULT_TYPE_MODE, TYPE_MODES, typeMode, typeReason } from './job-types.js';
 
 export class InputError extends Error {}
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -179,6 +179,8 @@ function batch(id, kind, time, payload) {
 // Respect an existing report classification. A missing type is not a refusal.
 export function typeHints(job, prefs) {
   const strict = prefs?.jobTypeMode === 'strict';
+  const combined = combinedHiringTypes(job);
+  if (combined.length) return combined;
   if (job.analysis && (strict || job.analysis.jobTypes.length)) return job.analysis.jobTypes;
   // An internship often carries a generic 在校/应届 experience label.
   if (/实习/.test(job.title)) return ['实习'];

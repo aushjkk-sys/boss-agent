@@ -7,7 +7,7 @@ import { createTaskCenter } from '../src/web/task-center.mjs';
 import { createTaskStore } from '../src/web/task-store.mjs';
 import { readApplicationDetail } from '../src/web/applications.mjs';
 import { readDiagnostics } from '../src/core/diagnostics.mjs';
-import { taskConfig, taskCard, filterCard, settingsFor } from '../src/web/task-rules.mjs';
+import { taskConfig, taskCard, filterCard, decisionReason, settingsFor } from '../src/web/task-rules.mjs';
 import { startWeb } from '../src/web/server.mjs';
 import { loadTracker, markJobStatus } from '../src/core/tracker.mjs';
 import { withApplyLock } from '../src/core/apply-lock.mjs';
@@ -684,6 +684,22 @@ test('同一批岗位切换类型模式，宽松只保留未知或匹配，明�
     assert.equal(row.counts['招聘类型不符'],done.counts.typeConflict);
     assert.equal(row.counts['招聘类型未标明'],done.counts.typeUnknown);
     assert.ok(!Object.hasOwn(row.counts,'招聘类型不符或未标明'));
+  }
+});
+
+test('实习与校招并列时任一类型可投，纯实习的在校/应届经验栏不触发校招',()=>{
+  const card = title => taskCard(raw('mixed',{title,exp:'在校/应届'}));
+  for (const jobTypeMode of ['strict','loose','smart']) {
+    for (const type of ['校招','实习','社招']) {
+      const config=taskConfig({...params,prefs:{...params.prefs,jobTypes:[type],jobTypeMode}});
+      for (const title of ['JAVA开发工程师（校招/实习）','Java-校招实习转正','Java 实习 / 校园招聘','Java 实习+秋招']) {
+        const expected = type==='社招' ? '招聘类型不符' : '';
+        assert.equal(filterCard(card(title),config,{city:'杭州'}),expected);
+        assert.equal(decisionReason({matches:true,types:['实习']},config.prefs,card(title)),expected);
+        assert.match(decisionReason({matches:false,types:['实习']},config.prefs,card(title)),/方向不符/);
+      }
+      assert.equal(filterCard(card('Java开发实习生（27届）'),config,{city:'杭州'}),type==='实习'?'':'招聘类型不符');
+    }
   }
 });
 

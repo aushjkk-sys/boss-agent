@@ -6,6 +6,18 @@ export const DEFAULT_TYPE_MODE = 'loose';
 export const TYPE_CONFLICT = '招聘类型不符';
 export const TYPE_UNKNOWN = '招聘类型未标明';
 
+// Only explicit recruiting labels count here. 在校/应届 is also the
+// platform's generic experience field for internship-only listings.
+export function combinedHiringTypes(job) {
+  if (!/实习/.test(job?.title)) return [];
+  const text = [job.title,...(job.tags || [])].join(' ');
+  const campus = [];
+  if (/校招|校园招聘/.test(text)) campus.push('校招');
+  if (/春招|春季招聘/.test(text)) campus.push('春招');
+  if (/秋招|秋季招聘/.test(text)) campus.push('秋招');
+  return campus.length ? ['实习',...campus] : [];
+}
+
 export function typeMode(prefs) {
   return prefs?.jobTypes?.length ? prefs.jobTypeMode ?? DEFAULT_TYPE_MODE : 'off';
 }

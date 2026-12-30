@@ -8,7 +8,7 @@ import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
 import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
-import { typeMode, typeReason } from './job-types.js';
+import { combinedHiringTypes, typeMode, typeReason } from './job-types.js';
 
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
 const normalize = s => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '');
@@ -155,6 +155,8 @@ export function decisionReason(result, prefs, card) {
   check(typeof result?.matches === 'boolean', 'AI 判断结果无效，本轮已停止');
   const types = checkedTypes(result);
   if (!result.matches) return 'AI 判断岗位方向不符';
+  const combined = combinedHiringTypes(card);
+  if (combined.length) return typeReason(prefs, [...types,...combined], true);
   // Never discard explicit evidence on the card merely because the JD returned no type.
   return typeReason(prefs, !types.length && typeMode(prefs) !== 'strict' ? typeHints(card, prefs) : types, true);
 }

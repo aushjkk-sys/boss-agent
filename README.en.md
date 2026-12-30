@@ -15,7 +15,7 @@ Filter jobs, preview applications, follow up with recruiters and track interview
 - **Filter and review** by location, salary, hiring type and recruiter activity. Exclude companies, locations, industries or terms. Review a shortlist or set up a background search with deduplication.
 - **Follow up by round** using the conversation initiator, reply history and waiting time. Preview recipients, templates and optional images before confirming.
 - **Track your search** by importing BOSS conversations you started or adding applications from other channels. The import skips existing records and sends no messages. Record interviews, offers and rejection reasons, then export a filtered CSV.
-- **Choose where AI helps** with editable keyword suggestions, job description review or greetings. Use local rules, a compatible API, a local model or an external agent.
+- **Choose where AI helps** with editable search queries, separate role filters, job description review or greetings. One click expands a single query into multiple searches. Use local rules, a compatible API, a local model or an external agent.
 
 | [Task center](docs/images/task-plan.png) | [Recruiter follow-ups](docs/images/followups.png) |
 | --- | --- |

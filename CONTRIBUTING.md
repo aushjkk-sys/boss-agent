@@ -20,14 +20,17 @@
 
 ## 本地开发与测试
 
-1. 在 Gitee 上 Fork 仓库，克隆自己的副本。使用 Node.js 20 或以上版本，推荐 Node.js 24 以覆盖内置 SQLite。项目运行和测试无需安装第三方 npm 依赖。
+1. 在 Gitee 上 Fork 仓库，克隆自己的副本。推荐使用 Node.js 24 以覆盖内置 SQLite。用 Node.js 20.10 及更高的 20.x 版本检查旧 JSON 模式。项目运行和测试无需安装第三方 npm 依赖。
 2. 在项目根目录新建分支，先运行测试。下面的示例使用 PowerShell。
 
 ```powershell
 git switch -c fix/short-description
 node --version
 node --test
+npm.cmd run test:compat
 ```
+
+   兼容性检查只使用临时目录，核对工作台历史、待核实记录、重复消息保护和旧文件内容。电脑上有多个 Node 时，可以在项目根目录运行 `node scripts/check-compat.mjs "D:\node20\node.exe" "D:\node22\node.exe"`，把示例路径换成实际文件。脚本会同时使用当前 Node。只有旧版本时会明确提示哪些迁移检查已跳过。
 
 3. 手动查看管理台时，使用独立的数据目录和端口。下面的环境变量只对当前窗口及其子进程生效。按 `Ctrl+C` 停止服务，关闭该窗口前记下临时目录位置，便于自行清理。
 

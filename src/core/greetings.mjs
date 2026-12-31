@@ -34,8 +34,8 @@ function checkSequence(items, intervalSeconds) {
   if (!Array.isArray(items) || items.length < 2 || items.length > 3 || new Set(items).size !== items.length) {
     throw new GreetingError('组合发送需选择 2 至 3 条不同的模板');
   }
-  if (!Number.isInteger(intervalSeconds) || intervalSeconds < 3 || intervalSeconds > 60) {
-    throw new GreetingError('发送间隔应为 3 至 60 秒的整数');
+  if (!Number.isInteger(intervalSeconds) || intervalSeconds < 0 || intervalSeconds > 60) {
+    throw new GreetingError('组合消息间隔应为 0 至 60 秒的整数');
   }
 }
 

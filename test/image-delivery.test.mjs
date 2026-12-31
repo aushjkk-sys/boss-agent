@@ -233,6 +233,10 @@ test('首次沟通只衔接同账号、同招聘者、同岗位的最新招呼�
   assert.match(changed.reason,/账号/);
   const paused = await attachAfterContact({...opts,canSend:()=>false});
   assert.equal(paused.status,'skipped');
+  const replied = await attachAfterContact({...opts,draft:{...opts.draft,intervalSeconds:0},
+    wait:async()=>assert.fail('0 秒不额外等待'),
+    inbox:async()=>({identity:args.identity,items:[{...one,direction:'incoming'}]})});
+  assert.equal(replied.status,'skipped');
   let reads = 0;
   const sent = await attachAfterContact({...opts,inbox:async()=>({identity:args.identity,items:reads++ ? [one] : []}),
     deliver:async ({reserve,expected})=>{assert.equal(expected.title,'岗位');reserve();return ack;}});

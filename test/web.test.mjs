@@ -171,12 +171,16 @@ test('组合模式按所选顺序预览并保存，拒绝错误配置和过期�
   assert.deepEqual(preview.messages, ['您好，想应聘Java 后端工程师。', '我在杭州求职。', '能聊聊吗？']);
   assert.equal(preview.intervalSeconds, 7);
   assert.equal(existsSync(join(home, 'greetings.json')), false);
-  for (const patch of [{ sequence:[1, 1] }, { sequence:[0] }, { intervalSeconds:0 }]) {
+  for (const patch of [{ sequence:[1, 1] }, { sequence:[0] }, { intervalSeconds:-1 }, { intervalSeconds:'' }]) {
     await api('greetings/save', { version, settings:{ ...settings, ...patch } }, 400);
   }
   await api('greetings/save', { version, settings });
   await api('greetings/save', { version, settings:{ ...settings, sequence:[0, 2] } }, 400);
   assert.deepEqual((await api('greetings')).settings, settings);
+  const zero = { ...settings, intervalSeconds:0 };
+  assert.equal((await api('greetings/preview', { settings:zero })).intervalSeconds, 0);
+  await api('greetings/save', { version:(await api('greetings')).version, settings:zero });
+  assert.deepEqual((await api('greetings')).settings, zero);
   assert.equal(existsSync(join(home, 'tracker.json')), false);
 });
 

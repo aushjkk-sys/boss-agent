@@ -376,7 +376,7 @@ const combination = { mode: 'sequence', provider: 'agent', intervalSeconds: 5,
 test('读取组合招呼配置时保留原来设定的间隔', t => {
   const env = local(t);
   const path = join(env.BOSS_JOB_HOME,'greetings.json');
-  for (const intervalSeconds of [3,4,5,12,60]) {
+  for (const intervalSeconds of [0,1,2,3,4,5,12,60]) {
     const stored = JSON.stringify({ ...combination,intervalSeconds });
     writeFileSync(path,stored);
     assert.equal(loadGreetingSettings(env).intervalSeconds,intervalSeconds);
@@ -396,7 +396,7 @@ test('组合发送按选择顺序渲染，配置校验不允许重复、越界�
   for (const sequence of [[], undefined, [0], [2, 0, 2], [1, 0, 2, 3], [-1, 0], ['1', 0], [0, 3], [0, 1.5]]) {
     assert.throws(() => validateGreetingSettings({ ...combination, sequence }));
   }
-  for (const intervalSeconds of [null, 2, 61, 4.5, '5', NaN]) {
+  for (const intervalSeconds of [null, '', false, -1, 61, 4.5, '0', '5', NaN]) {
     assert.throws(() => validateGreetingSettings({ ...combination, intervalSeconds }), /间隔/);
   }
   for (const templates of [['在{城市}', '在 杭州'], ['13800', '000000'], ['请问{岗位}', '另一条']]) {
@@ -454,6 +454,31 @@ test('详情页按钮暂时消失、弹窗迟到时只读等待，收到“送�
   assert.equal(result.aborted,false,result.abortReason);
   assert.equal(f.sent.length,2);
   assert.equal(f.delays.filter(d=>d===450).length,1);
+});
+
+test('组合间隔允许 0～60 秒，只在回执确认后等待，回执不明立即停止', async () => {
+  const messages = ['您好，想了解这个岗位。', '团队主要负责哪些项目？', '期待回复。'];
+  for (const intervalSeconds of [0,1,2,60]) {
+    const events = [];
+    await sendInitialGreeting({
+      sequence:{messages,intervalSeconds},
+      wait:async ms => events.push(ms),
+      chatPart:async ({text}) => { events.push(text); await Promise.resolve(); },
+      onConfirmed:count => events.push('确认' + count),
+    });
+    const gap = intervalSeconds ? [intervalSeconds * 1000] : [];
+    assert.deepEqual(events, [messages[0],'确认1',...gap,messages[1],'确认2',...gap,messages[2],'确认3']);
+  }
+  const attempts = [];
+  await assert.rejects(sendInitialGreeting({
+    sequence:{messages,intervalSeconds:0},
+    wait:async () => assert.fail('0 秒无需等待'),
+    chatPart:async ({text}) => {
+      attempts.push(text);
+      if (attempts.length === 2) throw new Error('回执不明');
+    },
+  }), err => err.confirmedCount === 1 && /回执不明/.test(err.message));
+  assert.deepEqual(attempts, messages.slice(0,2));
 });
 
 test('同一首聊框连续发送两条或三条，逐条核实，每位招聘者只计一次投递', async t => {

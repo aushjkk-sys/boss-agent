@@ -387,7 +387,7 @@ export async function sendInitialGreeting(options) {
   const previous = [];
   try {
     for (const text of messages) {
-      if (previous.length) await (options.wait || sleep)(intervalSeconds * 1000);
+      if (previous.length && intervalSeconds > 0) await (options.wait || sleep)(intervalSeconds * 1000);
       await send({ ...options, text }, { token, previous });
       previous.push(text);
       options.onConfirmed?.(previous.length, messages.length);

@@ -21,7 +21,7 @@ export async function attachAfterContact({ env, job, draft, startedAt, now, iden
     guard();
     const key = contactRecruiterKey(job,env);
     if (!key) throw new FollowupSkip('无法核实招聘者，未发送图片');
-    if (draft.intervalSeconds) await wait(draft.intervalSeconds * 1000);
+    if (draft.intervalSeconds > 0) await wait(draft.intervalSeconds * 1000);
     let target, account;
     for (let i = 0; i < 3; i++) {
       if (i) await wait(800);

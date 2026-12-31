@@ -4,6 +4,7 @@ import { typeModeHint, typeSummary, unfiltered } from './job-types.js';
 import { chosenImage, imageReview } from './resume-image.js';
 import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 import { platformAction, wirePlatformAction } from './platform-greeting.js';
+import { checkPreviewSpeed, speedLabel, speedPicker, speedSummary, timingLabel } from './apply-speed.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 智能' };
@@ -69,12 +70,14 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       (state.selected.size ? '已勾选 ' : '全部符合条件的 ') + ids.length + ' 个岗位</strong>' +
       '<span id="applyQuota">正在核对投递记录…</span></div><label>本次最多 <input id="applyLimit" aria-label="本次投递上限" ' +
       'type="number" min="1" max="' + ids.length + '" step="1" placeholder="全部"> 个</label></div>' +
+      '<fieldset id="applySpeed"></fieldset>' +
       (data.prefs.activeStatus || data.prefs.activeDays ? '<p>招聘者须满足「' + esc(activityLabel(data.prefs)) + '」，投递时以最新详情为准，无法核实时跳过。</p>' : '') +
       '<label class="picture-choice"><input type="checkbox" id="applyImage" autocomplete="off">本次在招呼确认后追加图片简历</label>' +
       '<div id="applyPreview" aria-live="polite"></div></section>',
       '<div id="applyHint" role="status"></div><button class="btn" id="applyCancel">取消</button>' +
       '<button class="btn primary" id="applyConfirm" disabled>核对名单中…</button>');
     const dialog = $('dialog'), limit = $('applyLimit'), body = $('applyPreview'), confirm = $('applyConfirm');
+    const speedRoot = $('applySpeed'), speed = speedPicker(speedRoot);
     const current = () => epoch === dialogId && dialog.open && limit.isConnected;
     const hint = $('applyHint');
     click('applyCancel', closeDialog);
@@ -91,20 +94,21 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       try {
         const image = await chosenImage(api,$('applyImage').checked);
         if (!current() || stamp !== sequence) return;
-        const result = await call('preview', { ...data, imageId:image?.id, limit:limit.value ? Number(limit.value) : undefined });
+        const result = await call('preview', { ...data, speed:speed.value, imageId:image?.id, limit:limit.value ? Number(limit.value) : undefined });
         if (!current() || stamp !== sequence) return;
+        checkPreviewSpeed(speed.value,result.speed);
         plan = result;
         updateUsage(plan.quota);
-        $('applyQuota').textContent = '每岗随机间隔 ' + plan.quota.applyIntervalSeconds.join('～') + ' 秒 · BOSS 提示上限时停止';
+        $('applyQuota').textContent = speedSummary(plan.speed) + ' · BOSS 提示上限时停止';
         body.innerHTML = (plan.demo ? '' : exceptionPreview(plan.policy)) + imageReview(plan.selected.length && !plan.demo ? image : null,
           '仅限本次新联系且已确认招呼的招聘者，每人一张。') + reviewList(plan);
         click('applySettings', () => { closeDialog(); return navigate('greetings'); });
         hint.textContent = plan.demo ? '回测数据仅供预演' : !plan.selected.length ? '没有可投递的岗位' :
           !plan.token ? '请先登录 BOSS，再重新预览' : image ? '将真实联系招聘者并尝试发送图片' : '将真实联系招聘者，不发图片';
-        confirm.textContent = plan.token ? '确认投递 ' + plan.selected.length + ' 个' : plan.demo ? '仅预演' : '确认投递';
+        confirm.textContent = plan.token ? (plan.speed === 'fast' ? '确认极速投递 ' : '确认投递 ') + plan.selected.length + ' 个' : plan.demo ? '仅预演' : '确认投递';
         confirm.disabled = !plan.token;
         wirePlatformAction(body, {api, scope:{source:'applications',token:plan.token},
-          controls:[confirm,limit,$('applyImage'),$('applySettings')], onError,clearError:clearDialog});
+          controls:[confirm,limit,speedRoot,$('applyImage'),$('applySettings')], onError,clearError:clearDialog});
       } catch (err) {
         if (current() && stamp === sequence) {
           $('applyQuota').textContent = '未能生成预览';
@@ -118,6 +122,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       clearTimeout(debounce);
       const stamp = ++sequence;
       plan = null;
+      $('applyQuota').textContent = '正在核对投递记录…';
       confirm.disabled = true;
       confirm.textContent = '确认投递';
       body.replaceChildren();
@@ -127,15 +132,17 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       debounce = setTimeout(() => load(stamp), 230);
     }
     listen(limit,'input',recheck);
+    listen(speedRoot,'input',recheck);
     listen($('applyImage'),'change',recheck);
     click('applyConfirm', async () => {
       if (submitting || !plan?.token || !current()) return;
       submitting = opening = true;
-      confirm.disabled = limit.disabled = $('applyImage').disabled = $('applyCancel').disabled = $('applySettings').disabled = true;
+      confirm.disabled = limit.disabled = speedRoot.disabled = $('applyImage').disabled = $('applyCancel').disabled = $('applySettings').disabled = true;
       confirm.textContent = '正在核对账号…';
       update();
       try {
-        const started = await call('start', { token:plan.token, confirm:true, imageId:plan.imageId });
+        checkPreviewSpeed(speed.value,plan.speed);
+        const started = await call('start', { token:plan.token, confirm:true, imageId:plan.imageId, speed:plan.speed });
         const proceed = current() && visible && state.view === 'jobs';
         if (current()) closeDialog();
         if (!proceed) {
@@ -171,7 +178,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     const sent = completed.filter(e => e.status === 'sent').length;
     const skipped = completed.filter(e => e.status === 'skipped').length;
     const current = entries.find(e => e.status === 'sending') || entries.find(e => e.status === 'waiting');
-    $('applyRunTitle').textContent = { running:'正在海投', paused:'海投已暂停', stopped:'海投已停止', done:'海投完成' }[job.state];
+    $('applyRunTitle').textContent = { running:'正在海投', paused:'海投已暂停', stopped:'海投已停止', done:'海投完成' }[job.state] + ' · ' + speedLabel(job.speed);
+    $('applyTiming').textContent = timingLabel(job.timing);
     const pending = completed.filter(e=>e.status === 'pending').length;
     const failed = completed.filter(e=>e.status === 'failed').length;
     const picturePending = completed.filter(e=>e.delivery?.image === 'pending').length;
@@ -179,7 +187,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
       (pending ? ' · 沟通待核实 ' + pending : '') + (failed ? ' · 未投递 ' + failed : '') +
       (picturePending ? ' · 图片待核实 ' + picturePending : '') + (exceptionSummary(job) ? ' · ' + exceptionSummary(job) : '');
     $('applyPause').hidden = $('applyStop').hidden = !live;
-    $('applyPause').innerHTML = icon(paused ? 'play' : 'pause',15) + (paused ? '继续投递' : '暂停');
+    $('applyPause').innerHTML = icon(paused ? 'play' : 'pause',15) + (paused ? (job.speed === 'fast' ? '继续极速投递' : '继续投递') : '暂停');
     $('applyPause').disabled = controlling || (paused && (working || inFlight));
     $('applyStop').disabled = controlling;
     $('applyClose').hidden = live || inFlight || working;
@@ -228,7 +236,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     if (delay > 0) {
       $('applyCountdown').textContent = Math.ceil(delay / 1000) + ' 秒后核对下一岗';
       timer = setTimeout(schedule,Math.min(delay,1000));
-    } else timer = setTimeout(() => step().catch(onError),80);
+    } else timer = setTimeout(() => step().catch(onError),0);
   }
   async function step() {
     if (!visible || controlling || inFlight || job?.state !== 'running') return;
@@ -258,7 +266,7 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     controlling = true;
     render();
     try {
-      const result = await call('control',{ runId:job.runId, action });
+      const result = await call('control',{ runId:job.runId, action, speed:job.speed });
       setJob(result);
     } catch (err) {
       if (job) job.state = 'paused';

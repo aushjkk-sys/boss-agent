@@ -8,6 +8,7 @@ import { chosenImage, imageReview } from './resume-image.js';
 import { transientError } from './feedback.js';
 import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 import { platformAction, wirePlatformAction } from './platform-greeting.js';
+import { checkPreviewSpeed, speedLabel, speedPicker, speedSummary, speedWarning, timingLabel } from './apply-speed.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 生成' };
@@ -43,6 +44,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
   state, prefs, updateUsage, split, fmt, outcome }) {
   const call = (action, data) => api('tasks/' + action, data);
   const activity = activityPicker('taskActivity','taskDays');
+  const speed = speedPicker($('taskSpeed'));
   const excluded = exclusionEditor($('taskExclusions'), split, true);
   setupTypePicker($('taskTypeMode'));
   let initialized = false, viewing = false, selected = '', editing = true, first = true;
@@ -322,6 +324,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     lastLocalGreeting = config.mode === 'ai' ? 'template' : $('taskMode').value;
     set('taskPages',config.pages);
     set('taskLimit',config.limit);
+    speed.reset();
     excluded.fill(p);
     set('taskKeywordSource',initialKeywordSource(config,data.defaults.modelAvailable));
     manualDirections = source() === 'local' && !!config.name &&
@@ -346,7 +349,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       p.directions = currentDraft()?.directions ?? split($('taskDirections').value);
       if (!p.directions.length && source() === 'manual') p.directions = terms;
     }
-    return { name:$('taskName').value.trim() || (auto + ' 海投').slice(0,60), prefs:p, mode:$('taskMode').value,
+    return { name:$('taskName').value.trim() || (auto + ' 海投').slice(0,60), prefs:p, mode:$('taskMode').value, speed:speed.value,
       searchSources, keywordSource:skip ? 'manual' : source(), limit:number('taskLimit'), pages:number('taskPages'), ai:!skip && $('taskAi').checked };
   }
   function fromPreferences() {
@@ -378,6 +381,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       value('招聘类型',typeSummary(p)) + value('薪资范围',salary)) +
       value('每组页数',config.pages ? config.pages + ' 页' : '自动翻到末页') +
       value('投递数量',config.limit ? '确认沟通 ' + config.limit + (config.onePerCompany ? ' 家' : ' 个') : '不限') +
+      value('投递速度',speedSummary(config.speed)) +
       value('去重规则',config.onePerCompany ? '旧任务每家公司限投 1 岗，复用条件新建可取消限制' :
         '同公司不同 HR 可分别投递，同一岗位或同一位 HR 不重复联系') +
       value('招呼语',modes[config.mode]) + value('岗位判断',unfiltered(p) ? '仅核实身份和去重' : config.ai ? 'AI + 本地条件' :
@@ -394,7 +398,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     $('taskSummaryTitle').textContent = editing ? '执行计划' : '本次设置';
     setHtml('taskSummary',scope(config,editing ? $('taskImage').checked : !!config.imageId) +
       '<div class="tc-footnote">' + icon('shield',17) +
-      '<span>后台自动翻页，投递间隔 8～15 秒。普通次数提醒自动确认，达到目标或平台上限即停止。</span></div>');
+      '<span>后台逐岗处理并自动翻页。普通次数提醒自动确认，达到目标或平台上限即停止。</span></div>');
     if (!editing) return;
     const enabled = ['taskMonths','taskActivity'].filter(id => $(id).value.trim()).length +
       Number($('taskSalary').value === 'overlap');
@@ -431,7 +435,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     if (other) controls = '<a class="btn" href="http://127.0.0.1:' + Number(task.port) + '/#tasks">到运行窗口操作</a>';
     else {
       if (task.state === 'running') controls += action('pause','暂停','pause');
-      if (task.state === 'paused' && !data.activeId) controls += action('resume','继续投递','play','primary');
+      if (task.state === 'paused' && !data.activeId) controls += action('resume',task.speed === 'fast' ? '继续极速投递' : '继续投递','play','primary');
       if (['running','pausing'].includes(task.state) || (task.state === 'paused' && !data.activeId)) {
         controls += action('stop','停止','stop');
       }
@@ -453,6 +457,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       '<progress aria-label="' + esc(progress.text) + '" max="' + progress.max + '" value="' + progress.value + '"></progress>' +
       '<div class="tc-row tc-current"><span role="status">' + esc(text) + '</span><small>已查 ' + c.pages +
       ' 页 · ' + esc(progress.detail) + '</small></div>' +
+      '<div class="tc-current">' + speedLabel(task.speed) + (task.timing ? ' · ' + timingLabel(task.timing) : '') + '</div>' +
       (typeStats ? '<div class="tc-current">' + esc(typeStats) + '</div>' : '') +
       (exceptionSummary(task) ? '<div class="tc-current">' + esc(exceptionSummary(task)) + '</div>' : '') +
       (c.pictures ? '<div class="tc-current">图片简历 · 已发 ' + esc(c.pictures.sent) + ' · 跳过 ' +
@@ -466,7 +471,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     return '<button data-id="' + esc(t.id) + '" aria-pressed="' +
       (!editing && t.id === data.task?.id) + '"><span class="tc-row"><b>' + esc(t.name) +
       '</b><span class="tc-badge" data-status="' + esc(t.state) + '">' + titles[t.state] +
-      '</span></span><small>' + fmt(t.created) + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>';
+      '</span></span><small>' + fmt(t.created) + (t.speed === 'fast' ? ' · 极速' : '') + ' · 已沟通 ' + t.counts.sent + (t.onePerCompany ? ' 家' : ' 个') + '</small></button>';
   }
   function draw() {
     if (!viewing || !data) return;
@@ -570,7 +575,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const uses = [config.ai && '逐岗判断会发送岗位方向、标题、经验和 JD 片段。',
       smart && !config.ai && '仅类型不明时发送标题、经验和 JD 片段给 AI 补判，仍无法确认则跳过。',
       config.mode === 'ai' && '生成招呼语会发送简历、岗位标题和 JD 片段，生成失败时使用备用模板。'].filter(Boolean);
-    return '<h3>' + esc(config.name) + '</h3>' + scope(config) +
+    return '<h3>' + esc(config.name) + '</h3>' +
+      (config.speed === 'fast' ? '<div class="notice warn">' + speedWarning + '</div>' : '') + scope(config) +
       (!smart || config.ai ? '<div class="notice' + (unfiltered(config.prefs) ? ' warn' : '') + '">' + esc(typeModeHint(config.prefs,config.ai)) + '</div>' : '') +
       (config.mode !== 'platform' ? '<p>自定义招呼须关闭 BOSS 自动招呼，发送前会再次核对。</p>' + platformAction() : '') +
       (remote ? '<div class="notice warn">投递时将调用 ' + esc(modelLabel) + '，可能产生费用。' + uses.join('') + '</div>' :
@@ -592,11 +598,13 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       const image = await chosenImage(api,$('taskImage').checked);
       const preview = await call('preview',{...input,imageId:image?.id});
       if (!viewing || stamp !== generation) return;
+      checkPreviewSpeed(speed.value,preview.config.speed);
       const copy = preview.templates.length ? '<h3>' + (preview.mode === 'sequence' ?
         '组合发送 · 每条至少间隔 ' + preview.interval + ' 秒' : preview.mode === 'ai' ? '备用模板' : '模板库 · 每岗随机选一条') +
         '</h3><ol class="tc-templates">' + preview.templates.map(s=>'<li>' + esc(s) + '</li>').join('') + '</ol>' : '';
-      confirmDialog('确认海投范围',exceptionPreview(preview.policy) + review(preview.config,image,preview.modelLabel) + copy,'确认启动海投',
-        () => call('start',{token:preview.token,confirm:true,imageId:image?.id}), {token:preview.token});
+      confirmDialog('确认海投范围',exceptionPreview(preview.policy) + review(preview.config,image,preview.modelLabel) + copy,
+        preview.config.speed === 'fast' ? '确认极速投递' : '确认启动海投',
+        () => call('start',{token:preview.token,confirm:true,imageId:image?.id,speed:preview.config.speed}), {token:preview.token});
     } finally {
       busy = false;
       summary();
@@ -715,10 +723,11 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       editing = true; selected = ''; fill(config); draw(); alertUser();
       $('taskName').focus(); return;
     }
-    const run = () => call('control',{ id,action,confirm:true,imageId:config.imageId });
+    const run = () => call('control',{ id,action,confirm:true,imageId:config.imageId,speed:config.speed });
     if (action === 'resume') {
       const image = await chosenImage(api,!!config.imageId,config.imageId);
-      if (viewing && !editing && data.task?.id === id) confirmDialog('确认继续投递',review(config,image),'继续投递',run,{id});
+      if (viewing && !editing && data.task?.id === id) confirmDialog('确认继续投递',review(config,image),
+        config.speed === 'fast' ? '继续极速投递' : '继续投递',run,{id});
     }
     else if (action === 'stop') confirmDialog('停止海投任务','<p>剩余岗位将不再投递，已发出的消息无法撤回。停止后可以复用条件新建任务。</p>','确认停止',run);
     else await operation(run);

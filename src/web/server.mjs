@@ -59,6 +59,7 @@ const assets = new Map([
   ['/job-types.js', ['job-types.js', 'text/javascript']],
   ['/tasks.css', ['tasks.css', 'text/css']],
   ['/applications.js', ['applications.js', 'text/javascript']],
+  ['/apply-speed.js', ['apply-speed.js', 'text/javascript']],
   ['/applications.css', ['applications.css', 'text/css']],
   ['/greetings.js', ['greetings.js', 'text/javascript']],
   ['/platform-greeting.js', ['platform-greeting.js', 'text/javascript']],

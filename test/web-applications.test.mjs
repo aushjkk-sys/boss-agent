@@ -385,6 +385,29 @@ test('预览、确认和每岗凭据只用一次，暂停恢复不重放，手�
   assert.equal(getDailyUsage(f.env,f.deps.now()).greets,2);
 });
 
+test('一键海投只在尝试开聊后等待，详情筛除、已沟通和开聊前异常均可直接继续',async t=>{
+  for (const skip of ['filtered','already_greeted','error','experience_mismatch']) {
+    const f=fixture(t,{options:{contact:async(job,o)=>{
+      if (job.id==='b') {
+        if (skip==='error') throw new ItemError('本岗位无法加载');
+        if (skip==='experience_mismatch') o.reserve();
+        return skip;
+      }
+      o.reserve();
+      return 'contacted';
+    }}});
+    const first=await f.app.next(await f.start());
+    assert.equal(first.delayMs,8000);
+    f.tick(first.delayMs);
+    const skipped=await f.app.next(first);
+    assert.equal(skipped.delayMs,skip==='experience_mismatch'?8000:0,skip);
+    f.tick(skipped.delayMs);
+    const done=await f.app.next(skipped);
+    assert.equal(done.state,'done');
+    assert.equal(done.entries[2].status,'sent');
+  }
+});
+
 test('Web 每岗独立取随机间隔，最长等待 15 秒，提前 1 毫秒不会处理下一岗', async t => {
   const samples = [1 - Number.EPSILON, 0.5, 0];
   const f = fixture(t, { options:{ random:() => samples.shift() } });

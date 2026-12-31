@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeApply, planApply } from '../src/core/apply.mjs';
@@ -98,6 +98,23 @@ test('批量投递遇到经历不匹配后按原间隔继续，同一岗位或�
   assert.deepEqual(result.results.map(r=>r.status),['skipped','skipped','skipped','greeted_default']);
   assert.match(result.results[0].reason,/工作经历不匹配/);
   assert.equal(result.quota.greets,2);
+});
+
+test('连续批量处理时一次开聊只等待一次，不因未点击的详情再次等待',async t=>{
+  const env={BOSS_JOB_HOME:mkdtempSync(join(tmpdir(),'bj-gap-'))};
+  t.after(()=>rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true}));
+  const events=[];
+  const result=await executeApply({env,getIdentity:async()=>'account',
+    candidates:['a','b','c','d'].map(id=>({id,title:'Java '+id,bossId:'boss-'+id,company:'测试'})),
+    delay:async()=>events.push('wait'),contact:async(job,o)=>{
+      events.push(job.id);
+      if (job.id==='b') return 'filtered';
+      if (job.id==='c') return 'already_greeted';
+      o.reserve();
+      return 'contacted';
+    }});
+  assert.equal(result.greetedCount,2);
+  assert.deepEqual(events,['a','wait','b','c','d']);
 });
 
 test('executeApply 遇到今日沟通上限立刻熔断停止', async () => {

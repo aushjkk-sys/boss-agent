@@ -424,6 +424,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       },
     });
     const entry = outcome.results[0];
+    // Capture this before clearing pending for images and isolated receipts.
+    // A post-click mismatch is a skip, but still counts as an attempt.
+    if (task.pending || entry?.status === 'pending') task.nextAt = now() + randomApplyDelayMs(random);
     if (entry?.imageStatus === 'not_started') {
       task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
       task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
@@ -458,7 +461,6 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
         }
         task.pending = false;
         task.queue.shift();
-        task.nextAt = now() + randomApplyDelayMs(random);
         log(task,now,label(card),note,'warn');
         return;
       }
@@ -506,7 +508,6 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     task.pending = false;
     task.counts.pending = task.priorPending || 0;
     task.queue.shift();
-    task.nextAt = now() + randomApplyDelayMs(random);
   }
   async function runStep(task) {
     if (current !== task || working || task.state !== 'running') return;
@@ -542,7 +543,6 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
           // job. Keep the original pending count visible after later successes.
           task.priorPending = task.counts.pending;
           task.pending = false;
-          task.nextAt = now() + randomApplyDelayMs(random);
         }
       }
     } finally {

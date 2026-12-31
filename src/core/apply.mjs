@@ -196,7 +196,7 @@ async function executeApproved({
     if (apiVersion && aiStatus(env).version !== apiVersion) throw new Error('AI 设置已变化，请重新预演');
   };
   let greetedCount = 0;
-  let hasAttempted = false;
+  let waitBeforeNext = false;
   let abortReason = '';
   for (const item of candidates) {
     let reserved = false, startedAt, imageStarted = false;
@@ -217,7 +217,12 @@ async function executeApproved({
         results.push({ id, status: 'skipped', reason: '已沟通或待核实' });
         continue;
       }
-      if (hasAttempted) await delay(randomApplyDelayMs());
+      // Consume each attempt's delay once. A filtered detail must not
+      // reinstate a delay already observed before reading that detail.
+      if (waitBeforeNext) {
+        await delay(randomApplyDelayMs());
+        waitBeforeNext = false;
+      }
       const verify = () => {
         verifySettings();
         if (picture) requireImage(env,picture.id);
@@ -234,7 +239,7 @@ async function executeApproved({
           startedAt = ts;
           reserveContact(job, env, ts, settings.mode === 'sequence' ? settings.sequence.length : undefined);
           reserved = true;
-          hasAttempted = true;
+          waitBeforeNext = true;
           record('apply.reserved','ok',{attempted:true});
           recordGreetUsage(1, env, ts, { warn });
         },

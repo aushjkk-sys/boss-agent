@@ -372,7 +372,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       record('applications.result','info',{result:entry.status,reason:entry.reason,confirmed:entry.confirmed});
       try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
       working = false;
-      nextAt = now() + randomApplyDelayMs(random);
+      if (reserved) nextAt = now() + randomApplyDelayMs(random);
       // Expire abandoned queues, without interrupting a long active batch.
       if (run.state === 'running' && !expired(run)) run.until = now() + 30 * minute;
     }

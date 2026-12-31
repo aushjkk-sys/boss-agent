@@ -683,6 +683,29 @@ test('仅使用明确筛选项，任务跳过失效、回测、未知身份、�
   for (const patch of [{ valid:false }, { simulationOnly:true }, { bossId:'' }, { id:'__proto__' }]) assert.equal(taskCard(raw('a',patch)),null);
 });
 
+test('普通任务跳过 26 个未开聊的详情不等待，已点击的工作经历提示仍有间隔', async t => {
+  const jobs = [...Array.from({length:26},(_,i)=>raw('skip'+i)),raw('old'),raw('clicked'),raw('sent'),raw('last')];
+  const f = fixture(t, {search:async()=>page(jobs),contact:async (job,o)=>{
+    if (job.id.startsWith('skip')) { o.onSkip('匿名代招，无法核实实际雇主'); return 'filtered'; }
+    if (job.id==='old') return 'already_greeted';
+    o.reserve();
+    return job.id==='clicked' ? 'experience_mismatch' : 'contacted';
+  }});
+  await f.start();
+  const done=await f.drain();
+  assert.equal(done.state,'done');
+  assert.equal(done.counts.attempted,3);
+  assert.equal(done.counts.sent,2);
+  assert.deepEqual(f.waits,[...Array(29).fill(0),8000,8000]);
+});
+
+test('普通任务在详情全部跳过后仍遵守翻页间隔',async t=>{
+  const f=fixture(t,{search:async({page:p})=>page([raw('skip'+p)],p===1),detail:async()=>null});
+  await f.start();
+  assert.equal((await f.drain()).counts.sent,0);
+  assert.deepEqual(f.waits,[0,0,2500,0]);
+});
+
 test('暂停保留页内进度和剩余间隔，另一进程接管后继续，不重搜已完成页，停止不可恢复', async t => {
   const f = fixture(t);
   const { id } = await f.start();
@@ -903,7 +926,7 @@ test('海投按整轮累计异常，成功不清零，暂停和重启后沿用�
   assert.deepEqual(f.sent.map(j=>j.id),['c']);
   assert.equal(exceptionStatus(f.env).due,true);
   assert.equal((await other.preview(params)).policy.unread,2);
-  assert.equal(f.waits[2],8000);
+  assert.deepEqual(f.waits,[0,0,0,0,8000]);
   assert.equal(exceptionStatus(f.env).total,2);
 });
 

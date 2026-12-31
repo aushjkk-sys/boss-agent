@@ -51,18 +51,21 @@ The Windows launcher and `node src/cli.mjs web --open` try ports 3721 through 37
 
 Data defaults to `~/.dsh-boss-job/`, configurable with `BOSS_JOB_HOME`. Back up the entire folder before moving it. Keys entered and saved in the dashboard are stored as plaintext. Depending on the AI feature, a provider may receive search terms, job descriptions or résumé excerpts. Remove sensitive information before sharing diagnostic details.
 
-## Live tests, December 28–30, 2026
+## Live tests, December 28–31, 2026
 
-The test account recorded **346 confirmed new contacts** and **62 follow-ups** in Beijing time. A receipt does not establish that a recruiter read the message or replied.
+The test account recorded **496 confirmed new contacts** and **62 follow-ups** in Beijing time. A chat receipt does not establish résumé delivery, a read or a reply.
 
 | Date | Scenario | Confirmed | Elapsed | Outcome |
 | --- | --- | --- | --- | --- |
+| Dec 31 | Nationwide Java internships, fast mode | 150 / 150 | 8 min 26 s | One dashboard run reached the target in six pages without a pause or restart. |
 | Dec 30 | Nationwide Java campus jobs | 144 / 150 | 47 min 13 s | First attempt stopped at login with zero contacts. A fresh run finished 100 pages without a restart. |
 | Dec 29 | Nationwide Agent internships | 120 / 150 | 31 min 20 s | Attempt 121 paused on a work experience warning. The run was never resumed. |
 | Dec 28 | Batch regression and exclusions | 60 + 20 | 24 min 09 s and 7 min 51 s | Eight regression batches and four exclusion runs. Two separate image tests also confirmed two contacts. |
 | Dec 28 | Follow-ups | 30 + 30 + 2 | 8 min 02 s, 7 min 42 s, 5 s and 6 s | Two no-reply batches plus two round transitions. |
 
-Both 150-job tests used ten manually supplied queries and the previous one-job-per-company limit. Neither tested automatic expansion or unfiltered applications. Of 120 internship descriptions reviewed, 99 were clear matches, 14 uncertain and 7 mismatches. Only 81 of 144 Java cards explicitly indicated campus hiring. The 96% completion figure measures progress toward the target. See the [detailed test notes in Chinese](docs/reference.md#week-20261228).
+On Dec 31 the only input was “Java实习”. AI expanded both search and filter terms. The original query returned 180 listings and met the target before either additional query ran. The run averaged 3.37 seconds per confirmed chat with zero scheduled wait time. Both “Java” and “实习” appeared in 145 of 150 titles (96.67%). Job descriptions were not individually verified. The dashboard dismissed a quota reminder at 120 and continued. No security challenge or rate limit appeared during this run. No 151st contact was attempted. Future runs may encounter restrictions.
+
+The Dec 29 and 30 tests each used ten manual queries and the previous one-job-per-company limit. The three runs used different search conditions, so their times cannot isolate the effect of fast mode. Of 120 Agent internship descriptions reviewed, 99 were clear matches, 14 uncertain and 7 mismatches. Only 81 of 144 Java cards explicitly indicated campus hiring. The 96% completion figure measures progress toward the target. See the [detailed test notes in Chinese](docs/reference.md#week-20261228).
 
 ## Project history and license
 

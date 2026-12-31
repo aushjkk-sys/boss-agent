@@ -11,13 +11,21 @@ test('实测记录与 README 逐行一致，区别历史投递、完成率和新
   const section = read('src/web/index.html').split('id="guide-week-20261228"')[1].split('</section>')[0];
   const rows = [...section.matchAll(/<tr><th scope="row">(.+?)<\/tr>/g)].map(([, cells]) =>
     [...('<th>' + cells).matchAll(/<t[hd]>([^<]+)<\/t[hd]>/g)].map(([, text]) => text));
-  assert.equal(rows.length,7);
+  assert.equal(rows.length,8);
+  assert.deepEqual(rows[0], ['12 月 31 日','全国 Java 实习 · 极速模式','150 / 150 岗',
+    '8 分 26 秒','Web 启动 1 次，搜了 6 页，未暂停或重启']);
   for (const values of rows) {
     assert.equal(values.length,5);
     assert.ok(readme.includes('| ' + values.join(' | ') + ' |'));
   }
+  for (const content of [readme,section,read('docs/reference.md').split('id="week-20261228"')[1]]) {
+    for (const marker of ['496 次新沟通','62 次 HR 跟进','只填「Java实习」','间隔等待 0 秒',
+      '145 / 150 个标题','标题命中率为 96.67%','未逐岗复核正文','未尝试第 151 次']) {
+      assert.ok(content.includes(marker),marker);
+    }
+  }
   for (const content of [readme,section]) {
-    for (const marker of ['346 次新沟通','62 次 HR 跟进','手填 10 组搜索词','96% 是目标完成率',
+    for (const marker of ['手填 10 组搜索词','96% 是目标完成率',
       '82.5%','67 个','8 个仅正文接受 Java','未新增投递']) assert.ok(content.includes(marker),marker);
   }
   for (const file of guides) {

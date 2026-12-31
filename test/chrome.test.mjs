@@ -75,6 +75,20 @@ test('findChrome 优先 CHROME_PATH 并在无 Chrome 时回退 Edge', () => {
   );
 });
 
+test('Windows 从自定义安装盘和注册表查找指定浏览器，仅接受本地同名程序',()=>{
+  const edge='D:\\应用 工具\\Edge\\msedge.exe';
+  const chrome='E:\\软件\\Google\\Chrome\\Application\\chrome.exe';
+  const checked=[];
+  const options={platform:'win32',env:{ProgramFiles:'E:\\软件'},exists:p=>{
+    checked.push(p);
+    return p===edge || p===chrome;
+  },registry:exe=>exe==='msedge.exe' ? ['\\\\host\\msedge.exe','D:\\run.exe',edge+' --other',edge] : []};
+  assert.equal(findChrome(options),chrome);
+  assert.equal(findChrome({...options,preferred:'edge'}),edge);
+  assert.ok(!checked.some(p=>p.startsWith('\\\\') || p.endsWith('run.exe') || p.includes('--other')));
+  assert.equal(findChrome({...options,preferred:'edge',registry:()=>[]}),chrome);
+});
+
 test('runtime 读写清', () => {
   const env = { BOSS_JOB_HOME: mkdtempSync(tmpdir() + '/bj-') };
   assert.equal(readRuntime(env), null);

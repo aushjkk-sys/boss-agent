@@ -92,6 +92,7 @@ async function jsonBody(req, limit = 1024 * 1024) {
 }
 
 function browserError(error) {
+  if (error?.code==='BROWSER_NOT_FOUND') return '无法使用指定的浏览器，请改选「自动」或检查浏览器安装和 CHROME_PATH 设置。原连接未更改。';
   if (error instanceof BrowserRuntimeError) return error.message;
   const msg = String(error?.message || '');
   if (/超时|timed? ?out/i.test(msg)) return '等待专用浏览器响应超时，请检查窗口是否打开、网络是否正常';
@@ -241,10 +242,10 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
     checkingConnection = read;
     return read;
   }
-  async function browser(name, params = {}, preferredBrowser) {
+  async function browser(name, params = {}, preferredBrowser, requireBrowser=false) {
     if (busy) throw new InputError('浏览器正在处理上一次操作，请稍后再试');
     busy = true;
-    try { return await handlers[name](params, { env, ...(preferredBrowser ? { preferredBrowser } : {}) }); }
+    try { return await handlers[name](params, { env, ...(preferredBrowser ? { preferredBrowser,requireBrowser } : {}) }); }
     catch (err) { failure(name,err); throw new InputError(browserError(err)); }
     finally {
       if (name === 'boss_login') checkingConnection = undefined;
@@ -494,8 +495,10 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
         if (route === '/api/login' && applications.status().activeRunId) {
           throw new InputError('一键海投正在使用专用浏览器，请先结束本轮再登录');
         }
+        const choice=route==='/api/login' ? data.browserChoice ?? 'auto' : 'auto';
+        if (!['auto','chrome','edge'].includes(choice)) throw new InputError('请选择自动、Chrome 或 Edge');
         const state = await (route === '/api/login'
-          ? withApplyLock(env, () => browser('boss_login', {}, preferredBrowser)).catch(err => {
+          ? withApplyLock(env, () => browser('boss_login', {}, choice==='auto' ? preferredBrowser : choice, choice!=='auto')).catch(err => {
             if (/^已有投递在执行/.test(err.message)) throw new InputError('专用浏览器正在处理其他任务，请等任务结束后再登录');
             throw err;
           }) : connection());

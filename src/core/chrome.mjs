@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import net from 'node:net';
-import { join } from 'node:path';
+import { win32 } from 'node:path';
 
 export const WINDOWS_EXCLUDED_PORT_RANGE = [9201, 9300];
 
@@ -14,32 +14,55 @@ export function browserKind(value) {
   return undefined;
 }
 
+const appPaths = new Map();
+function registeredBrowser(exe) {
+  if (process.platform!=='win32' || !process.env.SystemRoot) return [];
+  const cached=appPaths.get(exe);
+  if (cached && Date.now()-cached.at<60000) return cached.paths;
+  const paths=[];
+  const reg=win32.join(process.env.SystemRoot,'System32','reg.exe');
+  // Query only fixed App Paths. A registry command line, network path or
+  // renamed application must never be executed as a login browser.
+  for (const [hive,view] of [['HKCU',64],['HKLM',64],['HKCU',32],['HKLM',32]]) {
+    try {
+      const bytes=execFileSync(reg,['query',hive+'\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\'+exe,'/ve','/reg:'+view],
+        {windowsHide:true,timeout:800,stdio:['ignore','pipe','ignore']});
+      for (const encoding of ['utf-8','gbk']) {
+        const value=new TextDecoder(encoding).decode(bytes).match(/\bREG_SZ\s+([^\r\n]+)/i)?.[1].trim();
+        if (value) paths.push(value.replace(/^"([^"]+)"$/,'$1'));
+      }
+    } catch {} // Registry access can be restricted by policy.
+  }
+  appPaths.set(exe,{at:Date.now(),paths});
+  return paths;
+}
+
 /**
  * Locate a Chromium-based browser. CLI defaults to Chrome. Web login may
  * prefer Edge when the dashboard was opened there.
  * Honors `CHROME_PATH` when set and existing. Returns null when nothing is found,
  * so callers can print actionable hints instead of throwing.
  */
-export function findChrome({ platform = process.platform, env = process.env, exists = existsSync, preferred } = {}) {
+export function findChrome({ platform = process.platform, env = process.env, exists = existsSync, preferred,
+  registry = exists===existsSync ? registeredBrowser : ()=>[] } = {}) {
   const override = env && typeof env.CHROME_PATH === 'string' ? env.CHROME_PATH.trim() : '';
   if (override && exists(override)) return override;
 
   const candidates = [];
   if (platform === 'win32') {
-    candidates.push(
-      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    );
-    if (env?.LOCALAPPDATA) {
-      candidates.push(join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+    const roots = [...new Set([env?.ProgramW6432,env?.ProgramFiles,env?.['ProgramFiles(x86)'],
+      'C:\\Program Files','C:\\Program Files (x86)',env?.LOCALAPPDATA].filter(Boolean))];
+    for (const family of preferred==='edge' ? ['edge','chrome'] : ['chrome','edge']) {
+      const [dir,exe]=family==='edge' ? ['Microsoft\\Edge','msedge.exe'] : ['Google\\Chrome','chrome.exe'];
+      for (const root of roots) {
+        const path=win32.join(root,dir,'Application',exe);
+        if (exists(path)) return path;
+      }
+      for (const path of registry(exe)) {
+        if (/^[a-z]:\\[^"\r\n]+$/i.test(path) && win32.basename(path).toLowerCase()===exe && exists(path)) return path;
+      }
     }
-    candidates.push(
-      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    );
-    if (env?.LOCALAPPDATA) {
-      candidates.push(join(env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
-    }
+    return null;
   } else if (platform === 'darwin') {
     candidates.push(
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',

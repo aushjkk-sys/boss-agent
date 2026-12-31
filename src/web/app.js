@@ -242,7 +242,25 @@ async function refreshConnection(show = false) {
     $('check').classList.remove('spinning');
   }
 }
-async function login(force = false) {
+const browserChoiceKey='boss.loginBrowser';
+function savedBrowser() {
+  try {
+    const choice=localStorage.getItem(browserChoiceKey);
+    if (['chrome','edge'].includes(choice)) return choice;
+  } catch {}
+  return 'auto';
+}
+function chooseBrowser() {
+  if (state.busy || $('connect').disabled) return;
+  modal('选择登录浏览器',
+    '<label class="login-choice">BOSS 专用窗口<select id="loginChoice"><option value="auto">自动（优先使用当前浏览器）</option><option value="edge">Microsoft Edge</option><option value="chrome">Google Chrome</option></select></label>' +
+    '<p>只在此管理台记住选择。两个专用窗口的登录资料分别保留，切换后请核对 BOSS 账号。投递和跟进期间不能切换。</p>',
+    '<button class="btn" id="browserCancel">取消</button><button class="btn primary" id="browserOpen">打开登录窗口</button>');
+  $('loginChoice').value=savedBrowser();
+  click('browserCancel',closeDialog);
+  click('browserOpen',()=>login(true,$('loginChoice').value));
+}
+async function login(force = false, choice = savedBrowser()) {
   if (state.busy || $('connect').disabled) return;
   $('connect').disabled = true;
   try {
@@ -250,7 +268,9 @@ async function login(force = false) {
     // A click may beat the debounced focus check after a successful scan.
     // Check first so reopening the login page cannot interrupt that session.
     if (loginSync.needsCheck && (await loginSync.check()).loggedIn && !force) return toast('BOSS 登录状态正常');
-    const result = await api('login');
+    const result = await api('login',{browserChoice:choice});
+    if ($('dialog').open && $('loginChoice')) closeDialog();
+    try { localStorage.setItem(browserChoiceKey,choice); } catch {}
     if (result.loggedIn && (await refreshConnection())?.loggedIn) return toast('BOSS 登录状态正常');
     const name = browserName(result.browser);
     const target = name ? '专用 ' + name + ' 窗口' : '专用窗口';
@@ -652,6 +672,7 @@ function wire() {
     return initialConnection;
   }
   click('check',checkConnection);
+  click('chooseBrowser',chooseBrowser);
   click('connect',()=>initialConnection ? login() : checkConnection());
   click('close', closeDialog);
   click('dialog', e => { if (e.target === $('dialog')) closeDialog(); });

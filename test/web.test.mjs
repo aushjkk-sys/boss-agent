@@ -512,6 +512,23 @@ test('登录只采纳请求浏览器类型，屏蔽客户端路径，状态检�
   assert.equal(calls,1);
 });
 
+test('手动选择专用浏览器只传受支持的类型，找不到时不静默切换或暴露路径',async t=>{
+  const calls=[];
+  const {api}=await setup(t,{boss_login:async(args,ctx)=>{
+    calls.push(ctx.preferredBrowser);
+    assert.equal(ctx.requireBrowser,true);
+    assert.deepEqual(args,{});
+    if (ctx.preferredBrowser==='chrome') throw Object.assign(Error('private path'),{code:'BROWSER_NOT_FOUND'});
+    return {browserKind:'edge',port:9400};
+  }});
+  assert.deepEqual(await api('login',{browserChoice:'edge',chrome:'other.exe'}),{loggedIn:false,open:true,browser:'edge'});
+  assert.match((await api('login',{browserChoice:'chrome'},400)).error,/原连接未更改/);
+  for (const choice of ['D:\\test.exe','firefox',true,{}]) {
+    assert.match((await api('login',{browserChoice:choice},400)).error,/请选择/);
+  }
+  assert.deepEqual(calls,['edge','chrome']);
+});
+
 test('其他进程在投递时禁止切换登录窗口，仍可被动检查登录',async t=>{
   const {home,api}=await setup(t,{boss_login:()=>assert.fail('不能切换窗口'),
     boss_doctor:async()=>({devtoolsAlive:true,loggedIn:true,browserKind:'chrome'})});

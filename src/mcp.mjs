@@ -353,6 +353,9 @@ function compactDetailJob(j, jdMaxChars = 1500) {
 function requireChrome(ctx) {
   const chrome = (ctx.chrome && ctx.chrome.find) || findChrome;
   const chromePath = chrome({ env: envOf(ctx), preferred:ctx.preferredBrowser });
+  if (ctx.requireBrowser && browserKind(chromePath)!==ctx.preferredBrowser) {
+    throw Object.assign(new Error('未找到指定的专用浏览器，请改选自动或检查 CHROME_PATH'),{code:'BROWSER_NOT_FOUND'});
+  }
   if (!chromePath) throw new Error('未找到 Chrome 或 Edge：请安装 Google Chrome / Microsoft Edge，或设置 CHROME_PATH 环境变量');
   return chromePath;
 }

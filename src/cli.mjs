@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findChrome, waitForDevtools } from './core/chrome.mjs';
 import { startBrowserRuntime } from './core/node-runtime.mjs';
-import { ensureChrome, goto, hasLoginCookie, loginCookieValue, LOGIN_URL, pageRequiresLogin, readCookies, waitForNewLogin } from './core/auth.mjs';
+import { ensureChrome, goto, hasLoginCookie, inspectLogin, loginCookieValue, loginDescriptions, LOGIN_URL, readCookies, waitForNewLogin } from './core/auth.mjs';
 import { dataDir, jobsDir, profileDir, reportsDir } from './core/paths.mjs';
 import { readRuntime } from './core/runtime.mjs';
 import { openSession } from './core/session.mjs';
@@ -145,11 +145,16 @@ export const COMMANDS = {
       }
       let needsLogin = true;
       for (let i = 0; i < 5 && needsLogin; i++) {
-        needsLogin = await pageRequiresLogin(port).catch(() => true);
+        const status=await readCookies(port,{passive:true}).then(c=>inspectLogin(port,c)).catch(()=>'unverified');
+        needsLogin = status!=='signedIn';
+        if (status==='verify') {
+          io.stderr(loginDescriptions.verify+'\n');
+          return 1;
+        }
         if (needsLogin) await new Promise((r) => setTimeout(r, 1500));
       }
       if (needsLogin) {
-        io.stderr('检测到新的登录 cookie，但页面仍显示未登录；请重试 `dsh-boss-job login`\n');
+        io.stderr('检测到新的登录凭证，暂时无法确认页面状态。请在专用窗口打开聊天页，再运行 dsh-boss-job doctor。\n');
         return 1;
       }
       io.stdout(`登录成功，专用 profile：${readRuntime(io.env)?.profileDir || profileDir(io.env)}\n`);
@@ -710,13 +715,8 @@ export const COMMANDS = {
       let loginState = 'unknown（没有运行中的专用浏览器）';
       if (rt?.port && devtoolsAlive) {
         try {
-          const cookies = await readCookies(rt.port, { timeoutMs: 2000 });
-          if (!hasLoginCookie(cookies)) {
-            loginState = '未登录（运行 login）';
-          } else {
-            const needsLogin = await pageRequiresLogin(rt.port).catch(() => false);
-            loginState = needsLogin ? '登录态已失效（运行 login 重新登录）' : '已登录';
-          }
+          const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive:true });
+          loginState = loginDescriptions[await inspectLogin(rt.port,cookies)];
         } catch {
           loginState = 'unknown（DevTools 不可达，运行 login 重开窗口）';
         }

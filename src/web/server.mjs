@@ -504,6 +504,8 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
           }) : connection());
         const kind = state.browserKind;
         return { loggedIn: !!state.loggedIn, open: !!(state.devtoolsAlive || state.port),
+          ...(['signedIn','guest','closed','disconnected','expired','unverified','verify'].includes(state.connectionState)
+            ? {connectionState:state.connectionState} : {}),
           ...(['edge','chrome'].includes(kind) ? { browser:kind } : {}) };
       }
       case '/api/search': {

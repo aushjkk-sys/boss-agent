@@ -1,4 +1,4 @@
-import { CDP, ensurePage, evalJs } from './cdp.mjs';
+import { BrowserRuntimeError, CDP, ensurePage, evalJs, listTargets } from './cdp.mjs';
 import { browserKind, findChrome, launchChrome, pickPort, waitForDevtools } from './chrome.mjs';
 import { profileDir as profilePath } from './paths.mjs';
 import { readRuntime, writeRuntime } from './runtime.mjs';
@@ -17,6 +17,68 @@ export function loginCookieValue(cookies) {
   return hit ? hit.value : null;
 }
 
+// Passive status is only a UI hint. Delivery still verifies its pinned page,
+// account and each action separately. Never create, focus or navigate a tab.
+export function hasBossSession(cookies, now=Date.now()) {
+  return Array.isArray(cookies) && cookies.some(c=>c?.name==='wt2' && !!c.value &&
+    /^\.?(?:www\.)?zhipin\.com$/i.test(c.domain || '') &&
+    (c.expires==null || c.expires===-1 || c.expires*1000>now));
+}
+
+function visibleLoginState() {
+  if (location.origin!=='https://www.zhipin.com') return 'unverified';
+  if (/security-check|verify-slider|_security_check/i.test(location.pathname)) return 'verify';
+  if (document.readyState==='loading') return 'unverified';
+  const visible=selector=>[...document.querySelectorAll(selector)].some(el=>
+    el.getClientRects().length && getComputedStyle(el).visibility==='visible');
+  if (visible('.header-login-btn') || /^\/web\/user(?:\/|$)/.test(location.pathname)) return 'expired';
+  if (visible('#header .nav-figure, #header .user-nav a[href*="/web/geek/chat"], #header a[href*="/web/geek/resume"], .chat-conversation, .chat-user, .chat-sider')) return 'signedIn';
+  return 'unverified';
+}
+
+async function inspectTab(tab, deadline) {
+  const client=new CDP();
+  const remaining=()=>Math.max(1,deadline-Date.now());
+  try {
+    await client.open(tab.webSocketDebuggerUrl,{timeoutMs:remaining()});
+    return await evalJs(client,'('+visibleLoginState.toString()+')()',{timeoutMs:remaining()});
+  } finally { client.close(); }
+}
+
+export async function inspectLogin(port,cookies,{timeoutMs=2000,targets=listTargets,inspect=inspectTab}={}) {
+  if (!hasBossSession(cookies)) return 'guest';
+  const deadline=Date.now()+timeoutMs;
+  const tabs=(await targets(port,{timeoutMs})).filter(t=>t.type==='page' && URL.canParse(t.url) &&
+    new URL(t.url).origin==='https://www.zhipin.com');
+  if (tabs.some(t=>/security-check|verify-slider|_security_check/i.test(new URL(t.url).pathname))) return 'verify';
+  // Check chat and job pages first. Limit both fan-out and elapsed time when
+  // a browser has many old tabs. A closing tab must not hide a healthy one.
+  const rank=t=>/^\/web\/geek\/chat/.test(new URL(t.url).pathname) ? 0 :
+    /^\/web\/geek\//.test(new URL(t.url).pathname) ? 1 : 2;
+  tabs.sort((a,b)=>rank(a)-rank(b) || String(a.id).localeCompare(String(b.id)));
+  const states=[];
+  for (let i=0;i<Math.min(tabs.length,12) && Date.now()<deadline;i+=4) {
+    const group=await Promise.all(tabs.slice(i,i+4).map(async t=>{
+      if (!t.webSocketDebuggerUrl) return 'unverified';
+      try { return await inspect(t,deadline); }
+      catch (err) {
+        if (err instanceof BrowserRuntimeError) throw err;
+        return 'unverified';
+      }
+    }));
+    if (group.includes('verify')) return 'verify';
+    if (group.includes('signedIn')) return 'signedIn';
+    states.push(...group);
+  }
+  return states.length && states.length===tabs.length && states.every(s=>s==='expired') ? 'expired' : 'unverified';
+}
+
+export const loginDescriptions = {
+  signedIn:'已登录', guest:'未登录，请打开专用窗口扫码', expired:'登录态已失效，请重新登录',
+  verify:'请先在专用窗口完成 BOSS 安全验证', unverified:'暂未确认登录状态，请在专用窗口打开 BOSS 并刷新',
+  disconnected:'专用浏览器连接中断，请检查窗口后重试', closed:'没有运行中的专用浏览器',
+};
+
 /** Raised when a page renders the guest header even though a wt2 cookie exists. */
 export class LoginRequiredError extends Error {
   constructor(message = '登录态已失效，请重新运行 dsh-boss-job login') {
@@ -25,19 +87,10 @@ export class LoginRequiredError extends Error {
   }
 }
 
-/** True when the loaded page shows the guest "登录/注册" header. */
+/** Kept for callers of the old boolean API. Unknown pages cannot authorize an action. */
 export async function pageRequiresLogin(port, { timeoutMs = 5000, passive = false } = {}) {
-  const page = await ensurePage(port, { url: 'https://www.zhipin.com/web/geek/jobs', create: !passive, timeoutMs });
-  if (!page) return false; // The dedicated profile can still hold a login with no BOSS tab.
-  const cdp = new CDP();
-  await cdp.open(page.wsUrl, { timeoutMs });
-  try {
-    const r = await evalJs(cdp, `[...document.querySelectorAll('.header-login-btn')].some(el =>
-      el.getClientRects().length && getComputedStyle(el).visibility === 'visible')`, { timeoutMs });
-    return r === true;
-  } finally {
-    cdp.close();
-  }
+  const cookies=await readCookies(port,{passive,timeoutMs});
+  return (await inspectLogin(port,cookies,{timeoutMs}))!=='signedIn';
 }
 
 /**

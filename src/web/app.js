@@ -11,7 +11,7 @@ import { activityPicker } from './activity.js';
 import { exclusionEditor } from './exclusions.js';
 import { createImagePanel } from './resume-image.js';
 import { createDiagnostics, createTraceViewer } from './diagnostics.js';
-import { createFeedback, createLoginSync, requestApi } from './feedback.js';
+import { connectionHint, createFeedback, createLoginSync, requestApi } from './feedback.js';
 import { createAiPanel } from './ai-config.js';
 import { initialDashboard, wireUpdates } from './updates.js';
 import { DEFAULT_TYPE_MODE, effectivePrefs, setupTypePicker, showTypePolicy, unfiltered } from './job-types.js';
@@ -210,16 +210,18 @@ const loginSync = createLoginSync({
   update(result, waiting) {
     const prompt = loginPrompt();
     state.connected = result.loggedIn;
+    state.connectionState = result.connectionState;
     const name = browserName(result.browser);
-    const label = state.connected ? 'BOSS 已登录' + (name ? ' · ' + name : '') : '登录 BOSS';
-    $('connect').title = name ? '当前连接助手专用的 ' + name + ' 窗口' : '打开专用浏览器登录 BOSS';
+    const [status,hint] = connectionHint(result);
+    const label = status + (name && state.connected ? ' · ' + name : '');
+    $('connect').title = name ? '专用 ' + name + ' 窗口。' + hint : hint;
     if ($('connection').textContent !== label) $('connection').textContent = label;
     $('dot').classList.toggle('on', state.connected);
     if (state.connected) {
       if (prompt) closeDialog();
       if (waiting && !$('dialog').open) toast('BOSS 登录成功');
-    } else if (prompt && !result.open) {
-      loginHint('暂时连不上专用窗口。请确认窗口还开着，关闭后可重新点击「登录 BOSS」。');
+    } else if (prompt && (!result.open || ['verify','unverified','expired'].includes(result.connectionState))) {
+      loginHint(hint);
     } else if (prompt) {
       loginHint(waiting ? '正在等待手机确认，登录成功后这里会自动关闭。' :
         '还没检测到登录。请在专用窗口扫码，完成手机确认后再点击下方按钮。');
@@ -234,8 +236,7 @@ async function refreshConnection(show = false) {
   $('check').disabled = true;
   try {
     const result = await loginSync.check();
-    if (show && !loginPrompt()) toast(result.loggedIn ? 'BOSS 登录状态正常' :
-      result.open ? '请在专用窗口扫码，并在手机上确认登录' : '未连接专用窗口，请点击「登录 BOSS」');
+    if (show && !loginPrompt()) toast(connectionHint(result)[1]);
     return result;
   } finally {
     $('check').disabled = false;
@@ -268,10 +269,18 @@ async function login(force = false, choice = savedBrowser()) {
     // A click may beat the debounced focus check after a successful scan.
     // Check first so reopening the login page cannot interrupt that session.
     if (loginSync.needsCheck && (await loginSync.check()).loggedIn && !force) return toast('BOSS 登录状态正常');
+    if (!force && state.connectionState==='verify') return await refreshConnection(true);
     const result = await api('login',{browserChoice:choice});
     if ($('dialog').open && $('loginChoice')) closeDialog();
     try { localStorage.setItem(browserChoiceKey,choice); } catch {}
     if (result.loggedIn && (await refreshConnection())?.loggedIn) return toast('BOSS 登录状态正常');
+    state.connected=false;
+    state.connectionState=result.connectionState;
+    $('dot').classList.remove('on');
+    $('connection').textContent=connectionHint(result)[0];
+    if (result.connectionState==='verify') {
+      return toast(connectionHint(result)[1]);
+    }
     const name = browserName(result.browser);
     const target = name ? '专用 ' + name + ' 窗口' : '专用窗口';
     modal('登录 BOSS 直聘', '<p>请在助手刚打开的<strong>' + target + '</strong>扫码，并在手机上确认登录。请保留这个窗口，日常浏览器里的登录状态不会同步过来。</p>' +

@@ -21,6 +21,17 @@ export async function requestApi(route, data = {}, send = fetch) {
   return payload;
 }
 
+export function connectionHint(result) {
+  if (result.loggedIn) return ['BOSS 已登录','BOSS 登录状态正常'];
+  switch (result.connectionState) {
+    case 'verify': return ['待安全验证','请先在专用窗口完成 BOSS 安全验证，再刷新连接状态。'];
+    case 'expired': return ['重新登录','专用窗口显示登录已失效，请重新扫码并在手机上确认。'];
+    case 'disconnected': return ['重新连接','连不上专用窗口，请检查窗口是否还开着，或点击「重新连接」。'];
+    case 'unverified': return ['待确认登录','暂时无法确认登录。请在专用窗口打开 BOSS 聊天页，待页面加载后刷新状态。'];
+    default: return ['登录 BOSS',result.open ? '请在专用窗口扫码，并在手机上确认登录' : '未连接专用窗口，请点击「登录 BOSS」'];
+  }
+}
+
 // Only the read-only connection check may run automatically. A login, search
 // or send always needs a separate user action.
 export function createLoginSync({ read, update, expired, enabled, onFailure,

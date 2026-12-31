@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startBrowserRuntime } from './core/node-runtime.mjs';
 import { browserKind, findChrome, waitForDevtools } from './core/chrome.mjs';
-import { ensureChrome, goto, hasLoginCookie, LOGIN_URL, pageRequiresLogin, readCookies } from './core/auth.mjs';
+import { ensureChrome, goto, hasLoginCookie, inspectLogin, loginDescriptions, LOGIN_URL, readCookies } from './core/auth.mjs';
 import { BrowserRuntimeError, requireWebSocket, sleep } from './core/cdp.mjs';
 import { openSession } from './core/session.mjs';
 import { searchJobs } from './core/search.mjs';
@@ -367,28 +367,18 @@ const MCP_TOOL_HANDLERS = {
     const chromePath = ((ctx.chrome && ctx.chrome.find) || findChrome)({ env, preferred:rt?.browserKind });
     let kind;
     let devtoolsAlive = false;
-    let loggedIn = false;
-    let loginState = 'unknown（没有运行中的专用浏览器）';
+    let connectionState = 'closed';
     if (rt?.port) {
       try {
         const version = await waitForDevtools(rt.port, { timeoutMs: 1200 });
         kind = browserKind(version) || rt.browserKind;
         if (rt.browserKind && rt.browserKind !== kind) throw new Error('专用浏览器端口已变化');
         devtoolsAlive = true;
-        const passive = ctx.passive === true;
-        const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive });
-        const scoped = passive ? cookies.filter(c => c.value && /(^|\.)zhipin\.com$/i.test(c.domain || '')) : cookies;
-        if (!hasLoginCookie(scoped)) {
-          loginState = '未登录（调用 boss_login）';
-        } else {
-          const needsLogin = passive ? await pageRequiresLogin(rt.port, { passive, timeoutMs: 2000 })
-            : await pageRequiresLogin(rt.port).catch(() => false);
-          loggedIn = !needsLogin;
-          loginState = needsLogin ? '登录态已失效（重新调用 boss_login）' : '已登录';
-        }
+        const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive:true });
+        connectionState = await inspectLogin(rt.port,cookies);
       } catch (err) {
         if (err instanceof BrowserRuntimeError) throw err;
-        loginState = 'unknown（DevTools 不可达，调用 boss_login 重开窗口）';
+        connectionState = devtoolsAlive ? 'unverified' : 'disconnected';
       }
     }
     return {
@@ -399,8 +389,9 @@ const MCP_TOOL_HANDLERS = {
       runtime: rt,
       devtoolsAlive,
       browserKind:devtoolsAlive ? kind : undefined,
-      loggedIn,
-      loginState,
+      loggedIn:connectionState==='signedIn',
+      connectionState,
+      loginState:loginDescriptions[connectionState],
     };
   },
 
@@ -411,6 +402,11 @@ const MCP_TOOL_HANDLERS = {
       chromePath, env:envOf(ctx), url:LOGIN_URL, preferredBrowser:ctx.preferredBrowser,
     });
     if (reused) {
+      const before = await readCookies(port,{passive:true}).then(c=>inspectLogin(port,c)).catch(()=>'unverified');
+      if (before==='signedIn' || before==='verify') {
+        return {port,pid,reused,browserKind:kind,loggedIn:before==='signedIn',connectionState:before,
+          loginUrl:LOGIN_URL,message:loginDescriptions[before]};
+      }
       try {
         await goto(port, LOGIN_URL);
       } catch {
@@ -418,11 +414,13 @@ const MCP_TOOL_HANDLERS = {
       }
     }
     const cookies = await readCookies(port);
-    const loggedIn = hasLoginCookie(cookies.filter(c => c.value && /(^|\.)zhipin\.com$/i.test(c.domain || '')));
+    const connectionState = await inspectLogin(port,cookies).catch(()=>'unverified');
+    const loggedIn = connectionState==='signedIn';
     return {
       port,
       pid,
       reused,
+      connectionState,
       browserKind:kind,
       loggedIn,
       loginUrl: LOGIN_URL,

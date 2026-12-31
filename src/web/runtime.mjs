@@ -1,10 +1,9 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { browserRuntimeArgs } from '../core/node-runtime.mjs';
 
 // A worker with execArgv:[] does not inherit a CLI --experimental-websocket.
 // Set just this flag on Node 20/21, even when the parent already has WebSocket.
-export function webWorkerArgs(version=process.versions.node, flags=process.allowedNodeEnvironmentFlags) {
-  return /^(20|21)\./.test(version) && flags.has('--experimental-websocket') ? ['--experimental-websocket'] : [];
-}
+export const webWorkerArgs = browserRuntimeArgs;
 
 // A fresh worker reloads the complete module graph after a fast-forward.
 // The same terminal owns the service for its entire lifetime, including on Windows.

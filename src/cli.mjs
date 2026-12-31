@@ -764,7 +764,7 @@ export const COMMANDS = {
       const options = {port,env:io.env,stdout:io.stdout,stderr:io.stderr};
       if (flags.open === true) {
         const { launchDashboard } = await import('./web/launcher.mjs');
-        return launchDashboard(options, runWeb);
+        return launchDashboard({...options,autoPort:flags.port === undefined}, runWeb);
       }
       await runWeb(options);
       return 0;

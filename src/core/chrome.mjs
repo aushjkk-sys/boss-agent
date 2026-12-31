@@ -101,13 +101,11 @@ export async function pickPort({
     }
     if (await probe(port)) return port;
   }
-  let fallback = 0;
   for (let attempt = 0; attempt < 20; attempt++) {
     const port = 10000 + Math.floor(random() * 50000);
-    fallback = port;
     if (await probe(port)) return port;
   }
-  return fallback;
+  throw new Error('没有找到可用的专用浏览器端口，请关闭闲置的专用窗口后重试，或设置 BOSS_JOB_PORT 指定可用端口');
 }
 
 /** Args are shared with tests; keep the URL last. */

@@ -86,6 +86,38 @@ test('其他程序占用端口时不跟随重定向，不打开它的页面', as
   assert.match(log.join(''),/node src\/cli.mjs web --open --port/);
 });
 
+test('自动换端口后只打开自己的管理台，默认端口后来释放也复用原服务',async t=>{
+  const {options,opened,open,log}=fixture(t);
+  const service=await startWeb({port:0,env:options.env});
+  t.after(()=>service.close());
+  const live=service.address().port;
+  options.port=live-1;
+  options.autoPort=true;
+  const tried=[];
+  const start=async ({port})=>{
+    tried.push(port);
+    if (port!==live) throw Object.assign(Error('reserved'),{code:'EACCES'});
+  };
+  assert.equal(await launchDashboard(options,start,open),0);
+  assert.equal(await launchDashboard(options,start,open),0);
+  assert.deepEqual(tried,[live-1,live]);
+  assert.deepEqual(opened,Array(2).fill('http://127.0.0.1:'+live+'/'));
+  assert.match(log.join(''),/自动改用.*已在运行/s);
+});
+
+test('默认端口回退有上限，其他异常立即停止，显式指定的端口不切换',async t=>{
+  const {options,opened,open}=fixture(t);
+  for (const [autoPort,code,count] of [[true,'EACCES',10],[false,'EACCES',1],[true,'EIO',1]]) {
+    let tries=0;
+    assert.equal(await launchDashboard({...options,autoPort},async()=>{
+      tries++;
+      throw Object.assign(Error('failed'),{code});
+    },open),1);
+    assert.equal(tries,count);
+    assert.deepEqual(opened,[]);
+  }
+});
+
 test('Windows 脚本支持从其他目录启动、中文和空格路径，缺少环境或文件时保留提示', {
   skip:process.platform !== 'win32',
 },t=>{

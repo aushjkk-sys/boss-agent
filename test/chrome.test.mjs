@@ -23,8 +23,11 @@ test('pickPort 在 win32 跳过 9201-9300', async () => {
 });
 
 test('pickPort 范围内全占用时回退随机高位端口', async () => {
-  const port = await pickPort({ start: 9400, end: 9401, probe: async () => false, random: () => 0.5 });
-  assert.ok(port >= 10000 && port <= 60000);
+  const port = await pickPort({ start: 9400, end: 9401, probe: async p => p===35000, random: () => 0.5 });
+  assert.equal(port,35000);
+  let tries=0;
+  await assert.rejects(pickPort({start:9400,end:9401,probe:async()=>{tries++;return false;}}),/没有找到可用.*BOSS_JOB_PORT/);
+  assert.equal(tries,22);
 });
 
 test('pickPort 优先使用 preferredPort（BOSS_JOB_PORT），被占用时明确报错', async () => {

@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { acquireApplyLock } from '../src/core/apply-lock.mjs';
 import { createUpdater, latestRelease, runGit } from '../src/core/updates.mjs';
-import { publicRelease, receiveProgress, remoteReason } from '../src/core/update-remote.mjs';
+import { publicRelease, receiveProgress, remoteReason, retryTransports } from '../src/core/update-remote.mjs';
+import { progressView } from '../src/web/update-progress.js';
 import { readDiagnostics } from '../src/core/diagnostics.mjs';
 import { changesBetween, parseChangelog, releaseInbox } from '../src/core/releases.mjs';
 import { startWeb } from '../src/web/server.mjs';
@@ -196,6 +197,72 @@ test('HTTPS 复查后安装仍须 Git 下载、核验注释标签和提交；下
   assert.equal(u.status().progress.stage,'restart');
   assert.ok(!u.status().progress.failed);
   assert.equal(f.local('rev-parse','HEAD'),target);
+});
+
+test('Git 安全重试仅适用于临时传输和证书问题，拒绝代理、权限、限流及吊销错误',()=>{
+  const fallback=stderr=>retryTransports({stderr},'win32');
+  assert.deepEqual(fallback('SSL certificate problem: unable to get local issuer certificate'),['windows','bundled']);
+  assert.deepEqual(fallback('curl 92 HTTP/2 stream error'),['http1']);
+  for (const reason of ['SSL certificate revoked','proxy SSL certificate','HTTP 403','HTTP 429',
+    'authentication failed','schannel: certificate revocation check failed','pinned public key','local checkout failed']) {
+    assert.deepEqual(fallback(reason),[],reason);
+  }
+  assert.match(progressView({stage:'download',transport:'windows'}).title,/Windows 证书/);
+  assert.match(progressView({stage:'download',transport:'bundled'}).title,/内置证书/);
+});
+
+test('证书异常可重试版本查询、变更预览和安装，仅快进一次且保留 Git 配置与旧设置',async t=>{
+  const f=fixture(t);
+  f.changelog(logEntry('1.3.0'));
+  const target=f.release('1.3.0');
+  f.publish('tag','-a','v1.3.0','-m','release');
+  const config=f.local('config','--local','--list');
+  const prefs=join(f.home,'preferences.json');
+  writeFileSync(prefs,'{"directions":["Java"]}');
+  const attempts=[];
+  const updater=f.make({git:async(dir,args,receive,transport)=>{
+    if (['ls-remote','fetch'].includes(args[0])) {
+      attempts.push([args[0],transport,!!receive]);
+      if (transport!=='bundled') throw Object.assign(Error('certificate error'),{code:128});
+      return runGit(dir,args.map(a=>a==='origin'?f.source:a),receive,transport);
+    }
+    assert.equal(transport,undefined);
+    return f.options.git(dir,args,receive);
+  }});
+  const plan=await updater.inspect({force:true});
+  assert.equal(plan.latest,'v1.3.0');
+  assert.equal((await updater.notes()).entries[0].tag,'v1.3.0');
+  assert.equal((await updater.install({confirm:true,token:plan.token})).installed,'v1.3.0');
+  assert.equal(f.local('rev-parse','HEAD'),target);
+  assert.equal(f.local('config','--local','--list'),config);
+  assert.equal(readFileSync(prefs,'utf8'),'{"directions":["Java"]}');
+  assert.equal(f.calls.filter(a=>a[0]==='merge').length,1);
+  assert.deepEqual(attempts.filter(a=>a[1]==='bundled').map(([cmd,,progress])=>[cmd,progress]),
+    [['ls-remote',false],['fetch',false],['ls-remote',false],['fetch',true]]);
+});
+
+test('重试前复核来源，切换仓库、证书持续失败或权限被拒均不覆盖当前安装',async t=>{
+  const f=fixture(t);
+  f.release('1.3.0');
+  f.publish('tag','v1.3.0');
+  for (const [mode,reason] of [['denied',/权限/],['cert',/证书/],['changed',/origin 未指向 Gitee/],['switched',/来源已变化/]]) {
+    f.local('remote','set-url','origin',origin);
+    let count=0;
+    const u=f.make({git:async(dir,args,onReceive)=>{
+      if (args[0]!=='fetch') return f.options.git(dir,args,onReceive);
+      count++;
+      if (mode==='changed') f.local('remote','set-url','origin','https://example.invalid/repo');
+      if (mode==='switched') f.local('remote','set-url','origin','git@gitee.com:cccrobin/boss-agent.git');
+      throw Error(mode==='denied'?'HTTP 403':'SSL certificate error test-secret');
+    }});
+    const {token}=await u.inspect({force:true});
+    await assert.rejects(u.install({confirm:true,token}),reason);
+    assert.equal(count,mode==='cert' ? (process.platform==='win32'?3:2) : 1);
+    assert.equal(f.local('rev-parse','HEAD'),f.start);
+    assert.equal(f.local('tag','-l','v1.3.0'),'');
+    assert.equal(existsSync(join(f.home,'apply.lock')),false);
+    assert.doesNotMatch(JSON.stringify(u.status()),/test-secret/);
+  }
 });
 
 test('更新日志只接收二开版正式章节，按数值排序并限定升级范围',()=>{

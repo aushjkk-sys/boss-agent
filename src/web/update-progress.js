@@ -19,8 +19,9 @@ export function progressView(progress,now=Date.now()) {
   const elapsed=failed || done ? progress.elapsedMs : now-startedAt;
   const seconds=Math.floor(Math.max(0,elapsed || 0)/1000);
   const position=done ? '已完成' : '第 '+(index+1)+' / '+steps.length+' 步';
+  const retry=stage==='download' && ({windows:'正在用 Windows 证书重试',bundled:'正在用内置证书重试',http1:'连接中断，正在重试'})[progress.transport];
   const title=done ? '新版管理台已启动' : failed ? steps[index][1]+'未完成' :
-    steps[index][2]+(received ? ' · 已接收 '+percent+'%' : '');
+    (retry || steps[index][2])+(received ? ' · 已接收 '+percent+'%' : '');
   return {index,position,title,failed:!!failed,done,elapsed:seconds ? '已用 '+seconds+' 秒' : '不足 1 秒',
     value:(index*100+percent)/steps.length};
 }

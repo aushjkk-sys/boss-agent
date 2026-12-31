@@ -70,6 +70,18 @@ export async function publicRelease(request=fetch) {
 
 // Classify locally. Never send raw stderr, URLs, proxy settings or credentials
 // to the page or the diagnostics file.
+export function retryTransports(err, platform=process.platform) {
+  const detail=[err?.code,err?.cause?.code,err?.stderr,err?.message].join(' ');
+  // Never retry authorization failures, a blocked proxy, rate limits, or
+  // explicit certificate pin/revocation failures with another trust store.
+  if (err?.killed || /proxy|代理|authentication|permission denied|认证失败|too many requests|\b(?:401|403|407|429)\b|pinned|revoked|revocation|吊销/i.test(detail)) return [];
+  if (/certificate|schannel|SSL CA|SSL backend|_CERT_|证书/i.test(detail)) {
+    return platform==='win32' ? ['windows','bundled'] : ['bundled'];
+  }
+  if (/HTTP\/2|HTTP2|curl (?:16|18|55|56|92)\b|ECONNRESET|connection (?:reset|was reset)|early EOF|unexpected disconnect|SSL_ERROR_SYSCALL/i.test(detail)) return ['http1'];
+  return [];
+}
+
 export function remoteReason(err) {
   if (err instanceof UpdateError) return err.message;
   const detail = [err?.name,err?.code,err?.cause?.code,err?.stderr,err?.message].join(' ');

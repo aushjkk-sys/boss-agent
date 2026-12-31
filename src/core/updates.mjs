@@ -2,13 +2,14 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { rootCertificates } from 'node:tls';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { acquireApplyLock, applyOwner } from './apply-lock.mjs';
 import { dataDir } from './paths.mjs';
 import { currentTrace, record } from './diagnostics.mjs';
-import { publicRelease, receiveProgress, remoteReason } from './update-remote.mjs';
+import { publicRelease, receiveProgress, remoteReason, retryTransports } from './update-remote.mjs';
 import { changesBetween, compareVersions, latestRelease, parseChangelog, releaseInbox, stable, UpdateError } from './releases.mjs';
 export { compareVersions, latestRelease, UpdateError };
 
@@ -23,17 +24,43 @@ const check = (ok, reason) => { if (!ok) throw new UpdateError(reason); };
 const taskBusy = '有投递、跟进或其他操作尚未结束，请在空闲时更新';
 const notClone = '没有找到本项目的 Git 仓库，请用 Git 克隆 Gitee 项目后再更新';
 
-export async function runGit(root,args,onReceive) {
+export async function runGit(root,args,onReceive,transport='default') {
   const env = {...process.env, GIT_TERMINAL_PROMPT:'0', GCM_INTERACTIVE:'never',
     GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'};
   for (const key of ['GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY']) delete env[key];
   // The config override also works before Git learned merge --no-autostash.
   if (onReceive) Object.assign(env,{LC_ALL:'C',LANGUAGE:'C'});
-  const job = exec('git',['-c','submodule.recurse=false','-c','merge.autoStash=false',...args],{
-    cwd:root,env,windowsHide:true,timeout:args[0]==='fetch' ? 60000 : 12000,maxBuffer:2*1024*1024,
-  });
-  if (onReceive) job.child.stderr?.on('data',receiveProgress(onReceive));
-  return (await job).stdout.trimEnd();
+  const config=['-c','submodule.recurse=false','-c','merge.autoStash=false'];
+  let certDir;
+  try {
+    if (['fetch','ls-remote'].includes(args[0])) {
+      delete env.GIT_SSL_NO_VERIFY;
+      config.push('-c','http.sslVerify=true','-c','http.https://gitee.com/.sslVerify=true',
+        '-c','http.https://gitee.com/cccrobin/boss-agent.git.sslVerify=true','-c','fetch.fsckObjects=true');
+      if (transport!=='default') config.push('-c','http.version=HTTP/1.1');
+      if (transport==='windows' || transport==='bundled') {
+        delete env.GIT_SSL_CAINFO;
+        delete env.GIT_SSL_CAPATH;
+        if (transport==='windows') {
+          config.push('-c','http.sslBackend=schannel','-c','http.schannelUseSSLCAInfo=false','-c','http.schannelCheckRevoke=true');
+        } else {
+          // Node's built-in public roots are independent of an outdated Git
+          // installation. Only this one git child gets the temporary CA file.
+          certDir=mkdtempSync(join(tmpdir(),'boss-ca-'));
+          env.GIT_SSL_CAINFO=join(certDir,'roots.pem');
+          writeFileSync(env.GIT_SSL_CAINFO,rootCertificates.join('\n')+'\n',{flag:'wx',mode:0o600});
+          if (process.platform==='win32') config.push('-c','http.sslBackend=openssl');
+        }
+      }
+    }
+    const job = exec('git',[...config,...args],{
+      cwd:root,env,windowsHide:true,timeout:args[0]==='fetch' ? 60000 : 12000,maxBuffer:2*1024*1024,
+    });
+    if (onReceive) job.child.stderr?.on('data',receiveProgress(onReceive));
+    return (await job).stdout.trimEnd();
+  } finally {
+    if (certDir) rmSync(certDir,{recursive:true,force:true,maxRetries:3,retryDelay:100});
+  }
 }
 
 // No URL, directory, refspec, shell or command is supplied by the browser.
@@ -133,12 +160,37 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     check(readPackage(root).version===running.version,'磁盘上的版本已改变，请重新启动管理台');
     return call('rev-parse','HEAD');
   }
+  // Only network reads of the verified public repository can be retried.
+  // Local changes (especially update-ref and merge) are always single-shot.
+  async function transfer(origin,dir,args,onReceive) {
+    try { return await git(dir,args,onReceive); }
+    catch (first) {
+      if (!/^https:/i.test(origin) || !official.test(origin)) throw first;
+      let last=first;
+      for (const transport of retryTransports(first)) {
+        if (!retryTransports(last).includes(transport)) break;
+        check(await verifyOrigin()===origin,'更新来源已变化，请重新检查');
+        if (onReceive && progress?.stage==='download') {
+          progress.transport=transport;
+          delete progress.downloadPercent;
+        }
+        record('updates.retry','warn',{transport,step:args[0],reason:remoteReason(last)});
+        try {
+          const result=await git(dir,args,onReceive,transport);
+          record('updates.retry','ok',{transport,step:args[0]});
+          return result;
+        } catch (err) { last=err; }
+      }
+      throw last;
+    }
+  }
   async function remote() {
     check(stable.test(current),'本地版本号不属于正式版，无法自动比较，请手动核对版本');
     const origin = await verifyOrigin();
     let refs;
-    try { refs = await call('ls-remote','origin','refs/tags/v*'); }
+    try { refs = await transfer(origin,root,['ls-remote','origin','refs/tags/v*']); }
     catch (err) {
+      if (err instanceof UpdateError) throw err;
       const reason = remoteReason(err);
       record('updates.remote','warn',{transport:'git',reason,exitCode:Number.isInteger(err.code) ? err.code : undefined});
       // Only the verified public HTTPS origin may use the anonymous endpoint.
@@ -164,7 +216,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     const dir=mkdtempSync(join(tmpdir(),'boss-update-notes-'));
     try {
       await git(dir,['init','--bare','--quiet','--template=']);
-      await git(dir,['fetch','--no-tags','--no-recurse-submodules','--depth=1',origin,'refs/tags/'+target.tag]);
+      await transfer(origin,dir,['fetch','--no-tags','--no-recurse-submodules','--depth=1',origin,'refs/tags/'+target.tag]);
       return await git(dir,['show',target.commit+':CHANGELOG.md']);
     } finally {
       rmSync(dir,{recursive:true,force:true,maxRetries:3,retryDelay:100});
@@ -178,7 +230,7 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
     catch {
       const origin=await verifyOrigin();
       try {
-        await call('fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head','origin','refs/tags/'+target.tag);
+        await transfer(origin,root,['fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head','origin','refs/tags/'+target.tag]);
         source = await read(); // Always the inspected SHA, even if the tag moved.
       } catch (err) {
         if (err.code!==129 || !err.stderr?.includes('write-fetch-head')) throw err;
@@ -252,9 +304,9 @@ export function createUpdater({env=process.env,root=appRoot,git=runGit,now=Date.
       // in transit must not leave a conflicting local tag behind.
       step('download');
       try {
-        const transfer=progress;
-        await git(root,['fetch','--progress','--no-tags','--no-recurse-submodules','origin',
-          tag,'refs/heads/master:refs/remotes/origin/master'],percent=>{ transfer.downloadPercent=percent; });
+        const active=progress;
+        await transfer(await verifyOrigin(),root,['fetch','--progress','--no-tags','--no-recurse-submodules','origin',
+          tag,'refs/heads/master:refs/remotes/origin/master'],percent=>{ active.downloadPercent=percent; });
       } catch (err) {
         throw new UpdateError('已查到 '+target.tag+'，但 Git 下载失败：'+remoteReason(err)+'。当前版本未更改。');
       }

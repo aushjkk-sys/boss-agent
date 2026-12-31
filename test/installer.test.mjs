@@ -60,6 +60,33 @@ test('单独分发的安装脚本固定使用 Gitee master，不写入令牌、�
   assert.match(body,/OpenJS\.NodeJS\.LTS/);
 });
 
+test('独立安装与项目内启动使用同一套便携工具优先级和数据能力检测',()=>{
+  const probes=file=>readFileSync(file,'utf8').match(/\r\n:find_git\r\n([\s\S]+?)\r\n:(?:portable_git|need_node)\r\n/)[1].trim();
+  assert.equal(probes(installer),probes(new URL('../一键启动.bat',import.meta.url)));
+});
+
+test('已有 SQLite 数据或迁移标志时拒绝旧 Node，取消修复不克隆、不触碰历史文件',windows,t=>{
+  const f=fixture(t), launch=join(f.source,'一键启动.bat');
+  copyFileSync(f.batch,join(f.source,'一键安装.bat'));
+  // Exercise the real checks without requiring an obsolete Node on every CI worker.
+  for (const file of [launch,join(f.source,'一键安装.bat')]) {
+    writeFileSync(file,readFileSync(file,'utf8').replace("process.getBuiltinModule?.('node:sqlite')?.DatabaseSync",'false'));
+  }
+  writeFileSync(join(f.home,'preferences.json'),'keep');
+  assert.equal(f.run({},launch).status,0);
+  for (const name of ['boss-agent.sqlite.ready','boss-agent.sqlite']) {
+    writeFileSync(join(f.home,name),'preserved');
+    const r=f.run({PROCESSOR_ARCHITECTURE:'AMD64'},launch,'N\r\n');
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/SQLite.*已取消/s);
+    assert.equal(readFileSync(join(f.home,name),'utf8'),'preserved');
+    rmSync(join(f.home,name));
+  }
+  assert.equal(f.launches().length,1);
+  assert.equal(readFileSync(join(f.home,'preferences.json'),'utf8'),'keep');
+  assert.equal(existsSync(f.dest),false);
+});
+
 test('便携工具锁定两种架构的文件和哈希，只通过 HTTPS 下载并支持断点续传',()=>{
   const body=readFileSync(installer,'utf8');
   assert.deepEqual([...body.matchAll(/BA_PACKAGE=([^"]+)"/g)].map(m=>m[1]),[
@@ -166,13 +193,31 @@ test('主下载中断后备用源沿用进度，校验后启动，下次离线�
   assert.doesNotMatch(again.stdout,/按一下键盘|正在下载/);
   const gitBin=join(tools,'git','cmd');
   mkdirSync(gitBin,{recursive:true});
-  copyFileSync(git,join(gitBin,'git.exe'));
+  // Git for Windows' cmd/git.exe is only a shim. Its copy cannot report a
+  // version outside its installation. Stub that probe in the test checkout.
+  const launcher=join(f.dest,'一键启动.bat');
+  writeFileSync(join(gitBin,'git.exe'),'');
+  writeFileSync(launcher,readFileSync(launcher,'utf8').replace('.\\git.exe --version','echo git version 2.45.1.windows.1'));
   writeFileSync(join(f.dest,'src','cli.mjs'),"console.log(process.execPath); console.log(process.env.PATH)");
   const direct=f.run({...env,Path:f.root},join(f.dest,'一键启动.bat'));
   assert.equal(direct.status,0,direct.stdout+direct.stderr);
   assert.ok(direct.stdout.includes(join(tools,'node','node.exe')));
   assert.ok(direct.stdout.includes(gitBin));
+  const preferred=f.run({},join(f.dest,'一键启动.bat'));
+  assert.equal(preferred.status,0,preferred.stdout+preferred.stderr);
+  assert.ok(preferred.stdout.includes(join(tools,'node','node.exe')));
+  assert.ok(preferred.stdout.includes(gitBin));
   assert.equal(f.launches().length,2);
+  // A damaged tool directory can contain personal files. Repair beside it.
+  rmSync(join(tools,'node','node.exe'));
+  rmSync(join(gitBin,'git.exe'));
+  writeFileSync(join(tools,'node','keep'),'unchanged');
+  copyFileSync(f.batch,join(f.dest,'一键安装.bat'));
+  const repair=f.run({...env,TEST_ARCHIVE:archive},join(f.dest,'一键启动.bat'),'Y\r\n');
+  assert.equal(repair.status,0,repair.stdout+repair.stderr);
+  assert.ok(repair.stdout.includes(join(tools,'node-repair','node.exe')),repair.stdout+repair.stderr);
+  assert.equal(readFileSync(join(tools,'node','keep'),'utf8'),'unchanged');
+  assert.doesNotMatch(repair.stdout,/正在下载 Boss Agent/);
 });
 
 test('单文件首次安装保留 master 跟踪关系并调用原启动脚本，再次双击离线复用',windows,t=>{

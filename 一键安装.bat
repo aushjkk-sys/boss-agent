@@ -16,11 +16,14 @@ set "BA_OLD_GIT="
 set "NODE_EXE="
 set "WINGET_EXE="
 set "ROOT_PUSHED="
+set "BA_TOOLS_ONLY="
+if /i "%~1"=="--tools-only" set "BA_TOOLS_ONLY=1"
 if not defined LOCALAPPDATA goto folder_error
 pushd "%LOCALAPPDATA%" || goto folder_error
 set "ROOT_PUSHED=1"
 set "DEST=%LOCALAPPDATA%\BossAgent"
 if exist "%~dp0.git\" if exist "%~dp0src\cli.mjs" set "DEST=%~dp0."
+if defined BA_TOOLS_ONLY set "DEST=%~dp0."
 
 echo [1/3] 正在检查这台电脑。请保持窗口打开，完成后会自动打开浏览器。
 
@@ -33,6 +36,8 @@ for %%W in (winget.exe) do set "WINGET_EXE=%%~$PATH:W"
 if not defined WINGET_EXE if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" set "WINGET_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe"
 call :find_git
 call :find_node
+if defined BA_NEEDS_SQLITE if not defined NODE_EXE echo 检测到本机已有 SQLite 数据，需要支持 SQLite 的 Node.js 24。将保留已有记录。
+
 if defined GIT_EXE if defined NODE_EXE goto tools_ready
 if defined BA_OLD_GIT if not defined GIT_EXE echo 电脑上的 Git 版本较旧，旧版管理台需要 Git 2.29 或更高版本才能更新。
 
@@ -58,6 +63,8 @@ if defined GIT_EXE if defined NODE_EXE goto tools_ready
 echo 自动准备没有完成。可以先检查网络，再双击本文件重试，已下载的部分会尽量保留。
 
 :system_tools
+if defined BA_TOOLS_ONLY if not defined NODE_EXE goto need_node
+if defined BA_TOOLS_ONLY if not defined GIT_EXE goto need_git
 if not defined GIT_EXE (
     call :install "Git" Git.Git
     if errorlevel 2 goto cancelled
@@ -73,6 +80,10 @@ if not defined NODE_EXE (
     if not defined NODE_EXE goto need_node
 )
 :tools_ready
+if defined BA_TOOLS_ONLY (
+    popd
+    exit /b 0
+)
 for %%N in ("%NODE_EXE%") do set "PATH=%%~dpN;%PATH%"
 for %%G in ("%GIT_EXE%") do set "PATH=%%~dpG;%PATH%"
 
@@ -111,6 +122,7 @@ if errorlevel 1 goto invalid
 echo [3/3] 正在打开管理台。下次使用时，双击同一个文件即可。
 
 pushd "%DEST%" || goto folder_error
+set "BA_LAUNCHING=1"
 call ".\一键启动.bat"
 set "RESULT=%ERRORLEVEL%"
 popd
@@ -130,10 +142,18 @@ if errorlevel 1 exit /b 1
 exit /b %ERRORLEVEL%
 
 :find_git
+set "GIT_EXE="
+for %%G in ("%BA_TOOLS%\git-repair\cmd\git.exe" "%BA_TOOLS%\git\cmd\git.exe") do (
+    if exist "%%~G" (
+        set "GIT_EXE=%%~G"
+        call :check_git
+        if defined GIT_EXE exit /b 0
+    )
+)
 for %%G in (git.exe) do set "GIT_EXE=%%~$PATH:G"
 if defined GIT_EXE call :check_git
 if defined GIT_EXE exit /b 0
-for %%G in ("%BA_TOOLS%\git\cmd\git.exe" "%ProgramFiles%\Git\cmd\git.exe" "%LOCALAPPDATA%\Programs\Git\cmd\git.exe") do (
+for %%G in ("%ProgramFiles%\Git\cmd\git.exe" "%LOCALAPPDATA%\Programs\Git\cmd\git.exe") do (
     if exist "%%~G" (
         set "GIT_EXE=%%~G"
         call :check_git
@@ -147,7 +167,7 @@ rem Existing management consoles use fetch --no-write-fetch-head (Git 2.29+).
 rem Keep paths containing spaces, ampersands or parentheses out of the nested cmd.
 set "BA_GIT_OK="
 for %%G in ("%GIT_EXE%") do pushd "%%~dpG" || goto unusable_git
-for /f "tokens=3,4 delims=. " %%A in ('.\git.exe --version') do (
+for /f "tokens=3,4 delims=. " %%A in ('.\git.exe --version 2^>nul') do (
     if %%A GTR 2 set "BA_GIT_OK=1"
     if %%A EQU 2 if %%B GEQ 29 set "BA_GIT_OK=1"
 )
@@ -159,19 +179,32 @@ set "GIT_EXE="
 exit /b 0
 
 :find_node
+set "NODE_EXE="
+set "BA_JSON_NODE="
+set "BA_NEEDS_SQLITE="
+for %%N in ("%BA_TOOLS%\node-repair\node.exe" "%BA_TOOLS%\node\node.exe") do (
+    if exist "%%~N" (
+        set "NODE_EXE=%%~N"
+        call :check_node
+        if defined NODE_EXE exit /b 0
+    )
+)
 for %%N in (node.exe) do set "NODE_EXE=%%~$PATH:N"
 if defined NODE_EXE call :check_node
 if defined NODE_EXE exit /b 0
 if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
 if defined NODE_EXE call :check_node
-if defined NODE_EXE exit /b 0
-if exist "%BA_TOOLS%\node\node.exe" set "NODE_EXE=%BA_TOOLS%\node\node.exe"
-if defined NODE_EXE call :check_node
+if not defined NODE_EXE if not defined BA_NEEDS_SQLITE set "NODE_EXE=%BA_JSON_NODE%"
 exit /b 0
 
 :check_node
-"%NODE_EXE%" -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 && (typeof WebSocket === 'function' || process.allowedNodeEnvironmentFlags.has('--experimental-websocket')) ? 0 : 1)"
-if errorlevel 1 set "NODE_EXE="
+rem Never open a migrated profile through an older JSON-only runtime.
+"%NODE_EXE%" --no-warnings -e "const p=require('path'),f=require('fs'),e=process.env; if(Number(process.versions.node.split('.')[0])<20 || !(typeof WebSocket==='function' || process.allowedNodeEnvironmentFlags.has('--experimental-websocket'))) process.exit(1); if(process.getBuiltinModule?.('node:sqlite')?.DatabaseSync) process.exit(0); const db=p.resolve(e.DEST,e.BOSS_JOB_HOME||p.join(require('os').homedir(),'.dsh-boss-job'),'boss-agent.sqlite'); process.exit(f.existsSync(db)||f.existsSync(db+'.ready')?3:2)" 2>nul
+set "BA_PROBE=%ERRORLEVEL%"
+if "%BA_PROBE%"=="0" exit /b 0
+if "%BA_PROBE%"=="2" if not defined BA_JSON_NODE set "BA_JSON_NODE=%NODE_EXE%"
+if "%BA_PROBE%"=="3" set "BA_NEEDS_SQLITE=1"
+set "NODE_EXE="
 exit /b 0
 
 :portable_git
@@ -200,8 +233,8 @@ if /i "%BA_ARCH%"=="ARM64" (
     set "BA_SIZE=33985219"
     set "BA_HASH=e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f"
 )
-set "BA_FIRST=https://registry.npmmirror.com/-/binary/node/v24.24.0/"
-set "BA_SECOND=https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v24.24.0/"
+set "BA_FIRST=https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/v24.24.0/"
+set "BA_SECOND=https://registry.npmmirror.com/-/binary/node/v24.24.0/"
 goto portable
 
 :portable
@@ -213,16 +246,19 @@ rem Keep the downloaded BAT self-contained. Paths are data, never PowerShell sou
     "  $zip=Join-Path $root ($env:BA_PACKAGE+'.part'); $size=[long]$env:BA_SIZE;" ^
     "  try { $lock=[IO.File]::Open((Join-Path $root 'install.lock'),'OpenOrCreate','ReadWrite','None') }" ^
     "  catch { throw '请关闭其他安装窗口，并确认当前账户可以保存文件。' }" ^
-    "  if (Test-Path -LiteralPath $dest) { throw ('已有同名文件夹，已保留原文件。请检查 '+$dest) }" ^
+    "  if (Test-Path -LiteralPath $dest) { $dest+='-repair'; Write-Host '已有的工具会保留，正在准备独立的修复副本。' }" ^
+    "  if (Test-Path -LiteralPath $dest) { throw ('两个工具目录均已存在，已保留原文件。请检查 '+$dest) }" ^
     "  foreach ($mirror in @($env:BA_FIRST,$env:BA_SECOND)) {" ^
     "    $url=$mirror+$env:BA_PACKAGE; $file=[IO.FileInfo]::new($zip);" ^
     "    if ($file.Exists -and $file.Length -gt $size) { $file.Delete(); $file.Refresh() }" ^
     "    if (!$file.Exists -or $file.Length -lt $size) {" ^
     "      if ($mirror -eq $env:BA_SECOND) { Write-Host '第一个下载地址暂时不可用，正在自动换一个地址。' }" ^
     "      Write-Host ('正在下载 '+$env:BA_NAME+'，请稍候。下载地址 '+([uri]$url).Host);" ^
-    "      $options=@('-q','--fail','--location','--progress-bar','--proto','=https','--proto-redir','=https','--connect-timeout','10','--max-time','300','--speed-limit','65536','--speed-time','20','--max-filesize',$env:BA_SIZE,'--continue-at','-','--output',$zip);" ^
-    "      & $env:BA_CURL @options $url; $file.Refresh();" ^
-    "      if ($LASTEXITCODE -in 33,36 -and $file.Exists) { $file.Delete(); continue }" ^
+    "      $options=@('-q','--fail','--location','--progress-bar','--proto','=https','--proto-redir','=https','--connect-timeout','5','--max-time','300','--speed-limit','65536','--speed-time','12','--max-filesize',$env:BA_SIZE,'--continue-at','-','--output',$zip);" ^
+    "      for ($try=0;$try -lt 2;$try++) {" ^
+    "        & $env:BA_CURL @options $url; $file.Refresh();" ^
+    "        if ($LASTEXITCODE -notin 33,36 -or !$file.Exists) { break }; $file.Delete()" ^
+    "      }" ^
     "      if (!$file.Exists -or $file.Length -lt $size) { continue }" ^
     "    }" ^
     "    $stream=[IO.File]::OpenRead($zip);" ^

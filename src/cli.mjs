@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findChrome, waitForDevtools } from './core/chrome.mjs';
-import { startBrowserRuntime } from './core/node-runtime.mjs';
+import { startCompatibleRuntime } from './core/node-runtime.mjs';
 import { ensureChrome, goto, hasLoginCookie, inspectLogin, loginCookieValue, loginDescriptions, LOGIN_URL, readCookies, waitForNewLogin } from './core/auth.mjs';
 import { dataDir, jobsDir, profileDir, reportsDir } from './core/paths.mjs';
 import { readRuntime } from './core/runtime.mjs';
@@ -838,7 +838,9 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
 const direct = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 const browserCommand = ['login','search','apply','chat','detail','doctor','mcp'].includes(process.argv[2]);
-if (direct && !(browserCommand && startBrowserRuntime())) {
+const dataCommand = Object.hasOwn(COMMANDS,process.argv[2]) && !['setup','logs'].includes(process.argv[2]) &&
+  !process.argv.slice(2).some(arg=>['-h','--help','-v','--version'].includes(arg));
+if (direct && !(dataCommand && startCompatibleRuntime({browser:browserCommand}))) {
   main()
     .then((code) => {
       process.exitCode = code;

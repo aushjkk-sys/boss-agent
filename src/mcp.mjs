@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { diagnosticScope, identify, record } from './core/diagnostics.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { startBrowserRuntime } from './core/node-runtime.mjs';
+import { startCompatibleRuntime } from './core/node-runtime.mjs';
 import { browserKind, findChrome, waitForDevtools } from './core/chrome.mjs';
 import { ensureChrome, goto, hasLoginCookie, inspectLogin, loginDescriptions, LOGIN_URL, readCookies } from './core/auth.mjs';
 import { BrowserRuntimeError, requireWebSocket, sleep } from './core/cdp.mjs';
@@ -859,6 +859,6 @@ export function startStdio({ input = process.stdin, output = process.stdout, ctx
 
 export { MCP_TOOL_HANDLERS, join };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && !startBrowserRuntime()) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && !startCompatibleRuntime()) {
   startStdio({});
 }

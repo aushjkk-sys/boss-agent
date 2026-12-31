@@ -9,7 +9,7 @@ import { recordGreetUsage } from '../src/core/safety.mjs';
 import { contactState, trackedJob } from '../src/core/tracker.mjs';
 import { noticeReplay } from './fixtures/notice-replay.mjs';
 
-async function runOnce(t, {limit=150, pending=0, ...options} = {}) {
+async function runOnce(t, {limit=150, pending=0, speed, ...options} = {}) {
   const home = mkdtempSync(join(tmpdir(),'boss-notice-replay-'));
   const env = {BOSS_JOB_HOME:home};
   const store = createTaskStore(env, Date.now);
@@ -36,9 +36,9 @@ async function runOnce(t, {limit=150, pending=0, ...options} = {}) {
     assert.equal(res.status,200,JSON.stringify(value));
     return value;
   }
-  const {token} = await post('preview',{name:'离线回放',mode:'platform',limit,keywordSource:'local',
+  const {token} = await post('preview',{name:'离线回放',mode:'platform',limit,speed,keywordSource:'local',
     prefs:{cities:['全国'],keywords:['agent实习'],directions:['agent'],jobTypes:['实习']}});
-  const started = await post('start',{token,confirm:true});
+  const started = await post('start',{token,confirm:true,speed});
   await finished;
   const {task,items,usage,activeId} = await post('list',{});
   assert.deepEqual(requests,['/api/tasks/preview','/api/tasks/start','/api/tasks/list']);
@@ -46,6 +46,7 @@ async function runOnce(t, {limit=150, pending=0, ...options} = {}) {
   assert.equal(items[0].onePerCompany,undefined);
   assert.equal(Object.hasOwn(items[0],'companies'),false);
   assert.equal(started.id,task.id);
+  assert.equal(task.speed,speed ?? 'normal');
   assert.equal(activeId,null);
   assert.equal(task.counts.pending,pending,task.reason);
   assert.equal(task.counts.attempted,replay.clicks.length);
@@ -92,9 +93,10 @@ test('经历不匹配不占同公司其他招聘者的名额，连续被拦截�
   assert.equal(usage.platform,undefined);
 });
 
-test('Web 一次启动连续确认 150 岗，真实 120 次提醒只点一次“好”，不暂停、不重发、不点第 151 岗',
+for (const speed of ['normal','fast']) test(speed+' Web 一次启动连续确认 150 岗，真实 120 次提醒只点一次“好”，不暂停、不重发、不点第 151 岗',
   {timeout:60000}, async t=>{
-    const {task,pages,actions,usage} = await runOnce(t);
+    const {task,pages,actions,usage} = await runOnce(t,{speed});
+    assert.equal(task.timing.waitingMs,speed==='fast' ? 4*2500 : 149*8000);
     assert.equal(task.state,'done',task.reason);
     assert.equal(task.counts.sent,150);
     assert.equal(task.counts.attempted,150);
@@ -126,8 +128,8 @@ test('其他设备已用掉部分沟通机会，单次启动只完成最后两�
   assert.deepEqual(actions,[{at:149,innerText:'好'}]);
 });
 
-test('同一任务按真实顺序处理 120 提醒和 150 上限，不把平台拒绝的点击计为成功', {timeout:60000}, async t=>{
-  const {task,clicks,actions,usage} = await runOnce(t,{previous:68,pending:1});
+for (const speed of ['normal','fast']) test(speed+' 同一任务按真实顺序处理 120 提醒和 150 上限，不把平台拒绝的点击计为成功', {timeout:60000}, async t=>{
+  const {task,clicks,actions,usage} = await runOnce(t,{previous:68,pending:1,speed});
   assert.equal(task.state,'stopped',task.reason);
   assert.match(task.reason,/沟通已达上限/);
   assert.equal(task.counts.sent,82);

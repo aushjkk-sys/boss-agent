@@ -408,6 +408,46 @@ test('一键海投只在尝试开聊后等待，详情筛除、已沟通和开�
   }
 });
 
+test('极速名单按确认速度串行推进，拒绝重放、漏确认和恢复改速，组合消息仍有间隔',async t=>{
+  const f=fixture(t,{options:{random:()=>{throw Error('极速不应抽取岗位间隔');}}});
+  saveGreetingSettings(sequence,f.env);
+  await assert.rejects(f.preview({speed:0}),/普通或极速/);
+  const plan=await f.preview({speed:'fast'});
+  const confirm={token:plan.token,confirm:true};
+  assert.equal(plan.speed,'fast');
+  await assert.rejects(f.app.start(confirm),/投递速度/);
+  const initial=await f.app.start({...confirm,speed:'fast'});
+  const first=await f.app.next(initial);
+  assert.equal(first.delayMs,0);
+  await assert.rejects(f.app.next(initial),/凭据/);
+  f.app.control({...first,action:'pause'});
+  assert.throws(()=>f.app.control({...first,action:'resume',speed:'normal'}),/速度/);
+  const resumed=f.app.control({...first,action:'resume'});
+  const done=await f.app.next(await f.app.next(resumed));
+  assert.equal(done.state,'done');
+  assert.equal(done.timing.waitingMs,0);
+  assert.deepEqual(f.sent.map(x=>[x.id,x.sequence.intervalSeconds]),[['a',5],['b',5],['c',5]]);
+  assert.equal((await f.preview()).speed,'normal');
+});
+
+test('普通名单计时排除手动暂停、过早轮询及最后一岗后的等待',async t=>{
+  const f=fixture(t,{options:{contact:async(_,o)=>{o.reserve(); f.tick(250);return 'contacted';}}});
+  const first=await f.app.next(await f.start({limit:2}));
+  f.tick(1000);
+  const paused=f.app.control({...first,action:'pause'});
+  assert.equal(paused.timing.waitingMs,1000);
+  f.tick(2000);
+  const resumed=f.app.control({...paused,action:'resume'});
+  assert.equal((await f.app.next(resumed)).delayMs,5000);
+  f.tick(5100);
+  const done=await f.app.next(resumed);
+  assert.deepEqual(done.timing,{processingMs:500,waitingMs:6000});
+  assert.equal(done.delayMs,0);
+  const plan=await f.preview({speed:'fast'});
+  const fast=await f.app.start({token:plan.token,confirm:true,speed:'fast'});
+  assert.equal(fast.delayMs,0);
+});
+
 test('Web 每岗独立取随机间隔，最长等待 15 秒，提前 1 毫秒不会处理下一岗', async t => {
   const samples = [1 - Number.EPSILON, 0.5, 0];
   const f = fixture(t, { options:{ random:() => samples.shift() } });

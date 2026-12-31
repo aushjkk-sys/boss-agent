@@ -7,6 +7,7 @@ import { loadResume } from '../core/resume.mjs';
 import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
+import { applySpeed } from './apply-pacing.mjs';
 import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
 import { combinedHiringTypes, effectivePrefs, typeMode, typeReason, unfiltered } from './job-types.js';
 
@@ -78,7 +79,7 @@ export function taskConfig(input) {
   // limit silently. New and copied forms no longer submit the option.
   check(input.onePerCompany == null || input.onePerCompany === false, '新版已取消按公司去重，请刷新页面并重新核对投递范围');
   const picture = imageId(input.imageId);
-  return { name, prefs, mode:input.mode, ...(searchSources ? {searchSources} : {}), keywordSource,
+  return { name, prefs, mode:input.mode, speed:applySpeed(input.speed), ...(searchSources ? {searchSources} : {}), keywordSource,
     ai:!unfiltered(prefs) && input.ai === true, limit:input.limit ?? null,
     pages:input.pages ?? null, ...(picture ? {imageId:picture} : {}) };
 }

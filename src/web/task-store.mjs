@@ -134,13 +134,13 @@ export function publicTask(task, ownerPort, now, details = false) {
   const { id, state, config, created, updated, counts, reason } = task;
   const total = totalGroups(config);
   const group = groupAt(config, Math.min(total - 1, task.group));
-  return { id, state, name:config.name, created, updated, counts, reason, total, issue:task.issue,
+  return { id, state, name:config.name, speed:config.speed ?? 'normal', created, updated, counts, reason, total, issue:task.issue,
     exceptions:task.exceptions && {...task.exceptions},
     ...(!details && config.onePerCompany ? {onePerCompany:true} : {}),
     completed:task.group, ...group, page:task.page, left:task.queue.length,
     phase:activeState(state) ? task.phase : '', current:task.current || '',
     delayMs:state === 'running' ? Math.max(0, task.nextAt - now) : 0,
     port:activeState(state) ? ownerPort : null,
-    ...(details ? { config:config.prefs.jobTypeMode === undefined
+    ...(details ? { timing:task.timing && {...task.timing}, config:config.prefs.jobTypeMode === undefined
       ? { ...config, prefs:{ ...config.prefs, jobTypeMode:'strict' } } : config, log:task.log } : {}) };
 }

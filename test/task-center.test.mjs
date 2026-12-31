@@ -683,6 +683,62 @@ test('仅使用明确筛选项，任务跳过失效、回测、未知身份、�
   for (const patch of [{ valid:false }, { simulationOnly:true }, { bossId:'' }, { id:'__proto__' }]) assert.equal(taskCard(raw('a',patch)),null);
 });
 
+test('极速须与预览一致，暂停和进程重启不改变速度，恢复后不重复联系',async t=>{
+  const f=fixture(t);
+  for(const speed of ['turbo',true,null]) await assert.rejects(f.center.preview({...params,speed}),/普通或极速/);
+  const plan=await f.center.preview({...params,speed:'fast'});
+  const request={token:plan.token,confirm:true};
+  assert.equal(plan.config.speed,'fast');
+  await assert.rejects(f.center.start(request),/速度/);
+  const {id}=await f.center.start({...request,speed:'fast'});
+  await f.step(); await f.step();
+  const paused=await f.center.control({id,action:'pause'});
+  assert.equal(paused.speed,'fast');
+  f.center.close();
+  const other=createTaskCenter(f.deps);
+  t.after(()=>other.close());
+  const resume={id,action:'resume',confirm:true};
+  await assert.rejects(other.control(resume),/速度/);
+  await other.control({...resume,speed:'fast'});
+  await f.drain();
+  assert.equal(other.list().task.state,'done');
+  assert.deepEqual(f.sent.map(x=>x.id),['a','b','c']);
+  assert.deepEqual(f.waits,[0,0,0,0]);
+  assert.equal(other.list().items[0].speed,'fast');
+});
+
+test('旧任务没有速度字段仍按普通模式恢复，分开计时且不计入暂停时间',async t=>{
+  const f=fixture(t,{detail:async(_,job)=>{f.tick(120);return {...job,jd:'Java 开发'};}});
+  const plan=await f.center.preview(params);
+  assert.equal(plan.config.speed,'normal');
+  await assert.rejects(f.center.start({token:plan.token,confirm:true,speed:'fast'}),/速度/);
+  const {id}=await f.start();
+  await f.step(); await f.step();
+  f.tick(1000);
+  await f.center.control({id,action:'pause'});
+  const store=createTaskStore(f.env,f.now);
+  const legacy=store.read(id);
+  delete legacy.config.speed;
+  legacy.version=settingsFor(legacy.config,f.env).version;
+  store.write(legacy);
+  f.tick(3000);
+  await f.center.control({id,action:'resume',confirm:true});
+  const done=await f.drain();
+  assert.equal(done.speed,'normal');
+  assert.deepEqual(f.waits,[0,0,4000,8000]);
+  assert.deepEqual(done.timing,{processingMs:360,waitingMs:13000});
+});
+
+test('极速连续处理仍保留搜索翻页间隔',async t=>{
+  const f=fixture(t,{search:async({page:p})=>page([raw('job'+p)],p===1)});
+  const preview=await f.center.preview({...params,speed:'fast'});
+  await f.center.start({token:preview.token,confirm:true,speed:'fast'});
+  const done=await f.drain();
+  assert.equal(done.counts.sent,2);
+  assert.deepEqual(f.waits,[0,0,2500,0]);
+  assert.equal(done.timing.waitingMs,2500);
+});
+
 test('普通任务跳过 26 个未开聊的详情不等待，已点击的工作经历提示仍有间隔', async t => {
   const jobs = [...Array.from({length:26},(_,i)=>raw('skip'+i)),raw('old'),raw('clicked'),raw('sent'),raw('last')];
   const f = fixture(t, {search:async()=>page(jobs),contact:async (job,o)=>{
@@ -697,6 +753,7 @@ test('普通任务跳过 26 个未开聊的详情不等待，已点击的工作�
   assert.equal(done.counts.attempted,3);
   assert.equal(done.counts.sent,2);
   assert.deepEqual(f.waits,[...Array(29).fill(0),8000,8000]);
+  assert.equal(done.timing.waitingMs,16000);
 });
 
 test('普通任务在详情全部跳过后仍遵守翻页间隔',async t=>{

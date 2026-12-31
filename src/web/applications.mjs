@@ -11,7 +11,8 @@ import { DETAIL_EXPR, parseDetail } from '../core/detail.mjs';
 import { buildDetailUrl, sameJob } from '../core/contact-page.mjs';
 import { activityReason, applyFilters } from '../core/filter.mjs';
 import { filterPrefs } from '../core/matching.mjs';
-import { getDailyUsage, dateKey, randomApplyDelayMs, detectRiskState, PAGE_RISK_EXPR } from '../core/safety.mjs';
+import { getDailyUsage, dateKey, detectRiskState, PAGE_RISK_EXPR } from '../core/safety.mjs';
+import { afterAttempt, applySpeed, beginWait, confirmSpeed, finishWait, finishWork } from './apply-pacing.mjs';
 import { loadGreetingSettings, settingsVersion, usesModelApi } from '../core/greetings.mjs';
 import { aiStatus } from '../core/ai-config.mjs';
 import { loadResume } from '../core/resume.mjs';
@@ -145,7 +146,7 @@ const isActive = run => ['running','paused'].includes(run?.state);
 // saved confirmation: only a fresh, single-use ticket can advance one posting.
 export function createApplications({ workspace, env, now = Date.now, getIdentity = sessionIdentity,
   connect = connectBrowser, contact = contactJob, detail = readApplicationDetail, judgeType, generate, random = Math.random, imageOptions }) {
-  let plan, run, working = false, nextAt = 0;
+  let plan, run, working = false, normalNextAt = 0;
   const expired = task => now() >= task.until || dateKey(now()) !== task.day;
   const quota = () => getDailyUsage(env, now(), { warn: () => { throw new InputError('请检查本机的沟通统计文件'); } });
   const version = (settings, typeChecks) => settingsVersion({ settings, resume:settings.mode === 'ai' ? loadResume(env) : '',
@@ -155,6 +156,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
   };
   function expire() {
     if (isActive(run) && expired(run)) {
+      finishWait(run,now());
       run.state = 'stopped';
       run.reason = '本轮已过期，请重新预览';
     }
@@ -163,9 +165,10 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     expire();
     check(!working && !isActive(run), '已有投递任务，请先结束本轮');
   }
-  async function preview({ source, ids, prefs, limit, imageId:requested }) {
+  async function preview({ source, ids, prefs, limit, imageId:requested, speed:requestedSpeed }) {
     idle();
     plan = null;
+    const speed = applySpeed(requestedSpeed);
     const picture = imageId(requested);
     requireImage(env,picture);
     check(limit === undefined || (Number.isSafeInteger(limit) && limit >= 1), '本次投递上限应为正整数');
@@ -184,9 +187,9 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       if (typeChecks && !demo) check(model.available, model.error || '智能补判需要先在「AI 配置」设置模型服务');
       const token = account ? randomUUID() : null;
       const policy = exceptionStatus(env);
-      if (token) plan = { token, entries, picture, identity:account, mode:settings.mode, source, prefs:batch.prefs, timestamp:batch.meta.time,
+      if (token) plan = { token, entries, picture, speed, identity:account, mode:settings.mode, source, prefs:batch.prefs, timestamp:batch.meta.time,
         exceptions:newExceptions(policy), day:usage.day, typeChecks, version:version(settings, typeChecks), until:now() + 10 * minute };
-      return { token, demo, policy, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
+      return { token, demo, policy, speed, imageId:picture, quota:usage, mode:settings.mode, remote:usesModelApi(settings),
         typeChecks, jobTypes:batch.prefs.jobTypes, jobTypeMode:typeMode(batch.prefs),
         modelLabel:model?.available ? model.label : undefined,
         selected:entries.map(({ job, item }) => ({ ...publicCard(job), greetingSource:item.greetingSource,
@@ -206,7 +209,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     expire();
     return { runId:run.id, state:run.state, working, reason:run.reason, ticket:run.ticket, issue:run.issue,
       exceptions:{...run.exceptions},
-      delayMs:Math.max(0, nextAt - now()), quota:quota(),
+      speed:run.speed, timing:{...run.timing}, delayMs:isActive(run) ? Math.max(0, run.nextAt - now()) : 0, quota:quota(),
       entries:run.entries.map(({ job, status, reason, confirmed, delivery, trace }) =>
         ({ ...publicCard(job), status, reason, confirmed, delivery, trace })) };
   }
@@ -216,9 +219,10 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       '请重新预览使用自定义招呼的投递名单');
     check(account === plan.identity, '账号已变化，请重新预览投递名单');
   }
-  async function start({ token, confirm, imageId:approved }) {
+  async function start({ token, confirm, imageId:approved, speed }) {
     idle();
     check(token && token === plan?.token && confirm === true && !expired(plan), '请先确认当前有效的投递预览');
+    confirmSpeed(plan.speed,speed);
     check(imageId(approved) === plan.picture,'请重新核对图片简历');
     requireImage(env,plan.picture);
     const agreed = plan;
@@ -231,17 +235,25 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         settingsVersion(batch.jobs) === settingsVersion(agreed.entries.map(e => e.job)), '岗位批次已变化，请重新预览');
       check(!expired(agreed) && version(loadGreetingSettings(env), agreed.typeChecks) === agreed.version, '预览已过期或设置已变化，请重新预览');
       quota();
-      run = { ...agreed, id:randomUUID(), ticket:randomUUID(), state:'running', reason:'', until:now() + 30 * minute };
+      run = { ...agreed, id:randomUUID(), ticket:randomUUID(), nextAt:agreed.speed === 'fast' ? 0 : normalNextAt,
+        timing:{processingMs:0,waitingMs:0}, state:'running', reason:'', until:now() + 30 * minute };
+      beginWait(run,now());
+      identify({runId:run.id,speed:run.speed});
     } finally { working = false; }
     return status({ runId:run.id });
   }
 
-  function control({ runId, action }) {
+  function control({ runId, action, speed }) {
     check(runId && run?.id === runId, '投递任务不存在');
     expire();
     check(isActive(run) && ['pause','resume','stop'].includes(action), '任务已结束或操作无效');
-    if (action === 'resume') check(run.state === 'paused' && !working, '请等待当前岗位处理结束');
+    if (action === 'resume') {
+      check(run.state === 'paused' && !working, '请等待当前岗位处理结束');
+      confirmSpeed(run.speed,speed);
+    }
     run.state = { pause:'paused', resume:'running', stop:'stopped' }[action];
+    if (action === 'resume') beginWait(run,now());
+    else finishWait(run,now());
     if (action !== 'pause') delete run.issue;
     if (action === 'resume') run.reason = '';
     run.ticket = randomUUID();
@@ -253,13 +265,15 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
     expire();
     check(runId && runId === run?.id && !working && run.state === 'running' && ticket === run.ticket,
       '本次投递已暂停、正在执行或凭据已失效');
-    if (now() < nextAt) return status({ runId });
+    const started = now();
+    if (started < run.nextAt) return status({ runId });
+    finishWait(run,started);
     const entry = run.entries.find(e => e.status === 'waiting');
     check(entry, '没有待投递的岗位');
     working = true;
     run.ticket = randomUUID();
     entry.status = 'sending';
-    identify({runId:run.id,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture,
+    identify({runId:run.id,speed:run.speed,index:run.entries.indexOf(entry)+1,total:run.entries.length,hasImage:!!run.picture,
       jobTypeMode:typeMode(run.prefs),jobTypes:run.prefs.jobTypes.join('、') || '不限'});
     identifyJob(entry.job);
     let session, interrupted = false, reserved = false, excluded = '';
@@ -369,10 +383,14 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
         entry.trace = currentTrace();
         run.issue = {trace:entry.trace,label:entry.job.title + ' · ' + entry.job.company,delivery:entry.delivery};
       }
-      record('applications.result','info',{result:entry.status,reason:entry.reason,confirmed:entry.confirmed});
       try { session?.cdp.close(); } catch { /* The browser may have already closed. */ }
+      finishWork(run,started,now());
+      record('applications.result','info',{result:entry.status,reason:entry.reason,confirmed:entry.confirmed,...run.timing});
       working = false;
-      if (reserved) nextAt = now() + randomApplyDelayMs(random);
+      if (reserved) {
+        run.nextAt = afterAttempt(run.speed,now,random);
+        if (run.speed === 'normal') normalNextAt = run.nextAt;
+      }
       // Expire abandoned queues, without interrupting a long active batch.
       if (run.state === 'running' && !expired(run)) run.until = now() + 30 * minute;
     }
@@ -381,6 +399,7 @@ export function createApplications({ workspace, env, now = Date.now, getIdentity
       const pending = run.entries.filter(e=>e.status === 'pending').length;
       if (pending) run.reason = '本轮名单已处理完毕，' + pending + ' 个岗位待核实，请查看原会话，勿补发';
     }
+    if (run.state === 'running') beginWait(run,now());
     return status({ runId });
   }
   return { preview, start, status, control, next, verifyGreetingAccount,

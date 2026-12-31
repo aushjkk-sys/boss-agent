@@ -9,7 +9,8 @@ import { contactJob, sessionIdentity } from '../core/auto-contact.mjs';
 import { PAUSE_REASON } from '../core/contact-guard.mjs';
 import { NATIONWIDE, resolveCities } from '../core/city.mjs';
 import { searchTaskPage } from '../core/search.mjs';
-import { getDailyUsage, randomApplyDelayMs } from '../core/safety.mjs';
+import { getDailyUsage } from '../core/safety.mjs';
+import { afterAttempt, applySpeed, beginWait, confirmSpeed, finishWait, finishWork } from './apply-pacing.mjs';
 import { classifyTaskJob, loadGreetingSettings, settingsVersion } from '../core/greetings.mjs';
 import { contactRecruiterKey, recordSeen, trackedJob, markJobStatus } from '../core/tracker.mjs';
 import { pausedPlatformReceipt } from '../core/greeting-guard.mjs';
@@ -114,16 +115,17 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       scope.config.mode !== 'platform', '请重新核对使用自定义招呼的任务');
     check(settingsVersion(account) === scope.account, '账号已变化，请使用核对任务时的账号');
   }
-  async function start({ token, confirm, imageId:approved }) {
+  async function start({ token, confirm, imageId:approved, speed }) {
     checkAvailable();
     check(confirm === true && token && plan?.token === token && plan.expires > now(), '请重新核对任务后确认启动');
     const { config, version, account, exceptions } = plan;
+    confirmSpeed(config.speed,speed);
     check(imageId(approved) === imageId(config.imageId),'请重新核对图片简历');
     plan = null;
     const task = { schema:1, id:randomUUID(), config, version, account, created:now(), group:0, page:1,
-      counts:initialCounts(), exceptions, queue:[], ids:[], signatures:[], log:[], nextAt:0, nextSearch:0,
+      counts:initialCounts(), exceptions, timing:{processingMs:0,waitingMs:0}, queue:[], ids:[], signatures:[], log:[], nextAt:0, nextSearch:0,
       loaded:false, more:false, pending:false, state:'new', current:'' };
-    return launch(task);
+    return launch(task,speed);
   }
   function release() {
     cancel?.();
@@ -133,7 +135,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     lease?.release();
     lease = null;
   }
-  async function launch(task) {
+  async function launch(task,speed) {
     starting = true;
     try {
       try { lease = acquireApplyLock(env, { taskId:task.id, port:port() }); }
@@ -146,6 +148,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
           '任务状态已变化，请刷新后重试');
         task = locked;
       }
+      confirmSpeed(task.config.speed,speed);
       check(await identity() === task.account, '登录已失效或账号已切换，请使用原账号');
       check(!closed && available(), '请先结束其他浏览器操作');
       check(settingsFor(task.config, env).version === task.version, '招呼语、简历或 AI 配置已更新，请重新创建任务');
@@ -157,7 +160,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       }
       current = task;
       task.exceptions ??= newExceptions(exceptionStatus(env));
-      identify({taskId:task.id,mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId,...typeContext(task.config.prefs)});
+      identify({taskId:task.id,speed:applySpeed(task.config.speed),mode:task.config.mode,ai:task.config.ai,hasImage:!!task.config.imageId,...typeContext(task.config.prefs)});
       record(fresh ? 'task.created' : 'task.resumed');
       if (!fresh && task.reason?.includes(PAUSE_REASON) && task.priorPending && task.config.mode === 'platform') {
         task.recheckId = task.queue[0]?.id;
@@ -172,14 +175,14 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     } catch (err) { release(); throw err; }
     finally { starting = false; }
   }
-  async function control({ id, action, confirm, imageId:approved }) {
+  async function control({ id, action, confirm, imageId:approved, speed }) {
     check(!starting && ['pause','resume','stop'].includes(action), '任务状态正在变化或操作无效');
     if (action === 'resume') {
       checkAvailable();
       const paused = store.read(id);
       check(paused.state === 'paused' && confirm === true, '请确认继续原任务');
       check(imageId(approved) === imageId(paused.config.imageId),'请重新核对图片简历');
-      return launch(paused);
+      return launch(paused,speed);
     }
     if (id !== current?.id || !current) {
       const task = store.read(id);
@@ -209,7 +212,8 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     if (task.state === 'pausing') finish(task, 'paused', '已暂停，进度已保存在本机');
     if (task.state === 'stopping') finish(task, 'stopped', '已手动停止');
     if (task.state !== 'running') {
-      record('task.settled','info',{taskId:task.id,result:task.state,reason:task.reason,counts:task.counts});
+      finishWait(task,now());
+      record('task.settled','info',{taskId:task.id,speed:applySpeed(task.config.speed),result:task.state,reason:task.reason,counts:task.counts,...task.timing});
       if (!task.issue || task.log[0]?.note !== task.reason) {
         log(task, now, task.reason, '', task.state === 'done' ? 'ok' : 'info');
       }
@@ -219,10 +223,12 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   function queueStep(task) {
     task.phase = task.queue.length ? '核对岗位' : '搜索岗位';
     task.current = task.queue.length ? label(task.queue[0]) : '';
-    const wait = Math.max(0, task.nextAt - now());
+    const at = now();
+    const wait = Math.max(0, task.nextAt - at);
+    beginWait(task,at);
     store.write(task);
     cancel = schedule(() => diagnosticScope(env,'task',task.queue.length ? 'apply' : 'search',() => runStep(task),{
-      taskId:task.id, group:task.group+1, page:task.page, ...pair(task), ai:task.config.ai, hasImage:!!task.config.imageId,
+      taskId:task.id, speed:applySpeed(task.config.speed), group:task.group+1, page:task.page, ...pair(task), ai:task.config.ai, hasImage:!!task.config.imageId,
       ...typeContext(task.config.prefs),
     }), wait);
   }
@@ -426,7 +432,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
     const entry = outcome.results[0];
     // Capture this before clearing pending for images and isolated receipts.
     // A post-click mismatch is a skip, but still counts as an attempt.
-    if (task.pending || entry?.status === 'pending') task.nextAt = now() + randomApplyDelayMs(random);
+    if (task.pending || entry?.status === 'pending') task.nextAt = afterAttempt(config.speed,now,random);
     if (entry?.imageStatus === 'not_started') {
       task.counts.pictures ??= {sent:0, skipped:0, pending:0, failed:0};
       task.counts.pictures.notStarted = (task.counts.pictures.notStarted || 0) + 1;
@@ -511,7 +517,9 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
   }
   async function runStep(task) {
     if (current !== task || working || task.state !== 'running') return;
-    if (now() < task.nextAt) return queueStep(task);
+    const started = now();
+    if (started < task.nextAt) return queueStep(task);
+    finishWait(task,started);
     working = true;
     let session;
     try {
@@ -547,6 +555,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       }
     } finally {
       try { session?.cdp.close(); } catch { /* Browser already closed. */ }
+      finishWork(task,started,now());
       working = false;
       try { settle(task); }
       catch (err) { failure('task.checkpoint',err,{pending:task.pending}); release(); } // Never advance after a failed write.

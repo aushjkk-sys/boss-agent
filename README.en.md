@@ -32,7 +32,9 @@ On supported x64 and ARM64 Windows 10/11 systems, the installer reuses existing 
 
 ### Command line
 
-Use Node.js 20.10 or newer, preferably 24, with Chrome or Edge. The dashboard enables WebSocket on supported Node.js 20 and 21 versions. It prefers the browser you use to open the dashboard and shows the connected browser beside the login status. Sign in inside the dedicated window. No separate dependency installation is required.
+Use Node.js 24 with Chrome or Edge. Node.js 20.10+ in the 20.x series supports legacy JSON profiles. The dashboard, CLI and MCP enable WebSocket on supported older releases. Migrated profiles require built-in SQLite. On Windows, the launcher prefers compatible tools in `%LOCALAPPDATA%\BossAgentTools` and can repair missing runtime files without replacing your data. Keep the SQLite database, migration marker and legacy files together. No separate dependency installation is required.
+
+Sign in inside the dedicated window. By default the dashboard prefers the browser you opened it in. Use the arrow next to the login status to select Edge or Chrome explicitly. Each browser keeps its own session. If several BOSS tabs are open, the dashboard checks them without navigating or focusing them.
 
 ```sh
 git clone https://gitee.com/cccrobin/boss-agent.git
@@ -41,6 +43,8 @@ npm run web
 ```
 
 Open the [local dashboard](http://127.0.0.1:3721/). Try **使用说明 → 快速上手** for local keyword parsing, or **投递工作台 → 手动添加** to add a sample record. Neither exercise sends messages.
+
+The Windows launcher and `node src/cli.mjs web --open` try ports 3721 through 3730. Use the address shown in the console. An explicit `--port` stays fixed. For certificate errors during a Gitee update, the updater can retry with the Windows trust store or Node's bundled roots. TLS verification stays enabled. No system Git settings are changed.
 
 **Confirming a task can contact real recruiters without another prompt for each job.** Closing the tab leaves background tasks running. Stop them in the dashboard before pressing `Ctrl+C` in the console. Check the original conversation before retrying any uncertain delivery.
 

@@ -34,6 +34,20 @@ test('public installation guides link to the installer without requiring an invi
   }
 });
 
+test('新手指南和管理台同步说明浏览器切换、登录异常、端口及原始数据保护',()=>{
+  for (const file of ['docs/新手使用说明.md','新手使用说明.html','src/web/index.html']) {
+    const source=read(file);
+    for (const label of ['下拉箭头','待确认登录','待安全验证','端口','证书','迁移标记']) {
+      assert.ok(source.includes(label),file+' 缺少 '+label);
+    }
+  }
+  for (const file of ['README.md','README.en.md']) {
+    for (const label of ['3721','3730','SQLite','WebSocket','20.10','BossAgentTools']) {
+      assert.ok(read(file).includes(label),file+' 缺少 '+label);
+    }
+  }
+});
+
 test('the public documentation has local targets for its links, images and explicit anchors', () => {
   const files = [...guides.filter(f => f.endsWith('.md')), 'PRIVACY.md', 'RISKS.md',
     'CONTRIBUTING.md', 'docs/reference.md', 'docs/reference.en.md'];

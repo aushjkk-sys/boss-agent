@@ -13,6 +13,7 @@ Filter jobs, preview applications, follow up with recruiters and track interview
 ## What you can do
 
 - **Filter and review** by location, salary, hiring type and recruiter activity. Exclude companies, locations, industries or terms. Review a shortlist or set up a background search with deduplication.
+- **Choose the pace for each Web run**. Normal mode waits 8–15 seconds after a contact attempt. Skipped listings add no delay. Fast mode moves on as soon as the previous result is checked. Both modes keep pagination delays, message intervals and platform limits. Frequent activity can trigger account restrictions.
 - **Follow up by round** using the conversation initiator, reply history and waiting time. Preview recipients, templates and optional images before confirming.
 - **Track your search** by importing BOSS conversations you started or adding applications from other channels. The import skips existing records and sends no messages. Record interviews, offers and rejection reasons, then export a filtered CSV.
 - **Choose where AI helps** with editable search queries, separate role filters, job description review or greetings. With a configured model, new tasks recommend **AI 扩展搜索词和筛选词**. Click once to generate both lists, then use local matching. Without a model, tasks default to local parsing.

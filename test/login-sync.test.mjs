@@ -89,6 +89,25 @@ test('慢请求期间手动检查复用原请求，前台恢复只再核对一�
   assert.deepEqual(page.delays(),[]);
 });
 
+test('已登录窗口刷新时短暂无法确认会自动恢复，持续异常仅复查两次',async()=>{
+  let state=signedIn;
+  const page=dashboard(()=>state);
+  await page.sync.check();
+  state={...guest,connectionState:'unverified'};
+  await page.sync.check();
+  assert.deepEqual(page.delays(),[2000]);
+  state=signedIn;
+  await page.tick();
+  assert.deepEqual(page.results.at(-1),[signedIn,false]);
+  assert.deepEqual(page.delays(),[]);
+  state={...closed,connectionState:'disconnected'};
+  await page.sync.check();
+  await page.tick();
+  await page.tick();
+  assert.deepEqual(page.delays(),[]);
+  assert.equal(page.sync.needsCheck,false);
+});
+
 test('扫码等待五分钟结束，持续未登录不续期，之后仍能手动或切回检查',async()=>{
   let state=guest;
   const page=dashboard(()=>state);

@@ -37,6 +37,7 @@ export function connectionHint(result) {
 export function createLoginSync({ read, update, expired, enabled, onFailure,
   win = window, doc = document, now = Date.now }) {
   let pending, timer, until = 0, wasOpen = false, suspended = false, recheck = false;
+  let confirmed = false, retries = 0;
   const visible = () => !suspended && !doc.hidden && enabled();
   function schedule() {
     win.clearTimeout(timer);
@@ -45,15 +46,16 @@ export function createLoginSync({ read, update, expired, enabled, onFailure,
       until = 0;
       expired();
     }
-    if (!until && !recheck) return;
-    const delay = recheck ? 120 : Math.min(2000, until - now());
+    if (!until && !recheck && !retries) return;
+    const delay = recheck ? 120 : until ? Math.min(2000, until - now()) : 2000;
     timer = win.setTimeout(() => {
       if (!visible()) return;
-      if (!recheck && now() >= until) return schedule();
+      if (!recheck && until && now() >= until) return schedule();
       check().catch(onFailure);
     }, delay);
   }
   function waitForScan() {
+    retries = 0;
     until = now() + 5 * 60_000;
     wasOpen = true;
     schedule();
@@ -67,10 +69,18 @@ export function createLoginSync({ read, update, expired, enabled, onFailure,
       if (result.loggedIn) until = 0;
       // A reload during a scan should resume watching, without renewing the
       // deadline on every negative response from the same open browser.
-      else if (result.open && !wasOpen && !until) waitForScan();
+      else if (result.open && !wasOpen && !until && !retries && !confirmed) waitForScan();
+      // A foreground check can land in the middle of a page reload. Only
+      // retry the passive read, twice. Don't start another five-minute scan.
+      const transient = !until && !result.loggedIn && ['unverified','disconnected'].includes(result.connectionState);
+      retries = transient ? (confirmed ? 2 : Math.max(0,retries-1)) : 0;
+      confirmed = !!result.loggedIn;
       wasOpen = result.open;
       update(result, waiting);
       return result;
+    },err=>{
+      retries = Math.max(0,retries-1);
+      throw err;
     }).finally(() => { pending = undefined; schedule(); });
     return pending;
   }
@@ -83,7 +93,7 @@ export function createLoginSync({ read, update, expired, enabled, onFailure,
   doc.addEventListener('visibilitychange', () => doc.hidden ? win.clearTimeout(timer) : resume());
   win.addEventListener('pagehide', () => { suspended = true; win.clearTimeout(timer); });
   win.addEventListener('pageshow', event => { suspended = false; if (event.persisted) resume(); });
-  return { check, waitForScan, schedule, get needsCheck() { return !!(pending || recheck || until); } };
+  return { check, waitForScan, schedule, get needsCheck() { return !!(pending || recheck || until || retries); } };
 }
 
 const names = {

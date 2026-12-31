@@ -430,6 +430,16 @@ test('极速名单按确认速度串行推进，拒绝重放、漏确认和恢�
   assert.equal((await f.preview()).speed,'normal');
 });
 
+test('一键海投预览和首聊均保留显式设置的 0 秒组合间隔',async t=>{
+  const f=fixture(t);
+  saveGreetingSettings({...sequence,intervalSeconds:0},f.env);
+  const plan=await f.preview({limit:1});
+  assert.equal(plan.selected[0].intervalSeconds,0);
+  const run=await f.app.start({token:plan.token,confirm:true});
+  await f.app.next(run);
+  assert.equal(f.sent[0].sequence.intervalSeconds,0);
+});
+
 test('普通名单计时排除手动暂停、过早轮询及最后一岗后的等待',async t=>{
   const f=fixture(t,{options:{contact:async(_,o)=>{o.reserve(); f.tick(250);return 'contacted';}}});
   const first=await f.app.next(await f.start({limit:2}));

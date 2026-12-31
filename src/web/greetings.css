@@ -53,6 +53,8 @@
 #sequenceInterval { width:66px; padding:5px 7px; background:white; border-radius:6px; border:1px solid #cddde3; font:inherit }
 #sequenceInterval:invalid { border-color:#c46555 }
 #sequenceOptions p,#sequenceExample { font-size:13px }
+#sequenceHint { color:var(--teal-deep); font-weight:500; margin-bottom:4px }
+#sequenceHint.warn { color:#934319 }
 #sequenceExample { color:var(--teal-deep); margin-top:6px }
 #sequenceExample:hover { text-decoration:underline }
 .multi .template-row { display:grid; grid-template-columns:18px minmax(0,1fr) 27px; row-gap:4px }

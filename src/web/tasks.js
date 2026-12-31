@@ -1,6 +1,6 @@
 import { icon } from './icons.js';
 import { aiPreset, createDirectionDraft, createSearchDraft, initialKeywordSource, presetOptions, programKeywords } from './task-keywords.js';
-import { greetingNotice, taskNotice } from './mode-notices.js';
+import { greetingNotice, sequenceGap, sequenceReminder, taskNotice } from './mode-notices.js';
 import { DEFAULT_TYPE_MODE, effectivePrefs, setupTypePicker, showTypePolicy, typeMode, typeModeHint, typeSummary, unfiltered } from './job-types.js';
 import { activityPicker, activityLabel } from './activity.js';
 import { exclusions, exclusionEditor } from './exclusions.js';
@@ -412,6 +412,11 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     const options = $('taskMode').options;
     options[2].disabled = !defaults.hasSequence;
     options[2].textContent = defaults.hasSequence ? '组合发送' : '组合发送 · 先保存组合模板';
+    $('taskSequence').hidden = config.mode !== 'sequence';
+    if (config.mode === 'sequence') {
+      const text = sequenceReminder(defaults.sequenceInterval);
+      if ($('taskSequenceHint').textContent !== text) $('taskSequenceHint').textContent = text;
+    }
     options[3].disabled = !defaults.modelAvailable;
     const following = data.followup?.state === 'running';
     const missingModel = !defaults.modelAvailable && (config.ai || config.mode === 'ai' || typeMode(config.prefs) === 'smart');
@@ -600,7 +605,7 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
       if (!viewing || stamp !== generation) return;
       checkPreviewSpeed(speed.value,preview.config.speed);
       const copy = preview.templates.length ? '<h3>' + (preview.mode === 'sequence' ?
-        '组合发送 · 每条至少间隔 ' + preview.interval + ' 秒' : preview.mode === 'ai' ? '备用模板' : '模板库 · 每岗随机选一条') +
+        '组合发送 · ' + sequenceGap(preview.interval) : preview.mode === 'ai' ? '备用模板' : '模板库 · 每岗随机选一条') +
         '</h3><ol class="tc-templates">' + preview.templates.map(s=>'<li>' + esc(s) + '</li>').join('') + '</ol>' : '';
       confirmDialog('确认海投范围',exceptionPreview(preview.policy) + review(preview.config,image,preview.modelLabel) + copy,
         preview.config.speed === 'fast' ? '确认极速投递' : '确认启动海投',

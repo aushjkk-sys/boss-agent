@@ -399,6 +399,10 @@
                 <div class="field"><label for="taskPages">每组搜索页数</label><input id="taskPages" type="number" min="1" step="1" placeholder="自动翻到末页"></div>
                 <div class="field"><label for="taskLimit">本次投递数量 <small>按确认沟通计</small></label><input id="taskLimit" type="number" min="1" step="1" placeholder="不限，直到搜索完成或平台限制"></div>
               </div>
+              <div class="tc-sequence" id="taskSequence" hidden>
+                <span id="taskSequenceHint" role="status"></span>
+                <button type="button" class="tc-link" data-view="greetings">设置消息间隔</button>
+              </div>
               <fieldset id="taskSpeed"></fieldset>
               <details class="exclusions" id="taskExclusions">
                 <summary>不投哪些 <span>未设置</span></summary>
@@ -619,7 +623,8 @@
               <h2>谁来发第一条消息？</h2>
               <p><strong>平台默认</strong>只点一次「立即沟通」。是否发消息和发什么，由 BOSS 的设置决定。</p>
               <p><strong>自定义招呼</strong>在「招呼语设置」或投递确认窗口点「一键关闭 BOSS 自动招呼」。该账号的手动沟通也受影响，任务结束后不会自动恢复。要重新开启，请到 BOSS 网页端「头像 → 消息通知 → 设置打招呼语」。</p>
-              <p>随机模板每岗一条。组合按顺序发送 2～3 条，逐条核对回执。AI 生成需要先保存本地文字简历。图片简历默认不发，需单独勾选。</p>
+              <p>随机模板每岗一条。选择「组合发送」时，请在「招呼语设置」中勾选 2～3 条模板并设置消息间隔（0～60 秒，默认 5 秒）。0 秒表示确认上一条后立即继续，仍会检查对方是否已回复。极速模式不会改变这个间隔。</p>
+              <p>AI 生成需要先保存本地文字简历。图片简历默认不发，需单独勾选。组合发送时，最后一条文字确认后也按此间隔追加图片。</p>
               <button class="guide-link" data-view="greetings">去招呼语设置检测开关 <i data-icon="arrow" data-size="16"></i></button>
             </section>
             <section class="panel guide-card">
@@ -1038,9 +1043,10 @@
               <div id="sequenceOptions" hidden>
                 <div class="sequence-controls">
                   <strong id="sequenceCount" role="status"></strong>
-                  <label>最短间隔 <input type="number" min="3" max="60" step="1" id="sequenceInterval" required aria-label="最短间隔（秒）"> 秒</label>
+                  <label>消息间隔 <input type="number" min="0" max="60" step="1" id="sequenceInterval" required aria-label="消息间隔（秒）" aria-describedby="sequenceHint"> 秒</label>
                 </div>
-                <p>按勾选顺序发送，可用箭头调整。间隔可设为 3～60 秒。</p>
+                <p id="sequenceHint" role="status"></p>
+                <p>按勾选顺序发送，可用箭头调整。追加图片简历也遵守这个间隔。</p>
                 <button class="greet-link" id="sequenceExample">添加并选用两条组合示例</button>
               </div>
               <div class="greet-vars"><span>插入变量</span><button data-var="岗位">{岗位}</button><button data-var="公司">{公司}</button><button data-var="城市">{城市}</button></div>

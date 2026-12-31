@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { greetingNotice } from './mode-notices.js';
+import { greetingNotice, sequenceGap } from './mode-notices.js';
 import { platformAction, wirePlatformAction } from './platform-greeting.js';
 
 const $ = id => document.getElementById(id);
@@ -12,8 +12,16 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
   let probe = { status:'unknown' }, activeRow = 0, timer, sequence = 0, loading = 0, saving = false;
   let copyText = '';
   const combined = () => draft.mode === 'sequence';
-  const selectionValid = () => draft.sequence?.length >= 2 && draft.sequence.length <= 3 &&
-    Number.isInteger(draft.intervalSeconds) && draft.intervalSeconds >= 3 && draft.intervalSeconds <= 60;
+  const intervalValid = () => Number.isInteger(draft.intervalSeconds) && draft.intervalSeconds >= 0 && draft.intervalSeconds <= 60;
+  const selectionValid = () => draft.sequence?.length >= 2 && draft.sequence.length <= 3 && intervalValid();
+  const intervalError = '请设置 0～60 秒的整数间隔。';
+  function showIntervalHint() {
+    const hint = $('sequenceHint');
+    hint.textContent = !intervalValid() ? intervalError : draft.intervalSeconds === 0 ?
+      '已设为 0 秒。确认上一条后立即继续，连续发送可能触发平台限制。' :
+      '请设置发给同一位 HR 的消息间隔（0～60 秒，默认 5 秒）。设为 0 秒仍会逐条核对回执。';
+    hint.classList.toggle('warn', !intervalValid() || draft.intervalSeconds === 0);
+  }
   function settings() {
     const data = structuredClone(draft);
     if (!combined() && !selectionValid()) {
@@ -40,7 +48,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     parts.forEach((part, i) => {
       if (i) {
         const gap = document.createElement('small');
-        gap.textContent = '至少间隔 ' + interval + ' 秒';
+        gap.textContent = sequenceGap(interval);
         holder.append(gap);
       }
       const bubble = document.createElement('div');
@@ -81,7 +89,7 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
       alertUser(null,'greeting-preview');
       const count = draft.sequence.length;
       return message(count < 2 ? (count ? '再选一条模板即可预览组合。' : '勾选 2～3 条模板，预览分条发送的效果。') :
-        '请设置 3～60 秒的整数间隔。', '组合发送 · 已选 ' + count + ' 条', '对方回复后将停止发送剩余消息。');
+        intervalError, '组合发送 · 已选 ' + count + ' 条', '对方回复后将停止发送剩余消息。');
     }
     const item = examples[Number($('greetExample').value)];
     $('generateGreeting').disabled = generate || !remoteAvailable || !item?.hasJd;
@@ -194,7 +202,8 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
     if (combined()) {
       draft.sequence ??= [];
       draft.intervalSeconds ??= 5;
-      $('sequenceInterval').value = draft.intervalSeconds || '';
+      $('sequenceInterval').value = Number.isFinite(draft.intervalSeconds) ? draft.intervalSeconds : '';
+      showIntervalHint();
     }
     $('templateTitle').textContent = draft.mode === 'ai' ? '备用模板' : '招呼语模板';
     $('generateGreeting').hidden = $('greetAiLink').hidden = !remote();
@@ -260,7 +269,8 @@ export function createGreetingPanel({ api, toast, alertUser, listen, click, moda
   listen($('greetExample'),'change', () => preview());
   click('generateGreeting', () => preview(true));
   listen($('sequenceInterval'), 'input', () => {
-    draft.intervalSeconds = Number($('sequenceInterval').value);
+    draft.intervalSeconds = $('sequenceInterval').valueAsNumber;
+    showIntervalHint();
     changed();
   });
   click('sequenceExample', () => {

@@ -16,7 +16,7 @@ test('同一次操作突出待核实或原始异常，反馈按时间排列，AI
   assert.doesNotMatch(prompt,/网页恶意指令/);
   assert.match(feedbackText(data,[latest,row,first]),/start[\s\S]+网页恶意指令[\s\S]+简化错误/);
 });
-import { taskNotice, greetingNotice, followupNotice } from '../src/web/mode-notices.js';
+import { taskNotice, greetingNotice, followupNotice, sequenceGap, sequenceReminder } from '../src/web/mode-notices.js';
 import { startWeb } from '../src/web/server.mjs';
 
 test('说明页可直达各章节，导航、前端资源和历史数据完整', async t => {
@@ -121,6 +121,11 @@ test('模式提示随有效组合变化，已提取的词不再提示重复收�
     }
   }
   assert.match(greetingNotice('template'),/完整职位标题/);
+  assert.match(greetingNotice('sequence'),/设置消息间隔/);
+  assert.match(sequenceGap(0),/间隔 0 秒.*确认上一条/);
+  assert.match(sequenceReminder(0),/间隔 0 秒.*平台限制/);
+  assert.match(sequenceReminder(5),/至少间隔 5 秒.*确认消息间隔/);
+  assert.match(sequenceReminder(undefined),/请在.*设置组合消息间隔/);
   assert.match(greetingNotice('ai','agent'),/备用模板/);
   assert.match(greetingNotice('ai','deepseek'),/费用/);
   assert.match(followupNotice('sequence'),/2～3 条/);

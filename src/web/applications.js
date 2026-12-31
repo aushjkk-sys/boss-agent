@@ -5,6 +5,7 @@ import { chosenImage, imageReview } from './resume-image.js';
 import { exceptionPreview, exceptionSummary } from './task-exceptions.js';
 import { platformAction, wirePlatformAction } from './platform-greeting.js';
 import { checkPreviewSpeed, speedLabel, speedPicker, speedSummary, timingLabel } from './apply-speed.js';
+import { sequenceGap, sequenceReminder } from './mode-notices.js';
 
 const $ = id => document.getElementById(id);
 const modes = { platform:'平台默认', template:'随机模板', sequence:'组合发送', ai:'AI 智能' };
@@ -29,10 +30,11 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
 
   function reviewList(plan) {
     const { selected, skipped, mode, remote } = plan;
+    const interval = selected[0]?.intervalSeconds;
     const rows = selected.map((item, i) => {
       const lines = item.messages.map(text => '<div class="apply-message">' + esc(text) + '</div>').join('');
       const note = item.greetingSource === 'fallback' ? (remote ? '备用模板' : '无可用的 Agent 文案，使用备用模板') :
-        item.intervalSeconds ? '共 ' + item.messages.length + ' 条 · 至少间隔 ' + item.intervalSeconds + ' 秒' : '';
+        Number.isInteger(item.intervalSeconds) ? '共 ' + item.messages.length + ' 条 · ' + sequenceGap(item.intervalSeconds) : '';
       return '<li><span class="apply-index">' + String(i + 1).padStart(2,'0') + '</span><div><strong>' +
         esc(item.title) + '</strong><div class="apply-meta">' + esc([item.company,item.city,item.salary].filter(Boolean).join(' · ')) +
         '</div>' + (item.needsTypeCheck ? '<small>待 AI 补判招聘类型</small>' : '') +
@@ -40,6 +42,8 @@ export function createApplicationPanel({ api, toast, alertUser, listen, click, m
     }).join('');
     return '<div class="apply-bar apply-summary"><strong>本次将处理 ' + selected.length + ' 个岗位</strong>' +
       '<button id="applySettings">' + icon('message',16) + esc(modes[mode]) + ' · 修改</button></div>' +
+      (mode === 'sequence' && selected.length ? '<div class="notice' + (interval === 0 ? ' warn' : '') +
+        '">' + sequenceReminder(interval) + '可点「组合发送 · 修改」调整。</div>' : '') +
       '<p>筛选模式 · ' + esc(typeSummary(plan)) + '</p>' +
       (unfiltered(plan) ? '<div class="notice warn">' + esc(typeModeHint(plan)) + '</div>' : '') +
       (plan.typeChecks && !plan.demo ? '<div class="notice warn">' + plan.typeChecks +

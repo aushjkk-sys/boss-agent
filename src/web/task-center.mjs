@@ -83,6 +83,7 @@ export function createTaskCenter({ env = process.env, now = Date.now, random = M
       ...(task && detail===detailRevision ? {delayMs:task.delayMs} : {task}),
       activeId:info?.taskId || null, damaged, usage:getDailyUsage(env, now()),
       defaults:{ mode:settings.mode, provider:settings.provider, settingsError, hasSequence:!!settings.sequence,
+        sequenceInterval:settings.intervalSeconds,
         modelAvailable:model.available, modelLabel:model.label, apiVersion:model.version },
     };
   }

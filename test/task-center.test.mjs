@@ -1004,6 +1004,17 @@ test('可独立核实的缺回执与详情失败共用次数，不补发、不�
   assert.equal(loadTracker(f.env).jobs.b.status,'pending');
 });
 
+test('任务中心选择组合发送时，提示、预览与实际使用的 0 秒间隔保持一致',async t=>{
+  const f=fixture(t);
+  saveGreetingSettings({mode:'platform',templates:['你好','想了解岗位。'],sequence:[0,1],intervalSeconds:0},f.env);
+  assert.equal(f.center.list().defaults.sequenceInterval,0);
+  const preview=await f.center.preview({...params,mode:'sequence',limit:1});
+  assert.equal(preview.interval,0);
+  await f.center.start({token:preview.token,confirm:true});
+  await f.drain();
+  assert.equal(f.sent[0].sequence.intervalSeconds,0);
+});
+
 test('临时选择组合招呼不修改全局设置，保持原消息顺序和间隔', async t => {
   const f = fixture(t);
   const settings = saveGreetingSettings({ mode:'platform',templates:['您好。','请问{岗位}还在招吗？'], sequence:[1,0], intervalSeconds:7 },f.env);

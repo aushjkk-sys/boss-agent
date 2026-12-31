@@ -1,6 +1,6 @@
 export const speedLabel = speed => speed === 'fast' ? '极速模式' : '普通模式';
 export const speedSummary = speed => speed === 'fast' ? '极速模式 · 逐岗核实后立即继续' : '普通模式 · 尝试沟通后间隔 8～15 秒';
-export const speedWarning = '极速模式核实结果后立即继续，组合消息间隔不变。高频操作可能触发安全验证或账号限制。';
+export const speedWarning = '极速模式核实结果后立即处理下一岗。给同一位 HR 连发多条消息时，仍按设置的间隔发送。高频操作可能触发安全验证或账号限制。';
 
 export function speedPicker(root) {
   const name = root.id;

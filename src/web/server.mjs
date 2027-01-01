@@ -325,7 +325,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/tasks/expand':
       case '/api/tasks/extract': {
         const expand = route === '/api/tasks/expand';
-        const prefs = validatePrefs({ keywords:data.keywords, jobTypes:expand ? data.jobTypes : [] });
+        const prefs = validatePrefs({ keywords:data.keywords, jobTypes:expand || data.source === 'ai' ? data.jobTypes : [] });
         const keywords = uniqueTerms(prefs.keywords);
         check(keywords.length, '请先填写搜索关键词');
         if (!expand && data.source === 'local') return keywordSuggestions(programKeywords(keywords));
@@ -344,14 +344,11 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
             const jobTypes = prefs.jobTypes.length ? prefs.jobTypes : programKeywords(keywords).jobTypes;
             const result = await expandKeywords({keywords,jobTypes,includeFilters},env);
             const expanded = searchSuggestions(result,keywords,jobTypes);
-            if (includeFilters) {
-              expanded.filters = keywordSuggestions(result,keywords);
-              if (jobTypes.length) expanded.filters.jobTypes = jobTypes;
-            }
+            if (includeFilters) expanded.filters = keywordSuggestions(result,keywords,jobTypes);
             record('ai.expand','ok',{total:result.suggestions.length,count:expanded.suggestions.length});
             return expanded;
           }
-          return keywordSuggestions(await extractKeywords(keywords, env), keywords);
+          return keywordSuggestions(await extractKeywords(keywords, env), keywords, prefs.jobTypes);
         } catch (err) {
           failure(expand ? 'ai.expand' : 'ai.keywords',err);
           if (err instanceof InputError || err instanceof GreetingError || err instanceof AiConfigError) throw err;

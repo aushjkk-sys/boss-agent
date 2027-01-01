@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateSearchQueries } from '../src/core/greetings.mjs';
+import { readDiagnostics } from '../src/core/diagnostics.mjs';
 import { createSearchDraft, initialKeywordSource } from '../src/web/task-keywords.js';
 import { searchSuggestions, taskConfig } from '../src/web/task-rules.mjs';
 import { taskNotice } from '../src/web/mode-notices.js';
@@ -102,6 +103,8 @@ test('扩展实际搜索词仅发送搜索词和招聘类型，按需在同一�
     assert.match(messages[0].content,/不要机械追加/);
     assert.doesNotMatch(messages[0].content,/Java|Agent|智能体|秘密/i);
     assert.equal(messages[0].content.includes('directions'),calls===1);
+    assert.doesNotMatch(messages[0].content,/"jobTypes":\["招聘类型"\]/);
+    if (calls===1) assert.match(messages[0].content,/jobTypes 非空时原样保留/);
     calls++;
     return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:'{"suggestions":["交互设计 应届生"]}'}}]})};
   };
@@ -112,6 +115,51 @@ test('扩展实际搜索词仅发送搜索词和招聘类型，按需在同一�
     await assert.rejects(generateSearchQueries({...args,keywords:[word]},env,provider),/联系方式/);
   }
   assert.equal(calls,2);
+});
+
+test('推荐扩词只调用一次，优先采用手选或原词招聘类型，模型复述错误不影响有效的搜索词和筛选词',async t=>{
+  const env=isolated(t);
+  const calls=[];
+  let response;
+  const server=await startWeb({port:0,env,handlers:{},expandKeywords:async input=>{
+    calls.push(input);
+    return {suggestions:['Java 实习生','Java 秋招','Java 社招'],directions:['Java'],...response};
+  }});
+  t.after(()=>server.close());
+  async function expand(patch={},status=200) {
+    const before=calls.length;
+    const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/tasks/expand',{
+      method:'POST',headers:{'content-type':'application/json','x-boss-local':'1'},
+      body:JSON.stringify({source:'ai',confirmRemote:true,keywords:['java实习'],includeFilters:true,...patch})});
+    const result=await r.json();
+    assert.equal(r.status,status,JSON.stringify(result));
+    if (status===200) assert.equal(calls.length,before+1);
+    return result;
+  }
+  for (const jobTypes of [['招聘类型'],['实习生'],['社招'],['实习','未知'],[],null,undefined,'实习生',{secret:'不应记录'}]) {
+    response={jobTypes};
+    const result=await expand();
+    assert.deepEqual(calls.at(-1),{keywords:['java实习'],jobTypes:['实习'],includeFilters:true});
+    assert.deepEqual(result.suggestions,['Java 实习生']);
+    assert.deepEqual(result.filters.directions,['java']);
+    assert.deepEqual(result.filters.jobTypes,['实习']);
+  }
+  response={jobTypes:['未知']};
+  const manual=await expand({jobTypes:['秋招','社招']});
+  assert.deepEqual(manual.filters.jobTypes,['秋招','社招']);
+  assert.deepEqual(manual.suggestions,['Java 秋招','Java 社招']);
+  const {records}=readDiagnostics(env,{limit:100});
+  assert.ok(records.some(row=>row.stage==='ai.jobTypes' && row.jobTypes==='实习' && row.result==='preserved'));
+  assert.doesNotMatch(JSON.stringify(records),/不应记录/);
+  assert.deepEqual(readDiagnostics(env,{errorsOnly:true}).records,[]);
+  const before=calls.length;
+  await expand({jobTypes:['实习生']},400);
+  assert.equal(calls.length,before);
+  assert.match((await expand({keywords:['Java']},400)).error,/招聘类型无法识别/);
+  for (const invalid of [{directions:['<script>']},{directions:null},{suggestions:['user@example.org']}]) {
+    response={...invalid,jobTypes:['无效']};
+    await expand({},400);
+  }
 });
 
 test('扩展需明确点击，拦截并发和过期配置，合并提取后编辑预览不重复调用或自行启动', async t => {

@@ -5,6 +5,13 @@ const markers = new Map([
   ...['校招','实习','社招','秋招','春招'].map(t => [t,t]),
 ]);
 const marker = new RegExp([...markers.keys()].join('|'), 'g');
+// Match a complete model label only. Never infer a type from a fragment
+// such as “非实习” or change the user's saved filters.
+export function suggestedJobType(value) {
+  if (typeof value !== 'string' || value.length > 100) return undefined;
+  const label = value.normalize('NFKC').trim();
+  return markers.get(label) ?? markers.get(label.replace(/(?:岗位?|招聘)$/,''));
+}
 const key = word => word.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 export function uniqueTerms(list) {
   const seen = new Set();

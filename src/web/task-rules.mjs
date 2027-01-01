@@ -8,7 +8,7 @@ import { aiStatus } from '../core/ai-config.mjs';
 import { imageId, requireImage } from '../core/resume-image.mjs';
 import { InputError, validatePrefs, typeHints, publicJob } from './workspace.mjs';
 import { applySpeed } from './apply-pacing.mjs';
-import { defaultDirections, programKeywords, uniqueTerms } from './task-keywords.js';
+import { defaultDirections, programKeywords, suggestedJobType, uniqueTerms } from './task-keywords.js';
 import { combinedHiringTypes, effectivePrefs, typeMode, typeReason, unfiltered } from './job-types.js';
 
 export function check(ok, msg) { if (!ok) throw new InputError(msg); }
@@ -20,15 +20,30 @@ function unique(list, key = normalize) {
   return list.filter(s => !seen.has(key(s)) && seen.add(key(s)));
 }
 
-export function keywordSuggestions(data, search) {
-  check(Array.isArray(data?.directions) && Array.isArray(data?.jobTypes), '提取结果格式异常，请重新提取或手动填写');
+function suggestedTypes(value, requested) {
+  // A validated search scope takes precedence over the model's optional echo.
+  if (requested.length) return requested;
+  const list = typeof value === 'string' ? [value] : value;
+  check(Array.isArray(list) && list.length <= 60,'AI 返回的招聘类型格式异常，请选择招聘类型后重新扩展或手动填写');
+  const types = list.map(suggestedJobType);
+  check(types.every(Boolean),'AI 返回的招聘类型无法识别，请选择招聘类型后重新扩展或手动填写');
+  return types;
+}
+
+export function keywordSuggestions(data, search, requestedTypes = []) {
+  check(Array.isArray(data?.directions), '提取结果格式异常，请重新提取或手动填写');
   check(data.directions.every(s => typeof s === 'string' && !/[,，、;；\r\n<>{}\u0000-\u001f]|https?:|www\.|@|1[3-9]\d{9}/i.test(s)),
     '提取结果含无效词语，请重新提取或手动填写');
-  const model = validatePrefs({ directions:data.directions, jobTypes:data.jobTypes });
   const original = search && programKeywords(search);
+  const model = validatePrefs({ directions:data.directions, jobTypes:suggestedTypes(data.jobTypes,requestedTypes) });
   const directions = original ? defaultDirections(original.directions, model.directions) : uniqueTerms(model.directions);
   check(directions.length, '未提取到岗位方向，请补充具体岗位或改为手动填写');
-  const jobTypes = model.jobTypes.length ? model.jobTypes : original?.jobTypes ?? [];
+  const jobTypes = !requestedTypes.length && original?.jobTypes.length ? original.jobTypes : model.jobTypes;
+  if (search && (!Array.isArray(data.jobTypes) || data.jobTypes.length !== jobTypes.length ||
+      jobTypes.some((type,i)=>type !== data.jobTypes[i]))) {
+    record('ai.jobTypes','info',{jobTypes:jobTypes.join('、'),
+      result:requestedTypes.length || original.jobTypes.length ? 'preserved' : 'normalized'});
+  }
   const changed = original && (data.directions.length !== directions.length || directions.some((word,i) => word !== data.directions[i]));
   return { directions, jobTypes, ...(changed ? { modelDirections:[...data.directions] } : {}) };
 }

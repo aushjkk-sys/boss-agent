@@ -172,7 +172,8 @@ export function createTaskPanel({ api, toast, alertUser, listen, click, modal, c
     alertUser();
     summary();
     try {
-      const result = await call('extract',{ source:'ai', keywords, confirmRemote:true, apiVersion:data.defaults.apiVersion });
+      const jobTypes = manualTypes && $('taskTypeMode').value !== 'off' ? [...types] : [];
+      const result = await call('extract',{ source:'ai', keywords, jobTypes, confirmRemote:true, apiVersion:data.defaults.apiVersion });
       if (revision !== stamp || !viewing || !editing) return;
       rememberDirections(keywords,result);
       applySuggestions({directions:extracted.draft.directions,jobTypes:extracted.jobTypes});

@@ -212,6 +212,18 @@ test('快捷模式可以关闭已选 AI 招呼，保留模板选择，支持独�
   assert.equal(aiPreset({keywordSource:'ai',mode:'platform',ai:true}),'custom');
 });
 
+test('模型招聘类型只接受明确别称，去重且不让模型改掉原词指定的类型',()=>{
+  const extract=(jobTypes,search=['设计'])=>keywordSuggestions({directions:['设计'],jobTypes},search).jobTypes;
+  assert.deepEqual(extract([' 实习生 ','实习岗位','校园招聘','应届毕业生','秋季招聘','春季招聘','社会招聘']),
+    ['实习','校招','秋招','春招','社招']);
+  assert.deepEqual(extract('实习岗'),['实习']);
+  assert.deepEqual(extract(['社招'],['设计实习']),['实习']);
+  assert.deepEqual(extract([]),[]);
+  for (const invalid of [['非实习'],['实习或社招'],['实习','试用'],[1],null,{}]) {
+    assert.throws(()=>extract(invalid),/招聘类型/);
+  }
+});
+
 test('AI 只向模型发送搜索词，禁止联系方式和无效模型结果', async t => {
   const BOSS_JOB_HOME = mkdtempSync(join(tmpdir(),'boss-keyword-api-'));
   t.after(() => rmSync(BOSS_JOB_HOME,{ recursive:true, force:true }));
@@ -252,6 +264,7 @@ test('提取接口不需要登录，只在明确选择 AI 后单次调用；拦�
     if(calls.length===1){started();await gate;}
     if(calls.length===2)throw Error('secret-external-failure');
     if(calls.length===3)return {directions:['恶意'],jobTypes:['乱填']};
+    if(calls.length===5)return {directions:['外卖员'],jobTypes:['招聘类型']};
     return {...expected,mode:'ai',ai:true,limit:999,cities:['上海']};
   }});
   t.after(async()=>{resolveFirst();await new Promise(resolve=>server.close(resolve));rmSync(env.BOSS_JOB_HOME,{recursive:true,force:true});});
@@ -276,6 +289,11 @@ test('提取接口不需要登录，只在明确选择 AI 后单次调用；拦�
   assert.doesNotMatch(await failed.text(),/secret-external-failure/);
   assert.equal((await post(args)).status,400);
   assert.deepEqual(await (await post(args)).json(),expected);
+  assert.equal((await post({...args,jobTypes:['乱填']})).status,400);
+  const manual=await (await post({...args,jobTypes:['实习']})).json();
+  assert.deepEqual(manual.jobTypes,['实习']);
+  assert.equal(calls.length,5);
+  assert.deepEqual(calls.at(-1),terms);
   assert.deepEqual(readdirSync(env.BOSS_JOB_HOME),['logs']);
   const {records} = readDiagnostics(env);
   assert.ok(records.some(e=>e.stage==='ai.keywords' && e.error==='secret-external-failure'));

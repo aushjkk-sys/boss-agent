@@ -13,7 +13,7 @@ export function shouldCheck(state,{force=false,foreground=false}={}) {
 
 const pollDelay=500;
 const active=value=>value.checking || value.installing || !!value.installed;
-const reconnectProblem='尚未连接新版管理台。请检查启动窗口，若服务已退出，请双击「一键启动」后刷新页面。';
+const reconnectProblem='尚未连接新版管理台。请检查启动窗口，若服务已退出，请双击「boss投递助手一键启动」后刷新页面。';
 
 function startupProgress(state) {
   const popup=$('startupUpdate');

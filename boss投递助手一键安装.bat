@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 "%SystemRoot%\System32\chcp.com" 65001 >nul
 rem Keep a blank line between UTF-8 messages. Some cmd.exe builds skip bytes on the next line.
-title Boss Agent - 一键安装
+title boss投递助手一键安装
 
 set "REPO=https://gitee.com/cccrobin/boss-agent.git"
 set "GIT_DIR="
@@ -123,7 +123,7 @@ echo [3/3] 正在打开管理台。下次使用时，双击同一个文件即可
 
 pushd "%DEST%" || goto folder_error
 set "BA_LAUNCHING=1"
-call ".\一键启动.bat"
+call ".\%BA_LAUNCHER%"
 set "RESULT=%ERRORLEVEL%"
 popd
 popd
@@ -131,14 +131,22 @@ exit /b %RESULT%
 
 :verify
 if not exist "%CHECKOUT%\.git\" exit /b 1
-if not exist "%CHECKOUT%\一键启动.bat" exit /b 1
 if not exist "%CHECKOUT%\src\cli.mjs" exit /b 1
 if not exist "%CHECKOUT%\package.json" exit /b 1
 "%GIT_EXE%" -C "%CHECKOUT%" config --local --get remote.origin.url "^(https://gitee[.]com/|git@gitee[.]com:|ssh://git@gitee[.]com/)cccrobin/boss-agent([.]git)?/?$" >nul
 if errorlevel 1 exit /b 1
-"%GIT_EXE%" -C "%CHECKOUT%" ls-files --error-unmatch -- "一键启动.bat" "src/cli.mjs" "package.json" >nul
+set "BA_LAUNCHER=boss投递助手一键启动.bat"
+if exist "%CHECKOUT%\%BA_LAUNCHER%" goto verify_launcher
+rem Only older checkouts may lack the new launcher. Never hide its deletion.
+"%GIT_EXE%" -C "%CHECKOUT%" cat-file -e "HEAD:%BA_LAUNCHER%" 2>nul
+if not errorlevel 1 exit /b 1
+set "BA_LAUNCHER=一键启动.bat"
+
+:verify_launcher
+if not exist "%CHECKOUT%\%BA_LAUNCHER%" exit /b 1
+"%GIT_EXE%" -C "%CHECKOUT%" ls-files --error-unmatch -- "%BA_LAUNCHER%" "src/cli.mjs" "package.json" >nul
 if errorlevel 1 exit /b 1
-"%GIT_EXE%" -C "%CHECKOUT%" diff --quiet HEAD -- "一键启动.bat"
+"%GIT_EXE%" -C "%CHECKOUT%" diff --quiet HEAD -- "%BA_LAUNCHER%"
 exit /b %ERRORLEVEL%
 
 :find_git

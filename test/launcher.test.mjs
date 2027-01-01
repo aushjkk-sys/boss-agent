@@ -124,8 +124,8 @@ test('Windows 脚本支持从其他目录启动、中文和空格路径，缺少
   const {home} = fixture(t);
   const folder = join(home,'求职 助手 & 测试！');
   mkdirSync(join(folder,'src'),{recursive:true});
-  const batch = join(folder,'一键启动.bat');
-  copyFileSync(new URL('../一键启动.bat',import.meta.url),batch);
+  const batch = join(folder,'boss投递助手一键启动.bat');
+  copyFileSync(new URL('../boss投递助手一键启动.bat',import.meta.url),batch);
   const run = extra => spawnSync(process.env.ComSpec,['/d','/s','/c','""'+batch+'""'],{
     cwd:home,windowsHide:true,windowsVerbatimArguments:true,encoding:'utf8',input:'\r\n',timeout:10000,
     env:{SystemRoot:process.env.SystemRoot,Path:dirname(process.execPath),USERPROFILE:home,BOSS_JOB_HOME:home,...extra},

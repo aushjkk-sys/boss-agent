@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 const windows = {skip:process.platform !== 'win32'};
 const origin = 'https://gitee.com/cccrobin/boss-agent.git';
-const installer = new URL('../一键安装.bat',import.meta.url);
+const installer = new URL('../boss投递助手一键安装.bat',import.meta.url);
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),'boss-setup-'));
@@ -16,9 +16,10 @@ function fixture(t) {
   const download = join(root,'下载 & 资料 !');
   const local = join(root,'本地 程序 & 测试 !');
   const dest = join(local,'BossAgent'), home = join(root,'用户数据');
-  const source = join(root,'upstream'), batch = join(download,'一键安装.bat');
+  const source = join(root,'upstream'), batch = join(download,'boss投递助手一键安装.bat');
   for (const dir of [download,local,home,join(source,'src')]) mkdirSync(dir,{recursive:true});
   copyFileSync(installer,batch);
+  copyFileSync(new URL('../boss投递助手一键启动.bat',import.meta.url),join(source,'boss投递助手一键启动.bat'));
   copyFileSync(new URL('../一键启动.bat',import.meta.url),join(source,'一键启动.bat'));
   writeFileSync(join(source,'package.json'),'{"name":"dsh-boss-job","type":"module"}');
   writeFileSync(join(source,'src','cli.mjs'),
@@ -62,14 +63,14 @@ test('单独分发的安装脚本固定使用 Gitee master，不写入令牌、�
 
 test('独立安装与项目内启动使用同一套便携工具优先级和数据能力检测',()=>{
   const probes=file=>readFileSync(file,'utf8').match(/\r\n:find_git\r\n([\s\S]+?)\r\n:(?:portable_git|need_node)\r\n/)[1].trim();
-  assert.equal(probes(installer),probes(new URL('../一键启动.bat',import.meta.url)));
+  assert.equal(probes(installer),probes(new URL('../boss投递助手一键启动.bat',import.meta.url)));
 });
 
 test('已有 SQLite 数据或迁移标志时拒绝旧 Node，取消修复不克隆、不触碰历史文件',windows,t=>{
-  const f=fixture(t), launch=join(f.source,'一键启动.bat');
-  copyFileSync(f.batch,join(f.source,'一键安装.bat'));
+  const f=fixture(t), launch=join(f.source,'boss投递助手一键启动.bat');
+  copyFileSync(f.batch,join(f.source,'boss投递助手一键安装.bat'));
   // Exercise the real checks without requiring an obsolete Node on every CI worker.
-  for (const file of [launch,join(f.source,'一键安装.bat')]) {
+  for (const file of [launch,join(f.source,'boss投递助手一键安装.bat')]) {
     writeFileSync(file,readFileSync(file,'utf8').replace("process.getBuiltinModule?.('node:sqlite')?.DatabaseSync",'false'));
   }
   writeFileSync(join(f.home,'preferences.json'),'keep');
@@ -195,15 +196,15 @@ test('主下载中断后备用源沿用进度，校验后启动，下次离线�
   mkdirSync(gitBin,{recursive:true});
   // Git for Windows' cmd/git.exe is only a shim. Its copy cannot report a
   // version outside its installation. Stub that probe in the test checkout.
-  const launcher=join(f.dest,'一键启动.bat');
+  const launcher=join(f.dest,'boss投递助手一键启动.bat');
   writeFileSync(join(gitBin,'git.exe'),'');
   writeFileSync(launcher,readFileSync(launcher,'utf8').replace('.\\git.exe --version','echo git version 2.45.1.windows.1'));
   writeFileSync(join(f.dest,'src','cli.mjs'),"console.log(process.execPath); console.log(process.env.PATH)");
-  const direct=f.run({...env,Path:f.root},join(f.dest,'一键启动.bat'));
+  const direct=f.run({...env,Path:f.root},join(f.dest,'boss投递助手一键启动.bat'));
   assert.equal(direct.status,0,direct.stdout+direct.stderr);
   assert.ok(direct.stdout.includes(join(tools,'node','node.exe')));
   assert.ok(direct.stdout.includes(gitBin));
-  const preferred=f.run({},join(f.dest,'一键启动.bat'));
+  const preferred=f.run({},join(f.dest,'boss投递助手一键启动.bat'));
   assert.equal(preferred.status,0,preferred.stdout+preferred.stderr);
   assert.ok(preferred.stdout.includes(join(tools,'node','node.exe')));
   assert.ok(preferred.stdout.includes(gitBin));
@@ -212,15 +213,15 @@ test('主下载中断后备用源沿用进度，校验后启动，下次离线�
   rmSync(join(tools,'node','node.exe'));
   rmSync(join(gitBin,'git.exe'));
   writeFileSync(join(tools,'node','keep'),'unchanged');
-  copyFileSync(f.batch,join(f.dest,'一键安装.bat'));
-  const repair=f.run({...env,TEST_ARCHIVE:archive},join(f.dest,'一键启动.bat'),'Y\r\n');
+  copyFileSync(f.batch,join(f.dest,'boss投递助手一键安装.bat'));
+  const repair=f.run({...env,TEST_ARCHIVE:archive},join(f.dest,'boss投递助手一键启动.bat'),'Y\r\n');
   assert.equal(repair.status,0,repair.stdout+repair.stderr);
   assert.ok(repair.stdout.includes(join(tools,'node-repair','node.exe')),repair.stdout+repair.stderr);
   assert.equal(readFileSync(join(tools,'node','keep'),'utf8'),'unchanged');
   assert.doesNotMatch(repair.stdout,/正在下载 Boss Agent/);
 });
 
-test('单文件首次安装保留 master 跟踪关系并调用原启动脚本，再次双击离线复用',windows,t=>{
+test('单文件首次安装保留 master 跟踪关系并调用新启动脚本，再次双击离线复用',windows,t=>{
   const f = fixture(t);
   const fresh = f.run();
   assert.equal(fresh.status,0,fresh.stdout+fresh.stderr);
@@ -240,10 +241,42 @@ test('单文件首次安装保留 master 跟踪关系并调用原启动脚本，
   assert.equal(f.launches().length,2);
 });
 
+test('新安装脚本可离线复用更名前的项目，旧启动脚本仍须通过校验',windows,t=>{
+  const f=fixture(t);
+  f.git(f.source,'rm','-q','一键启动.bat');
+  f.git(f.source,'mv','boss投递助手一键启动.bat','一键启动.bat');
+  f.git(f.source,'commit','-qm','legacy layout');
+  assert.equal(f.run().status,0);
+  const offline=f.run({GIT_ALLOW_PROTOCOL:'none'});
+  assert.equal(offline.status,0,offline.stdout+offline.stderr);
+  writeFileSync(join(f.dest,'一键启动.bat'),'@echo unsafe>executed.txt\r\n');
+  assert.equal(f.run().status,1);
+  assert.equal(existsSync(join(f.dest,'executed.txt')),false);
+  assert.equal(f.launches().length,2);
+});
+
+test('旧桌面安装文件和启动快捷方式继续可用，缺失或改动新启动脚本时不绕过校验',windows,t=>{
+  const f=fixture(t);
+  // Released desktop installers verify and invoke only the old filename.
+  const desktop=join(dirname(f.batch),'一键安装.bat');
+  writeFileSync(desktop,readFileSync(f.batch,'utf8').replace('BA_LAUNCHER=boss投递助手一键启动.bat','BA_LAUNCHER=一键启动.bat'));
+  const first=f.run({},desktop);
+  assert.equal(first.status,0,first.stdout+first.stderr);
+  const shortcut=f.run({},join(f.dest,'一键启动.bat'));
+  assert.equal(shortcut.status,0,shortcut.stdout+shortcut.stderr);
+  const launcher=join(f.dest,'boss投递助手一键启动.bat');
+  writeFileSync(launcher,'@echo unsafe>executed.txt\r\n');
+  for (const file of [f.batch,desktop]) assert.equal(f.run({},file).status,1);
+  assert.equal(existsSync(join(f.dest,'executed.txt')),false);
+  rmSync(launcher);
+  for (const file of [f.batch,desktop]) assert.equal(f.run({},file).status,1);
+  assert.equal(f.launches().length,2);
+});
+
 test('从已克隆的项目内运行时直接复用，不重复下载到本地应用目录',windows,t=>{
   const f = fixture(t);
   f.git(f.source,'remote','add','origin',origin);
-  const file = join(f.source,'一键安装.bat');
+  const file = join(f.source,'boss投递助手一键安装.bat');
   copyFileSync(installer,file);
   const result = f.run({GIT_ALLOW_PROTOCOL:'none'},file);
   assert.equal(result.status,0,result.stdout+result.stderr);
@@ -283,12 +316,12 @@ test('不会覆盖同名目录、启动其他仓库或执行被替换的启动�
   f.git(f.dest,'init','-q','-b','master');
   f.git(f.dest,'remote','add','origin','https://example.invalid/boss-agent.git');
   mkdirSync(join(f.dest,'src'));
-  for (const file of ['一键启动.bat','package.json','src/cli.mjs']) copyFileSync(join(f.source,file),join(f.dest,file));
+  for (const file of ['boss投递助手一键启动.bat','package.json','src/cli.mjs']) copyFileSync(join(f.source,file),join(f.dest,file));
   f.git(f.dest,'add','.');
   f.git(f.dest,'commit','-qm','other');
   assert.equal(f.run().status,1);
   f.git(f.dest,'remote','set-url','origin',origin);
-  writeFileSync(join(f.dest,'一键启动.bat'),'@echo unsafe>executed.txt\r\n');
+  writeFileSync(join(f.dest,'boss投递助手一键启动.bat'),'@echo unsafe>executed.txt\r\n');
   assert.equal(f.run().status,1);
   assert.equal(existsSync(join(f.dest,'executed.txt')),false);
   assert.deepEqual(f.launches(),[]);

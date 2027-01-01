@@ -1,6 +1,6 @@
 export class BrowserRuntimeError extends Error {
   constructor() {
-    super('当前 Node.js 未启用 WebSocket，无法读取浏览器登录状态。请关闭管理台，用新版「一键安装」重新启动，或使用 Node.js 24。');
+    super('当前 Node.js 未启用 WebSocket，无法读取浏览器登录状态。请关闭管理台，用新版「boss投递助手一键安装」重新启动，或使用 Node.js 24。');
   }
 }
 

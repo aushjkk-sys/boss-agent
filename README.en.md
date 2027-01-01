@@ -2,7 +2,7 @@
 
 Filter jobs, preview applications, follow up with recruiters and track interviews across job boards, referrals and company websites. **The dashboard runs on your computer. AI is optional. No browser extension is required.**
 
-[中文首页](README.md) · [Windows installer](一键安装.bat) · [Illustrated guide in Chinese](docs/新手使用说明.md) · [Feature reference and test results](docs/reference.en.md) · [Changelog](CHANGELOG.md)
+[中文首页](README.md) · [Windows installer](boss投递助手一键安装.bat) · [Illustrated guide in Chinese](docs/新手使用说明.md) · [Feature reference and test results](docs/reference.en.md) · [Changelog](CHANGELOG.md)
 
 > Try the local keyword demo and application tracker without signing in. BOSS Zhipin restricts third-party automation. Check the [platform agreement](https://about.zhipin.com/agreement?id=registerprotocol), [usage risks](RISKS.md) and [privacy policy](PRIVACY.md) before connecting an account. The last two documents are in Chinese.
 
@@ -27,9 +27,11 @@ Filter jobs, preview applications, follow up with recruiters and track interview
 
 ### Windows
 
-Download [一键安装.bat](一键安装.bat), extract it if zipped, and double-click it. Press **Y** once if prompted, then wait for the dashboard to open in your browser. Minimize the console and keep it running. Double-click the same file next time.
+Download [boss投递助手一键安装.bat](boss投递助手一键安装.bat), extract it if zipped, and double-click it. Press **Y** once if prompted, then wait for the dashboard to open in your browser. Minimize the console and keep it running. Double-click the same file next time.
 
-On supported x64 and ARM64 Windows 10/11 systems, the installer reuses existing tools and downloads only missing ones from mirrors in China. It verifies each archive against a pinned SHA-256 digest and keeps the portable Git and Node.js runtime in `%LOCALAPPDATA%\BossAgentTools`. An interrupted download can resume on the next run. The WinGet fallback asks separately before installing system software. The installer clones Gitee `master` into `%LOCALAPPDATA%\BossAgent` and runs [一键启动.bat](一键启动.bat). If you already have the project, use that launcher directly. For terminal commands, install a system copy of Node.js with npm.
+Previously downloaded installers and existing launcher shortcuts still work. Keep the legacy launcher in the project folder for those shortcuts.
+
+On supported x64 and ARM64 Windows 10/11 systems, the installer reuses existing tools and downloads only missing ones from mirrors in China. It verifies each archive against a pinned SHA-256 digest and keeps the portable Git and Node.js runtime in `%LOCALAPPDATA%\BossAgentTools`. An interrupted download can resume on the next run. The WinGet fallback asks separately before installing system software. The installer clones Gitee `master` into `%LOCALAPPDATA%\BossAgent` and runs [boss投递助手一键启动.bat](boss投递助手一键启动.bat). If you already have the project, use that launcher directly. For terminal commands, install a system copy of Node.js with npm.
 
 ### Command line
 

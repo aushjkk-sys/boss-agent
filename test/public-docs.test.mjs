@@ -37,7 +37,9 @@ test('实测记录与 README 逐行一致，区别历史投递、完成率和新
 test('public installation guides link to the installer without requiring an invitation', () => {
   for (const file of guides) {
     const text = read(file);
-    assert.match(text, /一键安装\.bat/, file);
+    assert.match(text, /boss投递助手一键安装\.bat/, file);
+    assert.match(text, /boss投递助手一键启动\.bat/, file);
+    assert.doesNotMatch(text, /(?:\]\(|\/master\/)一键(?:安装|启动)\.bat/, file);
     assert.doesNotMatch(text, /私有仓库|仓库邀请|接受邀请|Gitee 邀请|有仓库权限|private repository|Gitee invitation/i, file);
   }
 });

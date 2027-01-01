@@ -1,3 +1,3 @@
 *.bat text eol=crlf
 # Keep Windows line endings in the downloadable file, including Gitee's raw view.
-一键安装.bat -text !eol whitespace=cr-at-eol
+boss投递助手一键安装.bat -text !eol whitespace=cr-at-eol

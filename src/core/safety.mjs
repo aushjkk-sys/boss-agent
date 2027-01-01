@@ -170,9 +170,9 @@ export function recordReplyUsage(count = 1, env = process.env, now = Date.now())
 /**
  * Inspect page text / URL for platform risk signals that require immediate halt.
  */
-export function detectRiskState({ body = '', href = '', live = [], history = [] } = {}) {
-  const parts = [...live,...history].map(n => n.text).concat(String(body || ''));
-  const text = parts.join('\n');
+export function detectRiskState({ body = '', limitBody = body, href = '', live = [], history = [] } = {}) {
+  const notices = [...live,...history].map(n => n.text);
+  const text = [...notices,body].join('\n');
   const url = String(href || '');
   if (/security-check|verify-slider|_security_check/i.test(url) || CAPTCHA_RE.test(text)) {
     return { risk: true, type: 'captcha', reason: '检测到 Boss 直聘安全验证或频繁操作提醒，已立即熔断停止' };
@@ -180,7 +180,7 @@ export function detectRiskState({ body = '', href = '', live = [], history = [] 
   if (/\/web\/user\//.test(url) || LOGIN_RE.test(text)) {
     return { risk: true, type: 'login_required', reason: '检测到登录态失效，请重新运行 dsh-boss-job login' };
   }
-  if (parts.some(part => ['limit','last'].includes(classifyNotice(part).kind))) {
+  if ([...notices,limitBody].some(part => ['limit','last'].includes(classifyNotice(part).kind))) {
     return { risk: true, type: 'daily_limit', reason: '检测到平台当日沟通人数上限提示，已立即熔断停止' };
   }
   return { risk: false, type: null, reason: '' };

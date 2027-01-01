@@ -64,7 +64,7 @@ test('平台观察和本机尝试相互独立，后续提示没有数字时不�
   assert.equal(getDailyUsage(env,now+86400000).platform,undefined);
 });
 
-function browser(t) {
+function browser(t, { jd = '', footer = '' } = {}) {
   const env = local(t), dialogs = [], clicks = [], reports = [];
   let fire;
   const visible = {getBoundingClientRect:()=>({left:0,top:0,width:80,height:20}),closest:()=>null};
@@ -77,7 +77,9 @@ function browser(t) {
   };
   const context = {
     location:new URL(url), getComputedStyle:()=>({visibility:'visible'}),
-    document:{body:{innerText:'岗位说明'},querySelector:()=>null,querySelectorAll:()=>dialogs},
+    document:{body:{innerText:['岗位说明',jd,footer].join('\n')},
+      querySelector:selector => selector === '.job-sec-text' && jd ? {innerText:jd} : null,
+      querySelectorAll:()=>dialogs},
     MutationObserver:class { constructor(cb) {fire=cb;} observe(){} disconnect(){} },
     setTimeout:()=>1,clearTimeout:()=>{},
   };
@@ -88,6 +90,32 @@ function browser(t) {
     onNotice:entry=>reports.push(entry.kind)});
   return {env,show,clicks,reports,dialogs,make,cdp,evaluate,read:()=>evaluate(null,PAGE_RISK_EXPR)};
 }
+
+test('招聘名额已满不是账号沟通上限，长 JD 不干扰点击前和翻页前检查',async t=>{
+  const jd = '仅开放 2027 届及以上同学投递，26 届名额已满，请勿投递！\n' + '岗位职责和要求'.repeat(120);
+  const b = browser(t,{jd}), page = await b.read();
+  assert.equal(detectRiskState(page).risk,false);
+  await b.make().check(page,'before');
+  await checkLateNotice(b.cdp,b.env,b.evaluate,async()=>{});
+  assert.deepEqual(b.clicks,[]);
+  assert.equal(getDailyUsage(b.env).platform,undefined);
+  const outside = browser(t,{jd,footer:'今日主动沟通人数已达到上限'});
+  assert.equal(detectRiskState(await outside.read()).type,'daily_limit');
+});
+
+test('岗位正文不掩盖平台实时或短暂限额提示、登录和安全验证',async t=>{
+  const jd = '26 届名额已满，请勿投递！';
+  const b = browser(t,{jd});
+  b.show('今日主动沟通人数已达上限',[],false);
+  assert.equal(detectRiskState(await b.read()).type,'daily_limit');
+  b.dialogs.length = 0;
+  await assert.rejects(b.make().check(await b.read(),'before'),/上限/);
+  assert.equal(getDailyUsage(b.env).platform.kind,'limit');
+  for (const [text,type] of [['请完成安全验证','captcha'],['请先登录','login_required']]) {
+    const blocked = browser(t,{jd:jd + '\n' + text});
+    assert.equal(detectRiskState(await blocked.read()).type,type);
+  }
+});
 
 test('工作经历不匹配只接受原岗点击后的单一拒绝弹窗，文案、按钮或回执有混淆仍暂停',async t=>{
   const b=browser(t);

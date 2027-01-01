@@ -109,7 +109,15 @@ function readPage(read) {
   const history = watching ? [...tracker.seen.values()].filter(old => !live.some(n => n.text === old.text)) : [];
   const editor = location.pathname === '/web/geek/chat' &&
     document.querySelector('.chat-conversation .chat-editor #chat-input[contenteditable="true"]');
-  return { href:location.href, body:document.body?.innerText?.slice(0,600) || '', live, history, watching,
+  const text = document.body?.innerText || '';
+  // Recruitment slots in a JD are unrelated to the account's contact quota.
+  // Remove the rendered description before truncating so a long JD neither
+  // leaks a partial match nor hides a plain platform warning below it.
+  const jd = location.pathname?.startsWith('/job_detail/') && document.querySelector?.('.job-sec-text')?.innerText?.trim();
+  const at = jd ? text.indexOf(jd) : -1;
+  const limitBody = at >= 0 && at < 600
+    ? (text.slice(0,at) + '\n' + text.slice(at + jd.length)).slice(0,600) : undefined;
+  return { href:location.href, body:text.slice(0,600), limitBody, live, history, watching,
     hasChatDraft:!!(editor && (editor.textContent || editor.querySelector('img,video,a'))),
     observedSince:watching ? tracker.started : null };
 }

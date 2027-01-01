@@ -2,6 +2,8 @@ import { BrowserRuntimeError, CDP, ensurePage, evalJs, listTargets } from './cdp
 import { browserKind, findChrome, launchChrome, pickPort, waitForDevtools } from './chrome.mjs';
 import { profileDir as profilePath } from './paths.mjs';
 import { readRuntime, writeRuntime } from './runtime.mjs';
+import { abnormalAccess } from './safety.mjs';
+import { identify } from './diagnostics.mjs';
 
 export const LOGIN_URL = 'https://www.zhipin.com/web/user/?ka=header-login';
 
@@ -25,12 +27,20 @@ export function hasBossSession(cookies, now=Date.now()) {
     (c.expires==null || c.expires===-1 || c.expires*1000>now));
 }
 
-function visibleLoginState() {
+function visibleLoginState(abnormalAccess) {
   if (location.origin!=='https://www.zhipin.com') return 'unverified';
   if (/security-check|verify-slider|_security_check/i.test(location.pathname)) return 'verify';
   if (document.readyState==='loading') return 'unverified';
-  const visible=selector=>[...document.querySelectorAll(selector)].some(el=>
-    el.getClientRects().length && getComputedStyle(el).visibility==='visible');
+  const visible=(selector,match=()=>true)=>[...document.querySelectorAll(selector)].some(el=>
+    el.getClientRects().length && getComputedStyle(el).visibility==='visible' && match(el));
+  // A challenge can cover a still signed-in page without changing the URL.
+  // Do not interpret ordinary job descriptions or chat messages as dialogs.
+  if (visible('[role="dialog"],[role="alertdialog"],.dialog-wrap,.dialog-container,.verify-wrap,.security-check',
+    el=>abnormalAccess(el.innerText))) return 'abnormalAccess';
+  if (!document.querySelector?.('.job-sec-text,.chat-conversation,.message-content,.job-list-box')) {
+    const text = document.body?.innerText?.trim() || '';
+    if (text.length <= 500 && abnormalAccess(text)) return 'abnormalAccess';
+  }
   if (visible('.header-login-btn') || /^\/web\/user(?:\/|$)/.test(location.pathname)) return 'expired';
   if (visible('#header .nav-figure, #header .user-nav a[href*="/web/geek/chat"], #header a[href*="/web/geek/resume"], .chat-conversation, .chat-user, .chat-sider')) return 'signedIn';
   return 'unverified';
@@ -41,12 +51,13 @@ async function inspectTab(tab, deadline) {
   const remaining=()=>Math.max(1,deadline-Date.now());
   try {
     await client.open(tab.webSocketDebuggerUrl,{timeoutMs:remaining()});
-    return await evalJs(client,'('+visibleLoginState.toString()+')()',{timeoutMs:remaining()});
+    return await evalJs(client,'('+visibleLoginState.toString()+')('+abnormalAccess.toString()+')',{timeoutMs:remaining()});
   } finally { client.close(); }
 }
 
-export async function inspectLogin(port,cookies,{timeoutMs=2000,targets=listTargets,inspect=inspectTab}={}) {
-  if (!hasBossSession(cookies)) return 'guest';
+export async function inspectLogin(port,cookies,{timeoutMs=2000,targets=listTargets,inspect=inspectTab,checkGuest=false}={}) {
+  const session = hasBossSession(cookies);
+  if (!session && !checkGuest) return 'guest';
   const deadline=Date.now()+timeoutMs;
   const tabs=(await targets(port,{timeoutMs})).filter(t=>t.type==='page' && URL.canParse(t.url) &&
     new URL(t.url).origin==='https://www.zhipin.com');
@@ -66,10 +77,15 @@ export async function inspectLogin(port,cookies,{timeoutMs=2000,targets=listTarg
         return 'unverified';
       }
     }));
+    if (group.includes('abnormalAccess')) {
+      identify({sourceType:'abnormal_access'});
+      return 'verify';
+    }
     if (group.includes('verify')) return 'verify';
-    if (group.includes('signedIn')) return 'signedIn';
     states.push(...group);
   }
+  if (!session) return 'guest';
+  if (states.includes('signedIn')) return 'signedIn';
   return states.length && states.length===tabs.length && states.every(s=>s==='expired') ? 'expired' : 'unverified';
 }
 

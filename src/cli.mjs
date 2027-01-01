@@ -24,7 +24,7 @@ import { fetchInbox, readThread, sendChatReply } from './core/chat.mjs';
 import { exportReport } from './core/report.mjs';
 import { claudeMcpAddCommand, installSkill, mcpConfigSnippet } from './core/setup.mjs';
 import { startStdio } from './mcp.mjs';
-import { diagnosticScope, readDiagnostics, record } from './core/diagnostics.mjs';
+import { diagnosticScope, readDiagnostics, record, recordLoginState } from './core/diagnostics.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
@@ -146,6 +146,7 @@ export const COMMANDS = {
       let needsLogin = true;
       for (let i = 0; i < 5 && needsLogin; i++) {
         const status=await readCookies(port,{passive:true}).then(c=>inspectLogin(port,c)).catch(()=>'unverified');
+        recordLoginState(status);
         needsLogin = status!=='signedIn';
         if (status==='verify') {
           io.stderr(loginDescriptions.verify+'\n');
@@ -716,7 +717,9 @@ export const COMMANDS = {
       if (rt?.port && devtoolsAlive) {
         try {
           const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive:true });
-          loginState = loginDescriptions[await inspectLogin(rt.port,cookies)];
+          const state = await inspectLogin(rt.port,cookies,{checkGuest:true});
+          recordLoginState(state);
+          loginState = loginDescriptions[state];
         } catch {
           loginState = 'unknown（DevTools 不可达，运行 login 重开窗口）';
         }

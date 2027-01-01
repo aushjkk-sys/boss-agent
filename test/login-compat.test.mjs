@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {runInNewContext} from 'node:vm';
 import {inspectLogin,hasBossSession} from '../src/core/auth.mjs';
 import {writeRuntime} from '../src/core/runtime.mjs';
+import {readDiagnostics,readExceptionLog} from '../src/core/diagnostics.mjs';
 import {startWeb} from '../src/web/server.mjs';
 import {connectionHint} from '../src/web/feedback.js';
 
@@ -73,7 +74,12 @@ test('真实 Web 连接接口通过模拟 CDP 复核多个标签页，顺序不�
       if (method==='Storage.getCookies') result={cookies};
       else if (method==='Runtime.evaluate') {
         const page=tabs.find(tab=>tab.webSocketDebuggerUrl===this.url);
-        const doc={readyState:page.id==='loading'?'loading':'complete',querySelectorAll:selector=>{
+        const doc={readyState:page.id==='loading'?'loading':'complete',body:{innerText:page.text},
+          querySelector:selector=>page.content && selector.includes('.job-sec-text') ? {} : null,
+          querySelectorAll:selector=>{
+          if (page.dialog && selector.includes('.dialog-wrap')) {
+            return [{innerText:page.dialog,getClientRects:()=>page.hidden ? [] : [1]}];
+          }
           const visible=(page.id==='stale' && selector==='.header-login-btn') ||
             (page.id==='signed' && selector.includes('.chat-conversation'));
           return visible ? [{getClientRects:()=>[1]}] : [];
@@ -101,8 +107,24 @@ test('真实 Web 连接接口通过模拟 CDP 复核多个标签页，顺序不�
   await check([tab('loading')],'unverified');
   await check([tab('blank')],'unverified');
   await check([],'unverified');
+  const prompt='您的账号可能存在异常访问行为';
+  await check([{...signed,dialog:prompt,hidden:true}],'signedIn');
+  await check([{...signed,content:true,text:prompt}],'signedIn');
+  assert.equal(readDiagnostics(env,{errorsOnly:true}).records.length,0);
+  await check([{...signed,dialog:prompt}],'verify');
+  await check([{...signed,text:prompt}],'verify');
+  await check([tab('loading')],'unverified');
   await check([tab('code','/web/security-check')],'verify');
+  const first=await readExceptionLog(env);
+  assert.equal(first.matches,1);
+  assert.equal(first.records[0].kind,'verification');
+  assert.equal(first.records[0].outcome,'critical');
+  assert.match(first.records[0].reason,/账号可能存在异常访问行为/);
+  assert.equal(readDiagnostics(env,{errorsOnly:true}).records[0].code,'platform_verification');
+  await check([signed],'signedIn');
   cookies=[];
+  await check([{...tab('guest','/web/user/'),dialog:prompt}],'verify');
+  assert.equal((await readExceptionLog(env)).matches,2);
   await check([signed],'guest');
   assert.ok(calls.every(([type,value])=>type==='GET' ? /\/json\/(list|version)$/.test(value) :
     type==='CDP' && ['Storage.getCookies','Runtime.evaluate'].includes(value)));

@@ -23,6 +23,10 @@ export const DEFAULT_SAFETY = {
 };
 
 const CAPTCHA_RE = /安全验证|请完成验证|验证身份|滑块验证|账号异常|(?:操作|发送|沟通|请求)(?:过于|太|过)?频繁|行为异常/;
+// Also evaluated in the dedicated browser. Keep this predicate self-contained.
+export function abnormalAccess(text) {
+  return /[账帐]号可能存在异常访问行为/.test(String(text || '').replace(/\s/g,''));
+}
 const LOGIN_RE = /登录后查看|登录\/注册|请先登录|扫码登录/;
 
 // Platform alerts are often appended after the entire JD or inbox. Read
@@ -174,7 +178,8 @@ export function detectRiskState({ body = '', limitBody = body, href = '', live =
   const notices = [...live,...history].map(n => n.text);
   const text = [...notices,body].join('\n');
   const url = String(href || '');
-  if (/security-check|verify-slider|_security_check/i.test(url) || CAPTCHA_RE.test(text)) {
+  if (/security-check|verify-slider|_security_check/i.test(url) || CAPTCHA_RE.test(text) ||
+      notices.some(abnormalAccess) || (!/\/web\/geek\/chat/.test(url) && abnormalAccess(limitBody))) {
     return { risk: true, type: 'captcha', reason: '检测到 Boss 直聘安全验证或频繁操作提醒，已立即熔断停止' };
   }
   if (/\/web\/user\//.test(url) || LOGIN_RE.test(text)) {

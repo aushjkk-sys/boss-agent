@@ -41,6 +41,11 @@ test('忽略旧版每日上限，保留每日统计、随机投递间隔和评�
 
 test('detectRiskState 准确识别验证码、当日上限与登录失效', () => {
   assert.equal(detectRiskState({ body: '请完成安全验证后继续' }).type, 'captcha');
+  const prompt = '您的账号可能存在异常访问行为';
+  assert.equal(detectRiskState({body:prompt}).type,'captcha');
+  assert.equal(detectRiskState({live:[{text:prompt}]}).type,'captcha');
+  assert.equal(detectRiskState({body:prompt,limitBody:'招聘中',href:'https://www.zhipin.com/job_detail/a.html'}).risk,false);
+  assert.equal(detectRiskState({body:prompt,href:'https://www.zhipin.com/web/geek/chat'}).risk,false);
   assert.equal(detectRiskState({ href: 'https://www.zhipin.com/web/user/security-check' }).type, 'captcha');
   assert.equal(detectRiskState({ body: '今日沟通人数已达上限，明天再试' }).type, 'daily_limit');
   for (const body of ['今日主动沟通人数已达到上限', '本日开聊次数已用完', '打招呼次数已耗尽', '今日发送消息已达上限']) {

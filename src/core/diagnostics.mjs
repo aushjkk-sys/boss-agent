@@ -5,7 +5,7 @@ import { appendFileSync, closeSync, createReadStream, fstatSync, lstatSync, mkdi
 import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
 import { dataDir } from './paths.mjs';
-import { dateKey } from './safety.mjs';
+import { abnormalAccess, dateKey } from './safety.mjs';
 
 // This directory is independent of the tracker, message audit and anti-replay files.
 // Only pass business fields here. Never serialize a request, CDP payload or environment.
@@ -139,7 +139,7 @@ export function classifyFailure(message) {
   if (/正在使用专用浏览器|浏览器正忙|浏览器正在处理|浏览器正在执行|正在使用浏览器/.test(message)) return 'browser_busy';
   if (/任务不存在|任务记录无法读取|本次同步已失效/.test(message)) return 'stale_run';
   if (/ai-config\.json|AI 请求|AI 服务|API 密钥|AI 配置|模型名称/.test(message)) return 'ai';
-  if (/安全验证|风控|滑块|操作频繁|频繁操作/.test(message)) return 'platform_verification';
+  if (/安全验证|风控|滑块|操作频繁|频繁操作/.test(message) || abnormalAccess(message)) return 'platform_verification';
   if (/平台当日沟通|沟通人数上限|今日上限|最后一次沟通|明天再试/.test(message)) return 'platform_limit';
   if (/弹窗需要人工核对/.test(message)) return 'platform_dialog';
   if (/账号已|登录|身份已/.test(message)) return 'session';
@@ -170,6 +170,21 @@ const guidance = {
   ai:'请检查模型配置和服务响应',
   filesystem:'请检查数据目录权限和磁盘空间',
 };
+
+// Connection checks are quiet and may run in multiple dashboards. Keep one
+// warning per observed challenge, independently of task failure counters.
+const verificationActive = new Set();
+export function recordLoginState(state) {
+  const ctx = contexts.getStore();
+  if (!ctx) return;
+  if (['signedIn','expired','guest','closed'].includes(state)) verificationActive.delete(ctx.dir);
+  if (state !== 'verify' || verificationActive.has(ctx.dir)) return;
+  const reason = ctx.details.sourceType === 'abnormal_access' ?
+    'BOSS 安全验证提示账号可能存在异常访问行为' : 'BOSS 要求安全验证';
+  record('platform.verification','warn',{code:'platform_verification',
+    reason:reason+'，请在专用窗口完成验证后刷新登录状态'});
+  if (ctx.lastIssue?.stage === 'platform.verification') verificationActive.add(ctx.dir);
+}
 
 export function failure(stage, err, details = {}) {
   if (!contexts.getStore()) return;
@@ -232,6 +247,7 @@ function validRecord(item) {
 // A task may write megabytes of normal progress between two exceptions. Stream
 // only on demand, and parse only candidates, without blocking the task worker.
 async function scanRetained(result, days, needle, visit) {
+  const matches = typeof needle === 'string' ? line=>line.includes(needle) : needle;
   const {dir} = result;
   const now = Date.now(), from = firstDay(now,days), to = dateKey(now);
   try {
@@ -244,7 +260,7 @@ async function scanRetained(result, days, needle, visit) {
       const stream = createReadStream(file,{encoding:'utf8'});
       try {
         for await (const line of createInterface({input:stream,crlfDelay:Infinity})) {
-          if (!line.includes(needle)) continue;
+          if (!matches(line)) continue;
           let row;
           try { row = JSON.parse(line); } catch { result.skipped++; continue; }
           if (!validRecord(row)) { result.skipped++; continue; }
@@ -261,22 +277,24 @@ export async function readExceptionLog(env, {days=retentionDays,kind='',outcome=
   const search = query.trim().toLowerCase();
   const recent = [], capacity = page * pageSize;
   let matches = 0;
-  await scanRetained(result,days,'task.exception',row=>{
-    if (row.stage !== 'task.exception' || row.status !== 'info' ||
-        !['continue','threshold','critical'].includes(row.result)) return;
-    const type = row.source === 'task' ? 'tasks' : row.operation === 'followups/next' ? 'followups' :
+  await scanRetained(result,days,line=>line.includes('task.exception') || line.includes('platform.verification'),row=>{
+    const verification = row.stage === 'platform.verification' && row.status === 'warn';
+    if (!verification && (row.stage !== 'task.exception' || row.status !== 'info' ||
+        !['continue','threshold','critical'].includes(row.result))) return;
+    const resolution = verification ? 'critical' : row.result;
+    const type = verification ? 'verification' : row.source === 'task' ? 'tasks' : row.operation === 'followups/next' ? 'followups' :
       row.operation === 'applications/next' ? 'applications' : '';
     if (!type || (kind && kind !== type)) return;
     const {at,trace,taskId,runId,company,title,bossName,jobId,bossId,reason,count,total} = row;
     if (search && ![company,title,bossName,reason,jobId,bossId,taskId,runId,trace]
         .some(value=>String(value ?? '').toLowerCase().includes(search))) return;
     counts.all++;
-    counts[row.result]++;
-    if (outcome && outcome !== row.result) return;
+    counts[resolution]++;
+    if (outcome && outcome !== resolution) return;
     // Keep the requested window of summaries. Raw text, stacks and receipts
     // are loaded only when a user opens that operation.
     recent[matches++ % capacity] = {at,trace,taskId,runId,company,title,bossName,jobId,bossId,reason,count,total,
-      kind:type,outcome:row.result};
+      kind:type,outcome:resolution};
   });
   const current = Math.min(page,Math.max(1,Math.ceil(matches/pageSize)));
   const end = matches - (current-1)*pageSize;

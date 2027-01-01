@@ -456,7 +456,7 @@
         <div class="panel ex-overview">
           <div>
             <div class="ex-total">累计未查看 <strong id="exceptionUnread">–</strong> 次 <span id="exceptionRule"></span></div>
-            <p>未查看次数跨任务累计。标记对所有任务生效，保留日志和防重记录。</p>
+            <p>未查看次数跨任务累计。登录检查发现的安全验证单独记录，不计入任务异常次数。标记后保留日志和防重记录。</p>
           </div>
           <button class="btn primary" id="exceptionReview" disabled><i data-icon="check" data-size="16"></i>全部标为已查看</button>
         </div>
@@ -466,8 +466,9 @@
               <option value="14">近 14 天</option><option value="7">近 7 天</option><option value="1">今天</option>
             </select><i data-icon="down" data-size="15"></i></label>
             <label class="select-box"><select id="exceptionKind" aria-label="任务类型">
-              <option value="">全部任务</option><option value="tasks">自动海投</option>
+              <option value="">全部来源</option><option value="tasks">自动海投</option>
               <option value="applications">一键海投</option><option value="followups">HR 跟进</option>
+              <option value="verification">BOSS 安全验证</option>
             </select><i data-icon="down" data-size="15"></i></label>
             <label class="ex-query"><i data-icon="search" data-size="17"></i>
               <input type="search" id="exceptionQuery" aria-label="搜索异常日志" maxlength="200" placeholder="搜索公司、岗位、HR、异常原因或编号">

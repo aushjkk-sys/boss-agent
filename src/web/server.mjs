@@ -27,7 +27,7 @@ import { unfiltered } from './job-types.js';
 import { createApplications } from './applications.mjs';
 import { createTaskCenter } from './task-center.mjs';
 import { exceptionStatus, ExceptionSettingsError, saveExceptionSettings, reviewExceptions } from '../core/task-exceptions.mjs';
-import { classifyFailure, diagnosticScope, failure, identify, record, readDiagnostics, readExceptionLog, readRetainedTrace } from '../core/diagnostics.mjs';
+import { classifyFailure, diagnosticScope, failure, identify, record, recordLoginState, readDiagnostics, readExceptionLog, readRetainedTrace } from '../core/diagnostics.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -285,7 +285,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
       case '/api/exceptions/log': {
         const {days,kind,outcome,query,page} = data;
         check(days === undefined || [1,7,14].includes(days),'请选择今天、近 7 天或近 14 天');
-        check(kind === undefined || ['','tasks','applications','followups'].includes(kind),'任务类型无效');
+        check(kind === undefined || ['','tasks','applications','followups','verification'].includes(kind),'任务类型无效');
         check(outcome === undefined || ['','continue','threshold','critical'].includes(outcome),'异常处理结果无效');
         check(query === undefined || (typeof query === 'string' && query.length <= 200),'搜索内容最多 200 个字符');
         check(page === undefined || (Number.isSafeInteger(page) && page > 0 && Number.isSafeInteger(page*20)),'页码无效');
@@ -503,6 +503,7 @@ export function createWebServer({ env = process.env, handlers = MCP_TOOL_HANDLER
             if (/^已有投递在执行/.test(err.message)) throw new InputError('专用浏览器正在处理其他任务，请等任务结束后再登录');
             throw err;
           }) : connection());
+        recordLoginState(state.connectionState);
         const kind = state.browserKind;
         return { loggedIn: !!state.loggedIn, open: !!(state.devtoolsAlive || state.port),
           ...(['signedIn','guest','closed','disconnected','expired','unverified','verify'].includes(state.connectionState)

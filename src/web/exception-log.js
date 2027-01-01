@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const sources = {tasks:'自动海投',applications:'一键海投',followups:'HR 跟进'};
+const sources = {tasks:'自动海投',applications:'一键海投',followups:'HR 跟进',verification:'BOSS 安全验证'};
 const outcomes = {continue:'跳过继续',threshold:'达到次数停止',critical:'需人工处理'};
 const format = new Intl.DateTimeFormat('zh-CN',{
   month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,

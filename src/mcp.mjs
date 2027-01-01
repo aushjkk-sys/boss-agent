@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { diagnosticScope, identify, record } from './core/diagnostics.mjs';
+import { diagnosticScope, identify, record, recordLoginState } from './core/diagnostics.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startCompatibleRuntime } from './core/node-runtime.mjs';
@@ -375,7 +375,7 @@ const MCP_TOOL_HANDLERS = {
         if (rt.browserKind && rt.browserKind !== kind) throw new Error('专用浏览器端口已变化');
         devtoolsAlive = true;
         const cookies = await readCookies(rt.port, { timeoutMs: 2000, passive:true });
-        connectionState = await inspectLogin(rt.port,cookies);
+        connectionState = await inspectLogin(rt.port,cookies,{checkGuest:true});
       } catch (err) {
         if (err instanceof BrowserRuntimeError) throw err;
         connectionState = devtoolsAlive ? 'unverified' : 'disconnected';
@@ -402,7 +402,7 @@ const MCP_TOOL_HANDLERS = {
       chromePath, env:envOf(ctx), url:LOGIN_URL, preferredBrowser:ctx.preferredBrowser,
     });
     if (reused) {
-      const before = await readCookies(port,{passive:true}).then(c=>inspectLogin(port,c)).catch(()=>'unverified');
+      const before = await readCookies(port,{passive:true}).then(c=>inspectLogin(port,c,{checkGuest:true})).catch(()=>'unverified');
       if (before==='signedIn' || before==='verify') {
         return {port,pid,reused,browserKind:kind,loggedIn:before==='signedIn',connectionState:before,
           loginUrl:LOGIN_URL,message:loginDescriptions[before]};
@@ -414,7 +414,7 @@ const MCP_TOOL_HANDLERS = {
       }
     }
     const cookies = await readCookies(port);
-    const connectionState = await inspectLogin(port,cookies).catch(()=>'unverified');
+    const connectionState = await inspectLogin(port,cookies,{checkGuest:true}).catch(()=>'unverified');
     const loggedIn = connectionState==='signedIn';
     return {
       port,
@@ -424,7 +424,8 @@ const MCP_TOOL_HANDLERS = {
       browserKind:kind,
       loggedIn,
       loginUrl: LOGIN_URL,
-      message: loggedIn ? '已登录' : '专用浏览器已打开，请完成登录后再次调用 boss_login 或 boss_search',
+      message: connectionState==='verify' ? loginDescriptions.verify :
+        loggedIn ? '已登录' : '专用浏览器已打开，请完成登录后再次调用 boss_login 或 boss_search',
     };
   },
 
@@ -812,6 +813,7 @@ export async function handleMessage(msg, ctx = {}) {
       try {
         const result = await diagnosticScope(envOf(ctx),'mcp',name,async () => {
           const value = await handler(msg.params?.arguments || {},ctx);
+          if (name==='boss_doctor' || name==='boss_login') recordLoginState(value.connectionState);
           if (value?.runId) identify({runId:value.runId});
           if (value?.aborted || value?.abortReason || value?.blockedByHandoff) {
             record('result',value.blockedByHandoff ? 'warn' : 'error',{reason:value.abortReason || value.reason || value.message});

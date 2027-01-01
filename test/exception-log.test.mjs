@@ -68,6 +68,39 @@ test('按业务计数列出三类任务，区分处理结果，搜索和翻页�
   assert.deepEqual(readFileSync(file()),before);
 });
 
+test('投递前的安全验证可从异常日志筛选和追踪，多窗口轮询与登录只记录一次，不计任务失败',async t=>{
+  const {env} = setup(t);
+  let connectionState='verify';
+  const state=async()=>({devtoolsAlive:true,connectionState,loggedIn:connectionState==='signedIn'});
+  const server=await startWeb({port:0,env,handlers:{boss_doctor:state,boss_login:state}});
+  t.after(()=>server.close());
+  async function call(route,body={}) {
+    const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{
+      method:'POST',headers:{'content-type':'application/json','x-boss-local':'1'},body:JSON.stringify(body)});
+    assert.equal(r.status,200);
+    return r.json();
+  }
+  await Promise.all([call('connection'),call('connection')]);
+  await call('login');
+  connectionState='disconnected';
+  await call('connection');
+  connectionState='verify';
+  await call('connection');
+  const logs=await call('exceptions/log',{kind:'verification',outcome:'critical',query:'安全验证'});
+  assert.deepEqual(logs.counts,{all:1,continue:0,threshold:0,critical:1});
+  assert.equal(logs.status.unread,0);
+  assert.equal((await call('exceptions/log',{kind:'tasks'})).matches,0);
+  const detail=await call('diagnostics',{trace:logs.records[0].trace,retained:true});
+  assert.deepEqual(detail.records.map(row=>row.stage),['platform.verification']);
+  assert.match(detail.records[0].reason,/专用窗口/);
+  connectionState='signedIn';
+  await call('connection');
+  connectionState='verify';
+  await call('login');
+  assert.equal((await call('exceptions/log')).matches,2);
+  assert.equal(exceptionStatus(env).total,0);
+});
+
 test('本机日期范围、损坏行和其他文件不影响查询，跳过硬链接',async t=>{
   const {env,file,dir} = setup(t);
   mkdirSync(dir);
